@@ -1,0 +1,15 @@
+# Allowed AOT/interpreter differences (scripts/aot-differential.py report).
+# One test per line, as the runner names it (jstests: relative to
+# js/src/tests; the seed corpus: relative to the repository), then `#` and
+# the reason, which cites its evidence: an issue (#N) or the exclude list
+# that documents a designed-out capability. An entry hides every difference
+# in that test, so keep it narrow and remove it when the cause is fixed (the
+# report notes an entry that no longer differs).
+
+# Designed out, as in tests/jstests-excludes.txt: compiled frames carry no
+# source positions and no bytecode to decompile, so their error messages name
+# a value, not the expression ("of undefined" for "o is undefined", "42 is not
+# a function" for "f is not a function"), and an uncaught exception from
+# compiled code is reported without its location and stack. This test exists
+# to show that difference; the other corpus tests compare types only.
+tests/differential/corpus/exception-messages.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames

@@ -40,6 +40,12 @@ on:
       jstests_inputs:
         type: boolean
         default: false
+      # The AOT differential smoke run (scripts/run-aot-differential.sh
+      # smoke) and its injected-divergence self-test; ci.yml turns it on for
+      # a pull request that touches the engine or AOT paths.
+      differential:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -141,6 +147,29 @@ jobs:
             NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS="$opts" scripts/run-night-tests.sh build
             echo "::endgroup::"
           done
+
+      # Compiled code must match the interpreter bit for bit
+      # (scripts/aot-differential.py): the seed corpus and the regression
+      # tests above, each run in both lanes and compared. The full jstests
+      # run differentially every week (jstests-aot.yml).
+      - name: AOT differential (smoke)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.differential }}
+        timeout-minutes: 15
+        run: scripts/ci-suite.sh local differential
+
+      # Proof that the comparison catches a divergence: a wasm-jit-runner
+      # built with the inject-divergence feature (never the shipped one)
+      # flips one constant in compiled code; the runner must report it.
+      - name: AOT differential self-test (injected divergence)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.differential }}
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR=build/cargo RUSTFLAGS=-Cdebuginfo=0 \
+            cargo build --release --locked -p wasm-jit-runner --features inject-divergence
+          mkdir -p "$RUNNER_TEMP/inject"
+          cp build/cargo/release/wasm-jit-runner "$RUNNER_TEMP/inject/wasm-jit-runner"
+          NIGHT_DIFF_BUILD=build python3 scripts/aot-differential.py selftest "$RUNNER_TEMP/inject/wasm-jit-runner"
 
       # After a failed regression step the jit-tests still run.
       - name: jit-tests from the release test sources

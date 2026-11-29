@@ -93,9 +93,9 @@ interpreted.
 | `runtime/` | The night runtime: `NightRuntime.cpp` is the `night_runtime_*` C ABI generated code calls, in front of the engine halves it forwards to -- `NightOps.cpp` (bytecode ops), `NightInlineCaches.cpp` (property-cache populate and replay), `NightInlineHeap.cpp` (inline allocation, write barriers, and the baked-layout asserts), `NightGenerator.cpp`, `NightRegExp.cpp`. `NightEntry.cpp` is the other direction: entering compiled bodies. `NightHooks.cpp` is the engine's external compiler hook table (see `docs/INTEGRATION.md`). Plus the value stack and snapshot registration/activation/capture. Built against SpiderMonkey's private headers. |
 | `shell/` | `nightshell.cpp`: the NightMonkey wasm shell, SpiderMonkey's shell (`libjsshell`) with the hooks installed and the `--night-snapshot` / `--night-inprocess` flows. |
 | `guest/` | `night-guest`: the compiler and snapshot reader as one wasm staticlib for the in-process lane. |
-| `scripts/` | `fetch-engine-release.sh` and `update-engine-release.sh` (the engine release), `run-jit-tests.sh`, `run-jstests.sh`, and the harness shell wrapper template. |
+| `scripts/` | `fetch-engine-release.sh` and `update-engine-release.sh` (the engine release), `run-jit-tests.sh`, `run-jstests.sh`, `run-aot-differential.sh` (AOT against the interpreter, bit for bit), and the harness shell wrapper template. |
 | `engine/` | `ENGINE_RELEASE`: the YurtOS/yurt-firefox engine release NightMonkey builds against (tag and digests). |
-| `tests/` | The jit-test and jstests exclusion lists for the AOT lane, and `tests/jit-test/night/`, NightMonkey's own regression tests (run by `scripts/run-night-tests.sh`, also under the baseline and MIR-stress tiers in CI). |
+| `tests/` | The jit-test and jstests exclusion lists for the AOT lane, the AOT differential test's allow list and seed corpus (`aot-differential-allow.txt`, `differential/`), and `tests/jit-test/night/`, NightMonkey's own regression tests (run by `scripts/run-night-tests.sh`, also under the baseline and MIR-stress tiers in CI). |
 | `snapshot/` | Snapshot/live-heap reader crate (`night-snapshot`): parses the registration block and walks the script graph into a `Source`. |
 | `nightmonkey/` | The `nightmonkey` binary: snapshot in, AOT-compiled module out. The optional `wizen` Cargo feature also accepts programs and drives wizer as a library. |
 | `wasm-jit-runner/` | Wasmtime-based host for the in-process flow: reserves table slots and installs the guest-assembled module (the testing counterpart of Yurt's JIT mount ABI). |
@@ -387,6 +387,52 @@ for a 147 build: tests only that engine fails (a compiled caller of
 The SpiderMonkey tree carries
 no test annotations for NightMonkey. NightMonkey's own regression tests
 (`tests/jit-test/`) run in both lanes with `scripts/run-night-tests.sh`.
+
+### AOT differential test
+
+Passing in both lanes is not enough: compiled code must produce the same
+observable results as the interpreter, bit for bit.
+`scripts/run-aot-differential.sh` runs every selected test twice, once
+interpreter-only (`NIGHT_INPROCESS_OFF=1`) and once AOT-compiled
+(`--night-inprocess`, strict), and compares stdout, stderr (an uncaught
+exception's type, message and location) and the exit status. Both runs load
+`tests/differential/observe.js` right before the test; it prints every `-0`
+or NaN that `print` or an assertion (`assertEq`, `reportCompare`,
+`assert.sameValue`) would hide as its exact IEEE-754 bits
+(`NIGHT-DIFF print[0] 8000000000000000`), so `-0` against `0`, or one NaN
+payload against another, is a difference too.
+
+```
+# The seed corpus (tests/differential/corpus) and tests/jit-test, about a minute:
+scripts/run-aot-differential.sh smoke build
+# The seed corpus and the jstests (the AOT lane's exclude lists); scope them
+# with a path, or a chunk, after --:
+scripts/run-aot-differential.sh jstests /path/to/firefox build -- -j8 non262/Math
+```
+
+Each mismatch is printed with its test name, both exit statuses, both
+exceptions and a unified diff (interpreter `-`, AOT `+`). A mismatch is rerun
+in the interpreter: a test whose interpreter output changes between runs
+(timings, randomness) is reported as nondeterministic, and one whose lane
+times out as incomparable; neither fails the run. `NIGHT_DIFF_OUT=<dir>`
+keeps the per-test records. In the jstests mode the jstests verdicts are the
+AOT lane's, so a run is also an AOT jstests run.
+
+To allow a difference, add a line to `tests/aot-differential-allow.txt`: the
+test as the report names it, `#`, and the reason, citing its evidence: the
+issue that holds it (`non262/foo/bar.js  # #123: ...`), or the exclude list
+that documents a designed-out capability (`tests/jstests-excludes.txt`). An
+entry without a reason is refused, and a unit test checks every entry cites
+one. An entry hides every difference in that test, so remove it once the
+cause is fixed; the report notes an entry that no longer differs.
+
+CI runs the smoke set on pull requests that touch the engine or AOT paths
+(`ci.yml`'s tier job), with a self-test: a `wasm-jit-runner` built with the
+`inject-divergence` feature (never the shipped one) rewrites the constant
+`1234.5` to `-1234.5` in compiled code (`NIGHT_INJECT_DIVERGENCE`), and
+`scripts/aot-differential.py selftest` checks that the runner reports the
+`-0` that `print` cannot show. The weekly AOT jstests (`jstests-aot.yml`)
+run every jstest differentially.
 
 ## Build-system notes
 

@@ -9,6 +9,13 @@ name: AOT jstests
 # (jstests.py --this-chunk; run-jstests-checked.py sorts the test walk so
 # the slices partition one list). The nightly jstests.yml runs the
 # interpreter lane.
+#
+# The shards run the AOT lane differentially (ci-suite.sh's differential
+# lane, scripts/run-aot-differential.sh): each test also runs in the
+# interpreter, and any difference in stdout (with -0 and NaN bits), stderr
+# or exit status fails the shard unless tests/aot-differential-allow.txt
+# allows it. The jstests verdicts are still the AOT lane's. The interpreter
+# runs add about a tenth to each shard.
 
 on:
   schedule:
@@ -115,7 +122,7 @@ jobs:
             exit 1
           fi
           NIGHT_FIREFOX_TESTS="$RUNNER_TEMP/testsrc" \
-            scripts/ci-suite.sh jstests aot -- --total-chunks="$SHARDS" --this-chunk="$SHARD"
+            scripts/ci-suite.sh jstests differential -- --total-chunks="$SHARDS" --this-chunk="$SHARD"
       - name: Upload execution logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -28,7 +28,7 @@ class CiSuiteTests(unittest.TestCase):
             'shift 2\nexec "$@"\n'
         )
         timeout.chmod(0o755)
-        for name in ("run-night-tests.sh", "run-jit-tests.sh", "run-jstests.sh"):
+        for name in ("run-night-tests.sh", "run-jit-tests.sh", "run-jstests.sh", "run-aot-differential.sh"):
             harness = scripts / name
             harness.write_text(
                 '#!/usr/bin/env bash\nprintf "%s\\n" "$NIGHT_INPROCESS_OFF" >> "$LANES"\n'
@@ -119,6 +119,29 @@ class CiSuiteTests(unittest.TestCase):
     def test_extra_arguments_need_the_separator(self):
         result = self.run_suite("jit", "aot", "warp/")
         self.assertEqual(result.returncode, 2)
+        self.assertFalse((self.root / "lanes").exists())
+
+    def test_the_differential_lane_runs_the_differential_harness(self):
+        build = self.root / "build"
+        cases = (("local", (), f"smoke\n{build}\n"),
+                 ("jstests", ("--", "--this-chunk=2"), f"jstests\n{self.root / 'firefox'} {build} -- --this-chunk=2\n"))
+        for suite, args, expected in cases:
+            with self.subTest(suite=suite):
+                for f in ("lanes", "roots", "args"):
+                    (self.root / f).unlink(missing_ok=True)
+                result = self.run_suite(suite, "differential", *args, AOT_STATUS="0")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # The AOT switch (the harness runs both lanes itself), strict.
+                self.assertEqual((self.root / "lanes").read_text(), "0\n")
+                self.assertEqual((self.root / "roots").read_text() + (self.root / "args").read_text(), expected)
+                self.assertTrue((self.root / f"nightmonkey-logs/{suite}-differential.log").exists())
+
+    def test_a_differential_failure_fails_the_suite(self):
+        result = self.run_suite("local", "differential", AOT_STATUS="1")
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_the_differential_lane_is_for_local_and_jstests(self):
+        self.assertEqual(self.run_suite("jit", "differential").returncode, 2)
         self.assertFalse((self.root / "lanes").exists())
 
     def test_invalid_contract_values_are_setup_failures(self):

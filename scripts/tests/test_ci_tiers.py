@@ -215,3 +215,31 @@ class DocsOnlyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_the_differential_smoke_follows_the_engine_and_aot_paths(self):
+        for files, want in ((["compiler/src/mir/build.rs"], "true"),
+                            (["wasm-jit-runner/src/addfuncs.rs", "README.md"], "true"),
+                            (["tests/jit-test/night/mir-env.js"], "true"),
+                            (["engine/ENGINE_RELEASE"], "true"),
+                            (["scripts/aot-differential.py"], "true"),
+                            ([".github/workflows/engine-release.yml"], "true"),
+                            (["scripts/nightly-gate.py"], "false"),
+                            ([".github/workflows/jstests.yml", "tools/opprof.py"], "false"),
+                            (["README.md"], "false")):
+            with self.subTest(files=files):
+                code, out = self.pick(files=files)
+                self.assertEqual(code, 0)
+                self.assertEqual(out["differential"], want)
+
+    def test_the_differential_smoke_runs_on_every_other_event_and_with_ci_full(self):
+        self.assertEqual(self.pick(event="push", fail="api")[1]["differential"], "true")
+        self.assertEqual(self.pick(files=["tools/x.py"], labels="ci:full\n")[1]["differential"], "true")
+
+    def test_the_engine_job_takes_the_differential_output(self):
+        self.assertIn("differential: ${{ steps.tier.outputs.differential }}", job(self.ci, "tier"))
+        self.assertIn("differential: ${{ needs.tier.outputs.differential == 'true' }}", job(self.ci, "engine"))
+        engine = body("engine-release.yml")
+        for name in ("AOT differential (smoke)", "AOT differential self-test (injected divergence)"):
+            with self.subTest(step=name):
+                self.assertEqual(value(step(engine, name), "if"),
+                                 "${{ !cancelled() && steps.build.outcome == 'success' && inputs.differential }}")
