@@ -10,10 +10,9 @@
 # dbg.getNewestFrame() is null inside the compiled f ("can't access property
 # "environment" of null").
 debug/error-copied-security-wrapper-stack.js
-# "got 0, expected 1"; the other seven DebugSession-* tests pass. The only
-# assertion that can give it is the one expecting one pause at a `debugger`
-# statement in the test's own (compiled) global: a Debugger hook on a compiled
-# `debugger` statement fires 0 times in the AOT lane, 1 in the interpreter.
+# "got 0, expected 1"; the other seven DebugSession-* tests pass. Attributed,
+# from the message and not from a local run, to the section that expects one
+# pause at a `debugger` statement in the test's own (compiled) global.
 debug/DebugSession-evaluate.js
 
 # Compiled frames are not in saved stacks (same family as

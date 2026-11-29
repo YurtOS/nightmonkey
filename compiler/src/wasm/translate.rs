@@ -4687,7 +4687,7 @@ mod tests {
         #[cfg(all(feature = "ff160", not(feature = "ff161")))]
         let expected = ("ff160", 2);
         #[cfg(feature = "ff161")]
-        let expected = ("ff161", 3);
+        let expected = ("ff161", 2);
         assert_eq!(
             (
                 crate::opcodes::ENGINE_VERSION,
@@ -4862,14 +4862,10 @@ mod tests {
     #[cfg(feature = "ff159")]
     #[test]
     fn ff159_numbering() {
-        // 161's Opcodes.h is 159's table with semantics version 3 (only its
-        // history comment and the version differ), so the numbering below
-        // holds for it too.
-        #[cfg(not(feature = "ff161"))]
-        let digest = "ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b";
-        #[cfg(feature = "ff161")]
-        let digest = "96ff74200e240fa69c2450b93ea9a30612724353bf00c96b0aaeacc69c38be22";
-        assert_eq!(crate::opcodes::OPCODES_H_SHA256, digest);
+        assert_eq!(
+            crate::opcodes::OPCODES_H_SHA256,
+            "ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b"
+        );
         let ops: Vec<JSOp> = (0..=255u8).filter_map(JSOp::from_byte).collect();
         assert_eq!(ops.len(), 239);
         for removed in ["CheckResumeKind", "IsGenClosing", "ForceInterpreter"] {

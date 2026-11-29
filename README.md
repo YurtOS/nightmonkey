@@ -214,9 +214,8 @@ changes. CMake passes it to the C++ runtime, whose per-version code keys
 on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
-Engine versions: `ff161` (Firefox 161, semantics 3: 160's opcode table and
-value tags, with the emitter inlining simple field initializers into class
-constructors by default; the engine patch queue keeps the shape's
+Engine versions: `ff161` (Firefox 161, semantics 2: 160's opcode table,
+semantics and value tags; the engine patch queue keeps the shape's
 permuted-slots bit in bit 22 there, since 161 took bit 21;
 `--no-default-features --features ff161`, `-DNIGHT_ENGINE_VERSION=ff161`; CI
 runs its Rust tests and Clippy, no engine release carries 161 yet, and its
