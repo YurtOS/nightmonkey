@@ -165,11 +165,12 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          CARGO_TARGET_DIR=build/cargo RUSTFLAGS=-Cdebuginfo=0 \
+          # A target directory of its own, outside the build tree, so no
+          # later step can pick the injecting runner up from build/cargo.
+          CARGO_TARGET_DIR="$RUNNER_TEMP/inject-target" RUSTFLAGS=-Cdebuginfo=0 \
             cargo build --release --locked -p wasm-jit-runner --features inject-divergence
-          mkdir -p "$RUNNER_TEMP/inject"
-          cp build/cargo/release/wasm-jit-runner "$RUNNER_TEMP/inject/wasm-jit-runner"
-          NIGHT_DIFF_BUILD=build python3 scripts/aot-differential.py selftest "$RUNNER_TEMP/inject/wasm-jit-runner"
+          NIGHT_DIFF_BUILD=build python3 scripts/aot-differential.py selftest \
+            "$RUNNER_TEMP/inject-target/release/wasm-jit-runner"
 
       # After a failed regression step the jit-tests still run.
       - name: jit-tests from the release test sources

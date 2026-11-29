@@ -185,9 +185,37 @@ def compare(args):
         rec["stdout"] = unified(name, interp[1], aot[1])
     if interp[2] != aot[2]:
         rec["stderr"] = unified(name, interp[2], aot[2])
-    again = run_lane("interp", run_args, timeout)
-    rec["kind"] = "nondeterministic" if again != interp else "mismatch"
+    # Upstream's own verdict first: jstests.py does not fail a test its
+    # manifest marks `random`, and neither does this comparison.
+    if manifest_random(args[-1]):
+        rec["kind"] = "nondeterministic"
+        rec["why"] = "its |reftest| line marks it random"
+        return rec, aot
+    # Then the interpreter against itself, twice: output that changes from
+    # run to run (timings, ms clocks) is not a divergence.
+    rec["kind"] = "mismatch"
+    for _ in range(RERUNS):
+        if run_lane("interp", run_args, timeout) != interp:
+            rec["kind"] = "nondeterministic"
+            rec["why"] = "the interpreter's output changed between runs"
+            break
     return rec, aot
+
+
+RERUNS = 2
+REFTEST = re.compile(r"\|reftest\|(.*)")
+
+
+def manifest_random(path):
+    """Whether the test's `// |reftest| ...` line (jstests' in-file manifest,
+    its first line) marks it plain `random`."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            first = f.readline()
+    except OSError:
+        return False
+    m = REFTEST.search(first)
+    return bool(m) and "random" in m.group(1).split("--")[0].split()
 
 
 def record_path(out, test):

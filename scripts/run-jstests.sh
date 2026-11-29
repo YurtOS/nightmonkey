@@ -83,9 +83,9 @@ if [ "${NIGHT_DIFFERENTIAL:-0}" = 1 ]; then
   shell=$here/scripts/aot-differential-shell.sh
   export NIGHT_DIFF_BUILD=$build NIGHT_DIFF_TESTS_ROOT=$firefox/js/src/tests
   # jstests.py's default is 150 s per test; each lane gets that
-  # (NIGHT_DIFF_TIMEOUT), and a test runs up to three lanes (a mismatch
-  # reruns the interpreter), so the harness waits a little longer than all.
-  harness_args=(--timeout=480)
+  # (NIGHT_DIFF_TIMEOUT), and a test runs up to four lanes (a mismatch
+  # reruns the interpreter twice), so the harness waits a little longer.
+  harness_args=(--timeout=630)
 fi
 
 log=$(mktemp)

@@ -217,15 +217,49 @@ class ReportTests(Base):
 
 class AllowListTests(unittest.TestCase):
     def test_the_checked_in_list_parses_and_every_entry_cites_its_evidence(self):
-        # An issue, an exclude list that documents the designed-out class, or
-        # the upstream manifest's own `random` annotation.
+        # An issue, or the comment line of an exclude list that documents
+        # the designed-out class; and the difference itself (-... +...).
         allow = diff.read_allow(REPO / "tests/aot-differential-allow.txt")
+        self.assertTrue(allow)
         for test, reason in allow.items():
             with self.subTest(test=test):
-                m = re.search(r"#\d+|tests/[\w.-]+-excludes[\w.-]*\.txt|\|reftest\| random", reason)
+                m = re.match(r"(#\d+|(tests/[\w.-]+-excludes[\w.-]*\.txt):(\d+)): ", reason)
                 self.assertIsNotNone(m, reason)
-                if m.group(0).startswith("tests/"):
-                    self.assertTrue((REPO / m.group(0)).exists(), m.group(0))
+                self.assertRegex(reason, r' -".*".* \+')
+                if m.group(2):
+                    lines = (REPO / m.group(2)).read_text().splitlines()
+                    line = int(m.group(3))
+                    self.assertTrue(0 < line <= len(lines) and lines[line - 1].startswith("#"),
+                                    f"{m.group(1)} is not a comment line")
+
+
+class ManifestRandomTests(Base):
+    """A mismatch in a test its upstream manifest line marks `random` is not
+    a failure, as jstests.py does not fail it either."""
+
+    def test_reftest_random_mismatch_is_nondeterministic(self):
+        t = self.dir / "random.js"
+        t.write_text('// |reftest| random -- based on GC timing\n')
+        # A shell whose lanes always differ (the test file is not JSON).
+        shell = self.dir / "shell"
+        shell.write_text("#!/usr/bin/env python3\nimport os,sys\n"
+                         "print('interp' if os.environ.get('NIGHT_INPROCESS_OFF') == '1' else 'aot')\n")
+        shell.chmod(0o755)
+        self.shell("-f", t)
+        self.assertEqual(self.results(), [[str(t), "nondeterministic"]])
+        self.assertEqual(self.report().returncode, 1)  # nothing compared, nothing failing
+        self.assertNotIn("NIGHT-DIFF-MISMATCH", self.report().stdout)
+
+    def test_only_plain_random_counts(self):
+        for first, want in (("// |reftest| random\n", True),
+                            ("// |reftest| skip-if(!xulRuntime.shell) random -- x\n", True),
+                            ("// |reftest| random-if(winWidget)\n", False),
+                            ("// |reftest| skip -- mentions random later\n", False),
+                            ("// not a manifest line random\n", False)):
+            with self.subTest(first=first):
+                p = self.dir / "t.js"
+                p.write_text(first + "print(1);\n")
+                self.assertEqual(diff.manifest_random(str(p)), want)
 
 
 if __name__ == "__main__":
