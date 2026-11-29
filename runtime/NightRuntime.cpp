@@ -4925,21 +4925,23 @@ js::night::NightRuntimeData& js::night::NightData(JSContext* cx) {
 }
 }
 
-// Re-read after wizer resume (`JS::NightActivate`): the program's top level
-// runs while wizening, so a setting latched then would be the snapshot's.
-#ifdef __wasi__
-void __wasilibc_deinitialize_environ(void);
-void __wasilibc_initialize_environ(void);
-#endif
-void NightCensusTraceRearm() {
-  JSContext* cx = CurrentNightContext();
-#ifdef __wasi__
-  // The environment wasi-libc read while wizening is the snapshot's.
-  __wasilibc_deinitialize_environ();
-  __wasilibc_initialize_environ();
-#endif
+// `NIGHT_CENSUS_TRACE`, read from the environment only in a build with
+// -DNIGHT_DEBUG_ENV=ON: an embedder may stub the environment, so a default
+// build never looks (tracing is then off).
+static int64_t NightCensusTraceSetting() {
+#ifdef NIGHT_DEBUG_ENV
   const char* e = getenv("NIGHT_CENSUS_TRACE");
-  RtCensus(cx).trace = e ? atoll(e) : 0;
+  return e ? atoll(e) : 0;
+#else
+  return 0;
+#endif
+}
+// Re-read at activation after a wizer resume (`JS::NightActivate`): the
+// program's top level runs while wizening, so a setting latched then would be
+// the snapshot's. The shell refreshes wasi-libc's environment before it
+// activates (shell/nightshell.cpp).
+void NightCensusTraceRearm() {
+  RtCensus(CurrentNightContext()).trace = NightCensusTraceSetting();
 }
 static void NightCensusTrace(uint32_t kind, uint64_t id);
 // The trace line of a set-helper store to a published object with TYPES:
@@ -5010,8 +5012,7 @@ void NightCensusTraceConstructing(uint32_t oldWord, uint32_t newWord,
 static void NightCensusTrace(uint32_t kind, uint64_t id) {
   JSContext* cx = CurrentNightContext();
   if (RtCensus(cx).trace < 0) {
-    const char* e = getenv("NIGHT_CENSUS_TRACE");
-    RtCensus(cx).trace = e ? atoll(e) : 0;
+    RtCensus(cx).trace = NightCensusTraceSetting();
   }
   if (RtCensus(cx).trace > 0) {
     RtCensus(cx).trace--;

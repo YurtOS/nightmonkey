@@ -68,7 +68,9 @@ assertEq(alias(1, "x"), NaN);
 
 // A formal written on one branch only and read after the join: its frame
 // slot is dead on the writing path and live on the other (testharness.js's
-// `Test.prototype.step`).
+// `Test.prototype.step`). Without the read-back MIR declines `step` and
+// baseline runs it correctly, so this catches the regression only when run
+// with --strict-coverage, as the CI tier-regression step does.
 function step(fn, o) {
   if (fn.skip) return;
   if (arguments.length === 1) {

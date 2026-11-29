@@ -26,7 +26,7 @@ set(SPIDERMONKEY_DIST "" CACHE PATH
     "dist/ directory of a SpiderMonkey build with --enable-external-compiler-hooks")
 option(NIGHT_INPROCESS "Build the in-process test lane (guest compiler, wasm-jit-runner)" ON)
 option(NIGHT_DEBUG "Runtime diagnostics and crash-on-failure in the in-process lane" OFF)
-option(NIGHT_DEBUG_ENV "Read the NIGHT_* debugging environment variables at activation (needs the WASI environment imports)" OFF)
+option(NIGHT_DEBUG_ENV "Read the NIGHT_GC_STATS and NIGHT_CENSUS_TRACE diagnostics from the environment" OFF)
 # How js-inproc installs a compiled batch (runtime/NightInprocHost.h):
 #   runner  wasm-jit-runner's hostcalls (env.wasm_table_size/wasm_add_funcs2)
 #   yurt    Yurt's JIT mount ABI (yurt_jit_reserve + a reserved module mount)
