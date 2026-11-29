@@ -59,11 +59,15 @@ def debug_env_build():
     if value is None:
         raise AssertionError(f"{BUILD}: NIGHT_DEBUG_ENV is not in CMakeCache.txt")
     with tempfile.TemporaryDirectory() as tmp:
-        script = Path(tmp) / "truth.cmake"
-        script.write_text('if(NIGHT_DEBUG_ENV)\n  message("ON")\nelse()\n  message("OFF")\nendif()\n')
-        out = subprocess.run(["cmake", f"-DNIGHT_DEBUG_ENV={value}", "-P", script],
-                             capture_output=True, text=True, check=True)
-    return out.stderr.strip() == "ON"
+        script, result = Path(tmp) / "truth.cmake", Path(tmp) / "truth.txt"
+        script.write_text('if(NIGHT_DEBUG_ENV)\n  file(WRITE "${OUT}" ON)\n'
+                          'else()\n  file(WRITE "${OUT}" OFF)\nendif()\n')
+        subprocess.run(["cmake", f"-DNIGHT_DEBUG_ENV={value}", f"-DOUT={result}", "-P", script],
+                       capture_output=True, text=True, check=True)
+        answer = result.read_text()
+    if answer not in ("ON", "OFF"):
+        raise AssertionError(f"CMake evaluated NIGHT_DEBUG_ENV={value!r} to {answer!r}")
+    return answer == "ON"
 
 
 @unittest.skipUnless((BUILD / "bin/nightmonkey").exists() and (BUILD / "bin/js").exists(),
