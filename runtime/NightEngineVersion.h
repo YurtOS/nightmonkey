@@ -10,16 +10,20 @@
 // the runtime keys on it.
 //
 //   1: Firefox 147 (ff147).
-//   2: Firefox 159 (ff159), 160 (ff160; the same opcode table and
-//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart)
-//      and 161 (ff161; 160 with the shape's permuted-slots bit moved,
-//      runtime/NightInlineHeap.cpp).
+//   2: Firefox 159 (ff159) and 160 (ff160; the same opcode table and
+//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart).
 //      159: JSWhyMagic renumbered and JS_GENERATOR_CLOSING
 //      removed; a resumed generator gets [value, resume kind] and handles
 //      throw and return resumptions in bytecode (no CheckResumeKind or
 //      closing magic); DynamicImport takes an ImportPhase; the
 //      explicit-resource-management ops are unconditional; module
 //      generators hold their ModuleObject in the callee slot.
+//   3: Firefox 161 (ff161): 160's opcode table and Value tags; the emitter
+//      inlines simple field initializers into class constructors by
+//      default, and the shape's permuted-slots bit moved
+//      (runtime/NightInlineHeap.cpp). It takes the 159 arms: the runtime's
+//      per-version checks are `>= 2`, and the JSWhyMagic block below names
+//      3 next to 2.
 
 #ifndef runtime_NightEngineVersion_h
 #define runtime_NightEngineVersion_h
@@ -87,7 +91,8 @@ static_assert(JS_ELEMENTS_HOLE == 0 && JS_NO_ITER_VALUE == 1 &&
                   JS_UNINITIALIZED_LEXICAL == 10,
               "translate.rs MAGIC_* (ff147)");
 inline constexpr JSWhyMagic kNightResumeThisMagic = JS_GENERATOR_CLOSING;
-#elif JSOP_SEMANTICS_VERSION == 2
+#elif JSOP_SEMANTICS_VERSION == 2 || JSOP_SEMANTICS_VERSION == 3
+// 161 (3) keeps 159's JSWhyMagic numbering.
 static_assert(JS_UNINITIALIZED_LEXICAL == 0 && JS_ELEMENTS_HOLE == 1 &&
                   JS_NO_ITER_VALUE == 2 && JS_IS_CONSTRUCTING == 5 &&
                   JS_ION_BAILOUT == 8,
