@@ -95,7 +95,7 @@ class ShellModeTests(Base):
         r = self.shell("-f", t)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout, b"0\n")
-        rec = self.record(diff.re.sub(r"[^A-Za-z0-9._-]", "_", str(t)))
+        rec = json.loads(diff.record_path(self.dir / "out", str(t)).read_text())
         self.assertEqual(rec["kind"], "mismatch")
         self.assertIn("-NIGHT-DIFF print[0] 0000000000000000", rec["stdout"])
         self.assertIn("+NIGHT-DIFF print[0] 8000000000000000", rec["stdout"])
@@ -129,6 +129,13 @@ class ShellModeTests(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(b"AOT lane timed out", r.stderr)
         self.assertEqual(self.results()[0][1], "timeout")
+
+    def test_records_are_stripped_after_unterminated_output(self):
+        t = self.make_test("putstr.js", {"both": {"out": "xNIGHT-DIFF putstr[0] 0000000000000000\n0\n"}})
+        self.assertEqual(self.shell("-f", t).stdout, b"x0\n")
+
+    def test_a_reflect_stringify_check_is_not_instrumented(self):
+        self.assertIsNone(diff.instrument(["script.js", "--check", "t.js"]))
 
     def test_the_hook_comes_right_before_the_test(self):
         t = self.make_test("hook.js", {"show_hook": True})
@@ -185,6 +192,22 @@ class ReportTests(Base):
         out = self.report("--allow", str(allow))
         self.assertEqual(out.returncode, 0)
         self.assertIn(f"no longer differs: {t}", out.stdout)
+
+    def test_a_jstests_run_needs_a_compared_jstest(self):
+        # Only the seed corpus (named under tests/) was compared.
+        out = self.dir / "only-corpus"
+        diff.save(out, {"test": "tests/differential/corpus/a.js", "kind": "same"})
+        r = subprocess.run([sys.executable, str(SCRIPT), "report", str(out), "--require-jstests"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no jstest was compared", r.stderr)
+        diff.save(out, {"test": "non262/x.js", "kind": "same"})
+        r = subprocess.run([sys.executable, str(SCRIPT), "report", str(out), "--require-jstests"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_allow_without_a_file_is_a_usage_error(self):
+        self.assertEqual(self.report("--allow").returncode, 2)
 
     def test_nothing_compared_fails(self):
         out = subprocess.run([sys.executable, str(SCRIPT), "report", str(self.dir / "empty")],

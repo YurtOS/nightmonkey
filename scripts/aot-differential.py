@@ -50,12 +50,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 OBSERVE = REPO / "tests/differential/observe.js"
-RECORD = re.compile(rb"^NIGHT-DIFF .*\n?", re.MULTILINE)
+# A record is always a whole print() line, but may follow putstr() output.
+RECORD = re.compile(rb"NIGHT-DIFF \S+ [0-9a-f]{16}\n")
 EXCEPTION = re.compile(r"(uncaught exception: .*|\b[A-Z][A-Za-z]*(?:Error|Exception)\b: .*)")
 DIFF_LINES = 60
 
 _children = set()  # the running lanes' processes (each leads its own group)
-_children_lock = threading.Lock()
+# Reentrant: the signal handler runs on the thread that may hold it.
+_children_lock = threading.RLock()
 
 
 def _on_signal(signum, _frame):
@@ -88,6 +90,8 @@ def instrument(args):
     `--module X`, or a trailing positional script, which becomes `-f X`);
     None if there is none."""
     hook = ["-f", str(OBSERVE)]
+    if "--check" in args:  # jstests --test-reflect-stringify: not a run
+        return None
     if len(args) >= 2 and args[-2] in ("-f", "--module"):
         return args[:-2] + hook + args[-2:]
     if args and not args[-1].startswith("-") and (len(args) == 1 or args[-2] not in VALUE_OPTIONS):
@@ -175,15 +179,21 @@ def compare(args):
     if interp == aot:
         rec["kind"] = "same"
         return rec, aot
-    again = run_lane("interp", run_args, timeout)
-    rec["kind"] = "nondeterministic" if again != interp else "mismatch"
     rec["status"] = {"interpreter": interp[0], "aot": aot[0]}
     rec["exception"] = {"interpreter": exception_of(interp[2]), "aot": exception_of(aot[2])}
     if interp[1] != aot[1]:
         rec["stdout"] = unified(name, interp[1], aot[1])
     if interp[2] != aot[2]:
         rec["stderr"] = unified(name, interp[2], aot[2])
+    again = run_lane("interp", run_args, timeout)
+    rec["kind"] = "nondeterministic" if again != interp else "mismatch"
     return rec, aot
+
+
+def record_path(out, test):
+    import hashlib
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", test)
+    return Path(out) / f"{safe}-{hashlib.sha256(test.encode()).hexdigest()[:8]}.json"
 
 
 def save(out, rec):
@@ -198,8 +208,7 @@ def save(out, rec):
     finally:
         os.close(fd)
     if rec["kind"] != "same":
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", rec["test"])
-        (out / f"{safe}.json").write_text(json.dumps(rec, indent=1) + "\n")
+        record_path(out, rec["test"]).write_text(json.dumps(rec, indent=1) + "\n")
 
 
 def cmd_shell(args):
@@ -269,13 +278,20 @@ def read_allow(path):
 
 
 def cmd_report(argv):
+    usage = "usage: aot-differential.py report <out> [--allow FILE] [--require-jstests]"
     allow_path = None
     if "--allow" in argv:
         i = argv.index("--allow")
+        if i + 1 >= len(argv):
+            print(usage, file=sys.stderr)
+            return 2
         allow_path = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
+    # The seed corpus alone must not pass a jstests run that compared none.
+    require_jstests = "--require-jstests" in argv
+    argv = [a for a in argv if a != "--require-jstests"]
     if len(argv) != 1:
-        print("usage: aot-differential.py report <out> [--allow FILE]", file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     out = Path(argv[0])
     allow = read_allow(allow_path)
@@ -302,9 +318,9 @@ def cmd_report(argv):
         print(f"NIGHT-DIFF-ALLOWED {test}  # {allow[test]}")
     for test in failing:
         print(f"NIGHT-DIFF-MISMATCH {test}")
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", test)
-        rec = json.loads((out / f"{safe}.json").read_text())
-        print(f"  status: interpreter {rec['status']['interpreter']}, aot {rec['status']['aot']}")
+        rec = json.loads(record_path(out, test).read_text())
+        status = rec.get("status", {})
+        print(f"  status: interpreter {status.get('interpreter')}, aot {status.get('aot')}")
         exc = rec.get("exception", {})
         if exc.get("interpreter") != exc.get("aot"):
             print(f"  exception: interpreter {exc.get('interpreter')!r}, aot {exc.get('aot')!r}")
@@ -321,6 +337,10 @@ def cmd_report(argv):
     print(f"NIGHT-DIFF-SUMMARY tests={len(rows)} {summary} allowed={len(allowed)} failing={len(failing)}")
     if compared == 0:
         print("aot-differential: nothing was compared", file=sys.stderr)
+        return 1
+    if require_jstests and not any(k in ("same", "mismatch") and not t.startswith("tests/")
+                                   for t, k in rows):
+        print("aot-differential: no jstest was compared", file=sys.stderr)
         return 1
     return 1 if failing else 0
 

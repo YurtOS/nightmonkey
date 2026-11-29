@@ -415,8 +415,11 @@ exceptions and a unified diff (interpreter `-`, AOT `+`). A mismatch is rerun
 in the interpreter: a test whose interpreter output changes between runs
 (timings, randomness) is reported as nondeterministic, and one whose lane
 times out as incomparable; neither fails the run. `NIGHT_DIFF_OUT=<dir>`
-keeps the per-test records. In the jstests mode the jstests verdicts are the
-AOT lane's, so a run is also an AOT jstests run.
+keeps the per-test records. In the jstests mode the jstests verdicts are
+those of the AOT lane with the observation hook loaded (its wrappers are not
+native functions and add a stack frame, which no jstest has been seen to
+notice), and an AOT lane over its time limit counts as a crash, not a
+timeout.
 
 To allow a difference, add a line to `tests/aot-differential-allow.txt`: the
 test as the report names it, `#`, and the reason, citing its evidence: the

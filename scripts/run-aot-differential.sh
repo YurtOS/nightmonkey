@@ -84,7 +84,9 @@ python3 "$here/scripts/aot-differential.py" files "$NIGHT_DIFF_OUT" "${corpus[@]
 if [ "$mode" = jstests ]; then
   NIGHT_DIFFERENTIAL=1 "$here/scripts/run-jstests.sh" "$firefox" "$build" -- "$@" || status=1
 fi
+require=()
+if [ "$mode" = jstests ]; then require=(--require-jstests); fi
 python3 "$here/scripts/aot-differential.py" report "$NIGHT_DIFF_OUT" \
-  --allow "$here/tests/aot-differential-allow.txt" || status=1
+  --allow "$here/tests/aot-differential-allow.txt" ${require[@]+"${require[@]}"} || status=1
 echo "aot differential ($mode): $((SECONDS - start)) s"
 exit "$status"

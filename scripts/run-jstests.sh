@@ -11,7 +11,7 @@
 # scripts/aot-differential-shell.sh, which also runs each test in the
 # interpreter and records any difference under NIGHT_DIFF_OUT
 # (scripts/run-aot-differential.sh drives it); the verdicts stay the AOT
-# lane's, and each test gets twice the time for its two runs. Each list may have a tests/<list>-<engine version>.txt
+# lane's, and each test gets time for its runs. Each list may have a tests/<list>-<engine version>.txt
 # companion for that engine.
 # The full suite takes hours; pass a path filter to narrow it.
 # Automation output is required to verify actual passing execution results.
@@ -83,8 +83,9 @@ if [ "${NIGHT_DIFFERENTIAL:-0}" = 1 ]; then
   shell=$here/scripts/aot-differential-shell.sh
   export NIGHT_DIFF_BUILD=$build NIGHT_DIFF_TESTS_ROOT=$firefox/js/src/tests
   # jstests.py's default is 150 s per test; each lane gets that
-  # (NIGHT_DIFF_TIMEOUT), the pair a little more than both.
-  harness_args=(--timeout=330)
+  # (NIGHT_DIFF_TIMEOUT), and a test runs up to three lanes (a mismatch
+  # reruns the interpreter), so the harness waits a little longer than all.
+  harness_args=(--timeout=480)
 fi
 
 log=$(mktemp)
