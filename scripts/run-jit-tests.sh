@@ -46,9 +46,17 @@ add_list() {
   fi
   # 160 inherits 159's exclusions (its tree is 159's plus a release of changes)
   # until a 160-specific list says otherwise: tests/<list>-ff160.txt adds to it.
-  if [ "$version" = ff160 ] && [ -f "$here/tests/$1-ff159.txt" ]; then
-    cat "$here/tests/$1-ff159.txt" >> "$combined"
-  fi
+  # 161 inherits 160's, and so 159's, the same way.
+  inherited=
+  case $version in
+    ff160) inherited=ff159 ;;
+    ff161) inherited="ff160 ff159" ;;
+  esac
+  for v in $inherited; do
+    if [ -f "$here/tests/$1-$v.txt" ]; then
+      cat "$here/tests/$1-$v.txt" >> "$combined"
+    fi
+  done
 }
 : > "$combined"
 add_list wasi-jit-test-excludes

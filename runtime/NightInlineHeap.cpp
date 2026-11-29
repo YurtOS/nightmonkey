@@ -131,8 +131,14 @@ static_assert(NativeShape::smallSlotSpanShift() == 11,
 static_assert((NativeShape::smallSlotSpanMask() >>
                NativeShape::smallSlotSpanShift()) == 0x3ff,
               "SHAPE_SMALL_SLOTSPAN_MASK_BITS");
+// 161 took bit 21 for REPLACEABLE_INITIAL_SHAPE_BIT.
+#if NIGHT_ENGINE_FF >= 161
+static_assert(NativeShape::permutedSlotsBit() == (1u << 22),
+              "SHAPE_PERMUTED_SLOTS_BIT (ff161)");
+#else
 static_assert(NativeShape::permutedSlotsBit() == (1u << 21),
               "SHAPE_PERMUTED_SLOTS_BIT");
+#endif
 static_assert(js::Shape::offsetOfBaseShape() == 0, "SHAPE_BASESHAPE_OFFSET");
 static_assert(js::BaseShape::offsetOfClasp() == 0, "BASESHAPE_CLASP_OFFSET");
 
