@@ -21,9 +21,10 @@ environment per process.
 Most AOT runtime state is process-global. Installing a second environment, or
 activating NightMonkey in a second context, is a release assertion failure
 (`night_runtime_install_env`, `JS::NightActivate`). The rest are embedding
-assumptions, not enforced API properties. The module-wide BigInt optimization also assumes values cannot enter from source or
-an embedder outside the captured program. Until enforced or removed, these are
-part of the trusted deployment boundary.
+assumptions, not enforced API properties. The module-wide BigInt optimization
+also assumes values cannot enter from source or an embedder outside the
+captured program. Until enforced or removed, these are part of the trusted
+deployment boundary.
 
 A compilation unit is a registered script tree plus selected self-hosted
 scripts and regular-expression programs. A script is compiled as a whole or

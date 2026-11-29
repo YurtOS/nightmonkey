@@ -167,8 +167,9 @@ Options: `-DNIGHT_INPROCESS=OFF` drops the in-process lane (no guest
 compiler, no runner); `-DNIGHT_DEBUG=ON` turns on the runtime diagnostics and
 the crash-on-failure of the in-process lane; `-DNIGHT_DEBUG_ENV=ON` makes the
 runtime read the `NIGHT_GC_STATS` and `NIGHT_CENSUS_TRACE` diagnostics from
-the environment (a default build never reads them, for embedders that stub
-the environment); `-DNIGHT_ENGINE_VERSION=ff147` selects the engine version
+the environment (a default build never reads them, and its resumed snapshot
+touches the WASI environment imports only if the program reads the
+environment, for embedders that stub it); `-DNIGHT_ENGINE_VERSION=ff147` selects the engine version
 (below).
 
 A packaged engine (a relocatable `dist/` whose `js-build-config.json` names
