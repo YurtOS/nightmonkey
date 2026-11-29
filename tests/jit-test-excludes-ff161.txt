@@ -10,14 +10,14 @@
 # dbg.getNewestFrame() is null inside the compiled f ("can't access property
 # "environment" of null").
 debug/error-copied-security-wrapper-stack.js
-# "got 0, expected 1"; the other seven DebugSession-* tests pass. Two
-# assertions can print that: the getter count, which passes in the AOT lane
-# (checked on a 159 build: a compiled getter called through JSON.stringify
-# counts 1), and the one expecting a pause at a `debugger` statement in the
-# test's own compiled global, so it is that one: the compiled-frame limit,
-# attributed by elimination. It was not reproduced locally (DebugSession is
-# new in 161, and 159 cannot debug its own global); the 161 gate shows it
-# failing in the AOT lane only.
+# "got 0, expected 1" in the AOT lane only (161 gate); the other seven
+# DebugSession-* tests pass. Two assertions can print that: the count of a
+# getter read while setBreakpoints serialises its argument, and the one
+# expecting a pause at a `debugger` statement in the test's own compiled
+# global. Likely the second, the compiled-frame limit: a compiled getter
+# called through JSON.stringify counts 1 on a 159 build. That is a hypothesis,
+# not established: the gate log does not name the assertion, and 159 has no
+# DebugSession. A focused rerun on a 161 build would settle it.
 debug/DebugSession-evaluate.js
 
 # Compiled frames are not in saved stacks (same family as
