@@ -90,9 +90,9 @@ fn main() {
         expected = {
             "ff147": ("6d263a46984a467aa1eb3a31b0f27edd25caccdfd853e4479788e914f4922499", 1),
             "ff159": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
-            # 160 and 161 have 159's Opcodes.h.
+            # 160 has 159's Opcodes.h; 161 has 159's table with semantics 3.
             "ff160": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
-            "ff161": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
+            "ff161": ("96ff74200e240fa69c2450b93ea9a30612724353bf00c96b0aaeacc69c38be22", 3),
         }
         for version, (digest, semantics) in expected.items():
             with self.subTest(version=version):

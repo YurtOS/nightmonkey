@@ -209,7 +209,7 @@ class CMakeDistTests(unittest.TestCase):
         # table and semantics version, so only it tells them apart (160: the
         # Value tags; 161: the shape's permuted-slots bit).
         for version, semantics, major in (
-            ("ff147", 1, 147), ("ff159", 2, 159), ("ff160", 2, 160), ("ff161", 2, 161),
+            ("ff147", 1, 147), ("ff159", 2, 159), ("ff160", 2, 160), ("ff161", 3, 161),
         ):
             with self.subTest(version=version):
                 build = self.configured(NIGHT_ENGINE_VERSION=version, **self.provisioned())

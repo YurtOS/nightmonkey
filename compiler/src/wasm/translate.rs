@@ -4687,7 +4687,7 @@ mod tests {
         #[cfg(all(feature = "ff160", not(feature = "ff161")))]
         let expected = ("ff160", 2);
         #[cfg(feature = "ff161")]
-        let expected = ("ff161", 2);
+        let expected = ("ff161", 3);
         assert_eq!(
             (
                 crate::opcodes::ENGINE_VERSION,
