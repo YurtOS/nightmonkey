@@ -14,10 +14,10 @@ debug/error-copied-security-wrapper-stack.js
 # assertions can print that: the getter count, which passes in the AOT lane
 # (checked on a 159 build: a compiled getter called through JSON.stringify
 # counts 1), and the one expecting a pause at a `debugger` statement in the
-# test's own compiled global. That one is the compiled-frame limit by analogy
-# only: DebugSession is new in 161 and 159 cannot debug its own global, so
-# what ran on 159 was a Debugger hook on a compiled `debugger` statement in
-# another global (0 hits in the AOT lane, 1 in the interpreter).
+# test's own compiled global, so it is that one: the compiled-frame limit,
+# attributed by elimination. It was not reproduced locally (DebugSession is
+# new in 161, and 159 cannot debug its own global); the 161 gate shows it
+# failing in the AOT lane only.
 debug/DebugSession-evaluate.js
 
 # Compiled frames are not in saved stacks (same family as
