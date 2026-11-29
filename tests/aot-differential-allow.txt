@@ -1,8 +1,9 @@
 # Allowed AOT/interpreter differences (scripts/aot-differential.py report).
 # One test per line, as the runner names it (jstests: relative to
 # js/src/tests; the seed corpus: relative to the repository), then `#` and
-# the reason, which cites its evidence: an issue (#N) or the exclude list
-# that documents a designed-out capability. An entry hides every difference
+# the reason, which cites its evidence: an issue (#N), the exclude list
+# that documents a designed-out capability, or the upstream manifest's
+# `|reftest| random` annotation. An entry hides every difference
 # in that test, so keep it narrow and remove it when the cause is fixed (the
 # report notes an entry that no longer differs).
 
@@ -13,3 +14,59 @@
 # compiled code is reported without its location and stack. This test exists
 # to show that difference; the other corpus tests compare types only.
 tests/differential/corpus/exception-messages.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+
+# The same class in the jstests (weekly run on PR #54, all AOT verdicts
+# passing): an uncaught exception's location and stack, Error.stack, or a
+# message that names a value instead of the expression.
+non262/Exceptions/regress-350650-n.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/extensions/regress-328443.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-139316.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-315990.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-334807-01.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-334807-02.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-334807-03.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-334807-04.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-344711-n.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-3649-n.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/regress/regress-96128-n.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/String/regress-304376.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+non262/Unicode/uc-001-n.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/multi-line-html-close.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close-asi.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close-first-line-1.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close-first-line-2.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close-first-line-3.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close-unicode-separators.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-close.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/annexB/language/comments/single-line-html-open.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/eval-code/indirect/parse-failure-2.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/global-code/decl-lex-restricted-global.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-multi-lf.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-multi-ls.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-multi-ps.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-single-cr.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-single-lf.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-single-ls.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/line-terminators/comment-single-ps.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/const/global-use-before-initialization-in-declaration-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/const/global-use-before-initialization-in-prior-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/let/global-use-before-initialization-in-declaration-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/let/global-use-before-initialization-in-prior-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-async-function.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-async-generator.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-class.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-const.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-generator.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/switch/scope-lex-let.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/using/global-use-before-initialization-in-declaration-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+test262/language/statements/using/global-use-before-initialization-in-prior-statement.js  # designed out, tests/jstests-excludes.txt: no positions or decompilation in compiled frames
+
+# NaNs computed at run time are boxed canonical (0x7ff8...) by the tiers and
+# keep the hardware sign in the interpreter (0xfff8... on x86-64): #55.
+tests/differential/corpus/nan-and-typed.js  # #55: NaN sign bit differs on x86-64 hosts
+tests/jit-test/night/mir-math-native.js  # #55: NaN sign bit differs on x86-64 hosts
+tests/jit-test/night/mir-math-typed.js  # #55: NaN sign bit differs on x86-64 hosts
+
+# Prints GC timings: the manifest marks it `|reftest| random`, and its
+# interpreter rerun happened to repeat.
+non262/regress/regress-404755.js  # |reftest| random: prints GC timings

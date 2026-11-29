@@ -424,7 +424,8 @@ timeout.
 To allow a difference, add a line to `tests/aot-differential-allow.txt`: the
 test as the report names it, `#`, and the reason, citing its evidence: the
 issue that holds it (`non262/foo/bar.js  # #123: ...`), or the exclude list
-that documents a designed-out capability (`tests/jstests-excludes.txt`). An
+that documents a designed-out capability (`tests/jstests-excludes.txt`), or
+the upstream manifest's own `|reftest| random` annotation. An
 entry without a reason is refused, and a unit test checks every entry cites
 one. An entry hides every difference in that test, so remove it once the
 cause is fixed; the report notes an entry that no longer differs.

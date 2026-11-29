@@ -217,13 +217,14 @@ class ReportTests(Base):
 
 class AllowListTests(unittest.TestCase):
     def test_the_checked_in_list_parses_and_every_entry_cites_its_evidence(self):
-        # An issue, or an exclude list that documents the designed-out class.
+        # An issue, an exclude list that documents the designed-out class, or
+        # the upstream manifest's own `random` annotation.
         allow = diff.read_allow(REPO / "tests/aot-differential-allow.txt")
         for test, reason in allow.items():
             with self.subTest(test=test):
-                m = re.search(r"#\d+|tests/[\w.-]+-excludes[\w.-]*\.txt", reason)
+                m = re.search(r"#\d+|tests/[\w.-]+-excludes[\w.-]*\.txt|\|reftest\| random", reason)
                 self.assertIsNotNone(m, reason)
-                if not m.group(0).startswith("#"):
+                if m.group(0).startswith("tests/"):
                     self.assertTrue((REPO / m.group(0)).exists(), m.group(0))
 
 
