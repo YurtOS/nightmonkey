@@ -205,9 +205,12 @@ class CMakeDistTests(unittest.TestCase):
         # table NIGHT_ENGINE_VERSION selects (runtime/NightEngineVersion.h
         # static_asserts it against the engine's own Opcodes.h).
         self.package_config()
-        # NIGHT_ENGINE_FF is the Firefox major version: 160 shares 159's table
-        # and semantics version, so only it tells them apart (the Value tags).
-        for version, semantics, major in (("ff147", 1, 147), ("ff159", 2, 159), ("ff160", 2, 160)):
+        # NIGHT_ENGINE_FF is the Firefox major version: 160 and 161 share 159's
+        # table and semantics version, so only it tells them apart (160: the
+        # Value tags; 161: the shape's permuted-slots bit).
+        for version, semantics, major in (
+            ("ff147", 1, 147), ("ff159", 2, 159), ("ff160", 2, 160), ("ff161", 2, 161),
+        ):
             with self.subTest(version=version):
                 build = self.configured(NIGHT_ENGINE_VERSION=version, **self.provisioned())
                 compiles = json.loads((build / "compile_commands.json").read_text())
