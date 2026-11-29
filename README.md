@@ -218,38 +218,39 @@ changes. CMake passes it to the C++ runtime, whose per-version code keys
 on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
-Engine versions: `ff161` (Firefox 161, semantics 2: 160's opcode table,
+Engine versions: `ff161` (Firefox 161, semantics 2, the default; the
+shipping engine, built and tested by CI against `engine-v161.0-1`; 160's opcode table,
 semantics and value tags; the engine patch queue keeps the shape's
 permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
 inlining of simple field initializers into constructors off, which the
 constructor-layout lowering does not recognise yet (#53);
-`--no-default-features --features ff161`, `-DNIGHT_ENGINE_VERSION=ff161`; CI
-runs its Rust tests and Clippy, no engine release carries 161 yet, and its
-C++ runtime is built and run only by the YurtOS/yurt-firefox gate), `ff160` (Firefox 160, semantics 2: 159's opcode table and
+`-DNIGHT_ENGINE_VERSION=ff161`), `ff160` (Firefox 160, semantics 2: 159's opcode table and
 semantics with re-encoded value tags; `--no-default-features --features
 ff160`, `-DNIGHT_ENGINE_VERSION=ff160`; CI runs its Rust tests and Clippy, and
-no engine release carries 160 yet), `ff159` (Firefox 159, semantics 2, the default; the
-shipping engine, built and tested by CI against `engine-v159.0-1`) and
+no engine release carries 160 yet), `ff159` (Firefox 159, semantics 2;
+`--no-default-features --features ff159`, `-DNIGHT_ENGINE_VERSION=ff159`; CI
+runs its Rust tests and Clippy; the C++ runtime is no longer built against a
+159 engine) and
 `ff147` (Firefox 147, semantics 1; `cargo build --no-default-features
---features ff147`, `-DNIGHT_ENGINE_VERSION=ff147`). CI runs ff147's Rust
-tests and Clippy as the non-default version; it no longer builds its C++
-runtime against an engine, since `engine/ENGINE_RELEASE` names the 159
+--features ff147`, `-DNIGHT_ENGINE_VERSION=ff147`). CI runs the Rust
+tests and Clippy of ff147, ff159 and ff160 as the non-default versions; it no longer builds its C++
+runtime against an engine, since `engine/ENGINE_RELEASE` names the 161
 release. Besides the bytecode, the version selects what 159 changed
 outside `Opcodes.h`: the value tags of strings, symbols and private GC
 things and the GC-thing tag boundary, the `JSWhyMagic` numbering, the
 `TryNoteKind` numbering (no `ForOfIterClose`), and the engine
-declarations the C++ runtime uses. On ff159 compiled regular expressions
+declarations the C++ runtime uses. On ff159 and later compiled regular expressions
 are declined (159 changed the irregexp bytecode format the translator
 reads), so regexes run in the engine's interpreter.
 
-What is verified for `ff159`: it is the engine CI builds and tests against
-(`engine-v159.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
+What is verified for `ff161`: it is the engine CI builds and tests against
+(`engine-v161.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
 their tests and Clippy, and the jit-tests ran in both lanes against it
-(YurtOS/yurt-firefox#33's gate and release acceptance: AOT 13451 and
-interpreter 13641 verified executions, 0 failures). The versioned exclude lists
-(`tests/*-ff159.txt`) record what those runs showed does not apply to this
-build. Not yet verified: jstests on 159 (there is no
-`jstests-excludes-ff159.txt`) and the nightly and weekly lanes. To check the
+(release acceptance: AOT 13616 and interpreter 13810 verified executions, 0
+failures). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
+`-ff161.txt`, each adding to the previous) record what those runs showed does
+not apply to this build. Not yet verified: jstests on 161 (there is no
+`jstests-excludes-ff161.txt`) and the nightly and weekly lanes. To check the
 C++ runtime against another engine's headers without building it, see
 `scripts/overlay-engine-headers.py` and `scripts/syntax-check-runtime.py`.
 
