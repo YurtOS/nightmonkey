@@ -252,7 +252,10 @@ extern JS_PUBLIC_API bool NightRegisterRoot(JSContext* cx,
                                             bool executedAtInit);
 
 // One-time arming after wizer resume; a no-op (returning false) when the
-// module was not transformed. Idempotent.
+// module was not transformed. Idempotent. On WASI the embedding refreshes
+// wasi-libc's environment after the resume and before this call (the shell
+// does, shell/nightshell.cpp): until then getenv returns the wizening
+// process's values, for the program and for the -DNIGHT_DEBUG_ENV reads here.
 extern JS_PUBLIC_API bool NightActivate(JSContext* cx);
 
 // Empty every cache and cell NightMonkey keeps about `cx`'s heap: the

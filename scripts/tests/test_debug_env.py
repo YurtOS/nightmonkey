@@ -36,8 +36,19 @@ for (const name of Object.keys(p1)) {
   p1[name] = (...args) => f(...args);
 }
 const m = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
-w.start(new WebAssembly.Instance(m, im));
+process.exitCode = w.start(new WebAssembly.Instance(m, im));
 """
+
+
+def cmake_true(value):
+    """CMake's if(<constant>) truth for a cache value."""
+    v = (value or "").upper()
+    if v in ("ON", "YES", "TRUE", "Y"):
+        return True
+    try:
+        return float(v) != 0
+    except ValueError:
+        return False
 
 
 def cache_value(key):
@@ -53,7 +64,7 @@ def cache_value(key):
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class DebugEnvTests(unittest.TestCase):
     def test_census_trace_is_not_read_without_the_option(self):
-        if cache_value("NIGHT_DEBUG_ENV") == "ON":
+        if cmake_true(cache_value("NIGHT_DEBUG_ENV")):
             self.skipTest(f"{BUILD} is configured with -DNIGHT_DEBUG_ENV=ON")
         with tempfile.TemporaryDirectory() as tmp:
             module = Path(tmp) / "census.wasm"
