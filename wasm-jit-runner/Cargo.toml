@@ -12,3 +12,8 @@ wasmtime-wasi = "45"
 wasm-encoder = { version = "0.252", features = ["wasmparser"] }
 wasmparser = "0.252"
 sha2 = "0.10"
+
+[features]
+# Test builds only: lets NIGHT_INJECT_DIVERGENCE rewrite a constant in the
+# compiled bodies (src/inject.rs), the differential runner's self-test.
+inject-divergence = []
