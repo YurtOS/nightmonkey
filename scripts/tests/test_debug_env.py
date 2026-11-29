@@ -1,10 +1,10 @@
 """The NIGHT_* debugging variables are read only with -DNIGHT_DEBUG_ENV=ON.
 
-An embedder may stub the WASI environment (componentize-js does), so a
-snapshot from a build without -DNIGHT_DEBUG_ENV=ON must not touch the WASI
-environment imports unless the program itself reads the environment, and
-must not act on NIGHT_CENSUS_TRACE (looked up lazily on a census-instrumented
-module's first census event) or NIGHT_GC_STATS. A build with the option on is
+An embedder may stub the WASI environment (componentize-js does), so in a
+build without -DNIGHT_DEBUG_ENV=ON NightMonkey does not load the environment
+at snapshot resume, and does not act on NIGHT_CENSUS_TRACE (looked up lazily
+on a census-instrumented module's first census event) or NIGHT_GC_STATS. The
+fixture reads no variable, so its run touches no environment import at all. A build with the option on is
 the positive control: the same run traces and dumps GC stats. In either build
 a resumed program's own getenv sees the run's environment.
 
@@ -48,20 +48,22 @@ process.exitCode = w.start(new WebAssembly.Instance(m, im));
 
 
 def debug_env_build():
-    """Whether the runtime was compiled with NIGHT_DEBUG_ENV, as CMake
-    resolved the option: the runtime target's generated defines (Makefile or
-    Ninja generator), not the raw cache value read a second time."""
-    makefile = BUILD / "CMakeFiles" / "night_runtime.dir" / "flags.make"
-    ninja = BUILD / "build.ninja"
-    if makefile.exists():
-        defines = [l for l in makefile.read_text().splitlines() if l.startswith("CXX_DEFINES")]
-    elif ninja.exists():
-        defines = [l for l in ninja.read_text().splitlines() if l.strip().startswith("DEFINES")]
-    else:
-        raise AssertionError(f"{BUILD}: no flags.make or build.ninja to read the defines from")
-    if not defines:
-        raise AssertionError(f"{BUILD}: no compile defines found for the runtime")
-    return any("-DNIGHT_DEBUG_ENV=1" in l for l in defines)
+    """Whether the build has NIGHT_DEBUG_ENV on, as CMake's own if() reads the
+    cached option (CMakeLists.txt tests it the same way). Independent of the
+    compile define: an ON build whose runtime lost the define then fails the
+    positive control instead of passing as an OFF build."""
+    value = None
+    for line in (BUILD / "CMakeCache.txt").read_text().splitlines():
+        if line.startswith("NIGHT_DEBUG_ENV:"):
+            value = line.split("=", 1)[1]
+    if value is None:
+        raise AssertionError(f"{BUILD}: NIGHT_DEBUG_ENV is not in CMakeCache.txt")
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "truth.cmake"
+        script.write_text('if(NIGHT_DEBUG_ENV)\n  message("ON")\nelse()\n  message("OFF")\nendif()\n')
+        out = subprocess.run(["cmake", f"-DNIGHT_DEBUG_ENV={value}", "-P", script],
+                             capture_output=True, text=True, check=True)
+    return out.stderr.strip() == "ON"
 
 
 @unittest.skipUnless((BUILD / "bin/nightmonkey").exists() and (BUILD / "bin/js").exists(),
