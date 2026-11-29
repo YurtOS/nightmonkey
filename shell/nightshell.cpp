@@ -178,11 +178,24 @@ static void WizerInit() {
 
 WIZER_INIT(WizerInit);
 
+#  ifdef __wasi__
+extern "C" void __wasilibc_deinitialize_environ(void);
+#  endif
+
 int main(int argc, char** argv) {
   if (!wizenedContext) {
     Install();
     return ShellMain(argc, argv, /* retainContext = */ false).as<int>();
   }
+
+#  ifdef __wasi__
+  // The environment wasi-libc read while wizening is the snapshot's: drop
+  // it, so the first getenv after this (the program's `os.getenv`, or the
+  // runtime's -DNIGHT_DEBUG_ENV reads) loads this run's. Loading it lazily
+  // keeps a program that never reads the environment off the WASI
+  // environment imports, which an embedder may stub.
+  __wasilibc_deinitialize_environ();
+#  endif
 
   JSContext* cx = wizenedContext.value().cx;
   JS::RootedObject glob(cx, wizenedContext.value().glob);

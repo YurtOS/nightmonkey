@@ -347,7 +347,71 @@ pub fn effects(op: &Opcode, args: &[Type], m: &Module) -> Effects {
             fx.writes = vec![Region::Env(*s)];
             fx.flags = FlagsEffect::Bits(FlagBits::MUT_OTHER);
         }
-        _ => {}
+        // No effect on the heap or the claims on it, and no GC, throw or JS.
+        ConstVal(..)
+        | ConstI32(..)
+        | ConstF64(..)
+        | ConstBool(..)
+        | ConstObj(..)
+        | Box
+        | BoxDouble
+        | Unbox(..)
+        | I32ToInt
+        | I32ToF64
+        | IntToF64
+        | Weaken
+        | GuardUnbox(..)
+        | GuardTags(..)
+        | GuardKind(..)
+        | GuardLayout { .. }
+        | GuardCtor { .. }
+        | GuardSingleton(..)
+        | GuardScript(..)
+        | F64ToIntExact
+        | IntToI32
+        | GuardRange(..)
+        | CheckFuse(..)
+        | CheckBinding(..)
+        | CheckNative(..)
+        | AccessorProbe(..)
+        | Jump
+        | Br
+        | Switch(..)
+        | SwitchStr(..)
+        | Return
+        | Exit { .. }
+        | ExitThrow { .. }
+        | GenSuspend { .. }
+        | IsGenClosing
+        | InlineEnter
+        | Unreachable
+        | I32Ovf(..)
+        | I32Wrap(..)
+        | IntArith(..)
+        | F64Arith(..)
+        | F64Neg
+        | I32Bit(..)
+        | I32Ushr
+        | ToInt32
+        | Cmp(..)
+        | Math(..)
+        | JsTypeof
+        | JsTypeofEq(..)
+        | JsConstantStrictEq(..)
+        | JsToBool
+        | ArgsLength
+        | FrameNewTarget
+        | FrameCallee
+        | IterIsDone
+        | ActualArg
+        | ActualArgOr(..)
+        | JsIsBuiltin(..)
+        | LengthString
+        | GlobalObject
+        | ObjectLit(..)
+        | EnvParent
+        | FnIsCtor
+        | ObjEmulatesUndef => {}
     }
     fx
 }

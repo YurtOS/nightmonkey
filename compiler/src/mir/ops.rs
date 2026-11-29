@@ -1041,7 +1041,79 @@ impl Opcode {
                     SuccRole::Err,
                 ]
             }
-            _ => vec![],
+            // The exiting terminators, and every op that does not end a block.
+            ConstVal(..)
+            | ConstI32(..)
+            | ConstF64(..)
+            | ConstBool(..)
+            | ConstObj(..)
+            | ConstStr(..)
+            | Box
+            | BoxDouble
+            | Unbox(..)
+            | I32ToInt
+            | I32ToF64
+            | IntToF64
+            | Weaken
+            | Return
+            | Exit { .. }
+            | ExitThrow { .. }
+            | GenSuspend { .. }
+            | IsGenClosing
+            | InlineEnter
+            | Unreachable
+            | I32Wrap(..)
+            | IntArith(..)
+            | F64Arith(..)
+            | F64Neg
+            | I32Bit(..)
+            | I32Ushr
+            | ToInt32
+            | Cmp(..)
+            | Math(..)
+            | JsTypeof
+            | JsTypeofEq(..)
+            | JsConstantStrictEq(..)
+            | ArgsMapped(..)
+            | ArgsMappedSet(..)
+            | JsToBool
+            | ArgsLength
+            | FrameNewTarget
+            | FrameCallee
+            | IterMore
+            | IterIsDone
+            | IterEnd
+            | IterOptimizable
+            | ActualArg
+            | ActualArgOr(..)
+            | JsIsBuiltin(..)
+            | FrameStore(..)
+            | LoadSlot(..)
+            | StoreSlot(..)
+            | PublishLayout
+            | NewObject(..)
+            | NewArray
+            | LengthArray
+            | LengthString
+            | LengthTa
+            | ElementsPtr
+            | LoadGName(..)
+            | StoreGName(..)
+            | GlobalObject
+            | EnvCurrent
+            | EnvCallee(..)
+            | ObjectLit(..)
+            | EnvSet
+            | EnvPop
+            | EnvParent
+            | EnvLoad(..)
+            | EnvStore(..)
+            | FnIsCtor
+            | ObjEmulatesUndef
+            | Restamp(..)
+            | StampFresh(..)
+            | CtorStamp(..)
+            | CtorPublish(..) => vec![],
         }
     }
 
