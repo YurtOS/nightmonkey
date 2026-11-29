@@ -216,7 +216,9 @@ checks the value tags and magic payloads the compiler emits.
 
 Engine versions: `ff161` (Firefox 161, semantics 2: 160's opcode table,
 semantics and value tags; the engine patch queue keeps the shape's
-permuted-slots bit in bit 22 there, since 161 took bit 21;
+permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
+inlining of simple field initializers into constructors off, which the
+constructor-layout lowering does not recognise yet (#53);
 `--no-default-features --features ff161`, `-DNIGHT_ENGINE_VERSION=ff161`; CI
 runs its Rust tests and Clippy, no engine release carries 161 yet, and its
 C++ runtime is built and run only by the YurtOS/yurt-firefox gate), `ff160` (Firefox 160, semantics 2: 159's opcode table and

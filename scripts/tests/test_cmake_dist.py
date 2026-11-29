@@ -207,7 +207,8 @@ class CMakeDistTests(unittest.TestCase):
         self.package_config()
         # NIGHT_ENGINE_FF is the Firefox major version: 160 shares 159's table
         # and semantics version, so only it tells them apart (the Value tags);
-        # 161 has 159's table with semantics 3 and moves a shape bit.
+        # 161 shares them too (its engine keeps field-initializer inlining
+        # off) and moves a shape bit.
         for version, semantics, major in (
             ("ff147", 1, 147), ("ff159", 2, 159), ("ff160", 2, 160), ("ff161", 2, 161),
         ):
