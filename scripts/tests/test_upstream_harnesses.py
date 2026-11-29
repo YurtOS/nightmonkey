@@ -65,6 +65,8 @@ class UpstreamHarnessTests(unittest.TestCase):
         (tests / "jit-test-excludes.txt").write_text("aot.js\n")
         (tests / "wasi-jit-test-excludes-ff159.txt").write_text("both159.js\n")
         (tests / "jit-test-excludes-ff159.txt").write_text("aot159.js\n")
+        (tests / "wasi-jit-test-excludes-ff160.txt").write_text("both160.js\n")
+        (tests / "jit-test-excludes-ff160.txt").write_text("aot160.js\n")
         cache = self.build / "CMakeCache.txt"
         if version:
             cache.write_text(f"NIGHT_ENGINE_VERSION:STRING={version}\n")
@@ -90,8 +92,15 @@ class UpstreamHarnessTests(unittest.TestCase):
         self.assertEqual(self.jit_excludes("ff147", aot), ["both.js", "aot.js"])
         self.assertEqual(self.jit_excludes(None, aot), ["both.js", "aot.js"])
         # 160 inherits 159's lists, and a 160 list adds to them.
-        self.assertEqual(sorted(self.jit_excludes("ff160", aot)), ["aot.js", "aot159.js", "both.js", "both159.js"])
-        self.assertEqual(sorted(self.jit_excludes("ff160", interp)), ["both.js", "both159.js"])
+        self.assertEqual(sorted(self.jit_excludes("ff160", aot)),
+                         ["aot.js", "aot159.js", "aot160.js", "both.js", "both159.js", "both160.js"])
+        self.assertEqual(sorted(self.jit_excludes("ff160", interp)), ["both.js", "both159.js", "both160.js"])
+        # 161 inherits 160's lists and, through them, 159's.
+        self.assertEqual(sorted(self.jit_excludes("ff161", aot)),
+                         ["aot.js", "aot159.js", "aot160.js", "both.js", "both159.js", "both160.js"])
+        self.assertEqual(sorted(self.jit_excludes("ff161", interp)), ["both.js", "both159.js", "both160.js"])
+        # 159 does not get 160's.
+        self.assertNotIn("both160.js", self.jit_excludes("ff159", aot))
 
     def jstests_excludes(self, version, lane_env):
         """The exclusion lists run-jstests.sh hands jstests.py for a build

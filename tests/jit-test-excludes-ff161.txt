@@ -1,0 +1,26 @@
+# Additions to jit-test-excludes.txt (the AOT lane only) for builds against
+# the Firefox 161 engine (NIGHT_ENGINE_VERSION=ff161; scripts/run-jit-tests.sh),
+# on top of the ff160 and ff159 lists. One path per line, relative to
+# js/src/jit-test/tests; a comment gives the reason. All three pass in the
+# interpreter lane (YurtOS/yurt-firefox gate run 46243055497, the first run
+# on a 161 engine: AOT 14257 passed / these 3 failed, interpreter 14453 / 0).
+
+# Compiled frames are invisible to the Debugger (same family as the debug/
+# Frame-* entries of the main list). New in 161's tree.
+# dbg.getNewestFrame() is null inside the compiled f ("can't access property
+# "environment" of null").
+debug/error-copied-security-wrapper-stack.js
+# "got 0, expected 1" in the AOT lane only; the other seven DebugSession-*
+# tests pass. It is line 149, the pause at a `debugger` statement in the
+# test's own compiled global, which the Debugger never sees: run on the 161
+# gate build (yurt-firefox run 46247445753's shard inputs) with every
+# assertEq tagged by its line, only line 149 fails, and the setBreakpoints
+# getter count (line 135) passes.
+debug/DebugSession-evaluate.js
+
+# Compiled frames are not in saved stacks (same family as
+# basic/track-allocation-sites.js). 161 rewrote this test from the shell's
+# metadata builder to enableTrackAllocations(): it now needs the allocation
+# site's SavedFrame to name the compiled function `test`, and gets no frame.
+# It passed on 160.
+typedarray/subarray-ensure-buffer-metadata.js

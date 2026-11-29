@@ -16,6 +16,10 @@ ff159 = []
 # and different Value tags: the feature implies ff159 and the tag constants
 # check for it first.
 ff160 = ["ff159"]
+# 161 has 160's opcode table, semantics and Value tags (every `ff160` gate
+# holds; the engine keeps 161's field-initializer inlining off, so the
+# bytecode is 160's); its Shape keeps the permuted-slots mirror in another bit.
+ff161 = ["ff160"]
 parallel = ["dep:rayon"]
 
 [dependencies]

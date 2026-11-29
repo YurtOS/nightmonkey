@@ -10,8 +10,10 @@
 // the runtime keys on it.
 //
 //   1: Firefox 147 (ff147).
-//   2: Firefox 159 (ff159) and 160 (ff160; the same opcode table and
-//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart).
+//   2: Firefox 159 (ff159), 160 (ff160; the same opcode table and
+//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart)
+//      and 161 (ff161; 160 with the shape's permuted-slots bit moved,
+//      runtime/NightInlineHeap.cpp).
 //      159: JSWhyMagic renumbered and JS_GENERATOR_CLOSING
 //      removed; a resumed generator gets [value, resume kind] and handles
 //      throw and return resumptions in bytecode (no CheckResumeKind or
