@@ -165,8 +165,10 @@ libjs used (same sysroot, target, ABI flags and force-included configuration
 headers), and drives Cargo for the host tools and the guest staticlib.
 Options: `-DNIGHT_INPROCESS=OFF` drops the in-process lane (no guest
 compiler, no runner); `-DNIGHT_DEBUG=ON` turns on the runtime diagnostics and
-the crash-on-failure of the in-process lane; `-DNIGHT_ENGINE_VERSION=ff147`
-selects the engine version (below).
+the crash-on-failure of the in-process lane; `-DNIGHT_DEBUG_ENV=ON` makes
+`JS::NightActivate` read `NIGHT_GC_STATS` and `NIGHT_CENSUS_TRACE` from the
+environment; `-DNIGHT_ENGINE_VERSION=ff147` selects the engine version
+(below).
 
 A packaged engine (a relocatable `dist/` whose `js-build-config.json` names
 a bare `clang`/`clang++` and no sysroot) also needs the toolchain it was
