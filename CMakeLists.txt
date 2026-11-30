@@ -34,7 +34,8 @@ set(NIGHT_INPROC_HOST "runner" CACHE STRING "in-process host: runner or yurt")
 set_property(CACHE NIGHT_INPROC_HOST PROPERTY STRINGS runner yurt)
 # For a Yurt guest SDK whose libyurt_abi predates the reservation wrappers
 # (yurt_jit_reserve, yurt_jit_mount_module_reserved): a directory holding a
-# yurt_jit.h that declares them, and objects or libraries defining them.
+# yurt_jit.h that declares them, and objects or libraries defining them. The
+# header must be the token form of the ABI (checked below).
 set(NIGHT_YURT_JIT_INCLUDE "" CACHE PATH "directory with a yurt_jit.h newer than the SDK's")
 set(NIGHT_YURT_JIT_LIBS "" CACHE STRING "objects/libraries providing the yurt_jit reservation wrappers")
 set(NIGHT_CARGO "cargo" CACHE STRING "cargo executable")
@@ -224,6 +225,36 @@ if(NIGHT_INPROCESS)
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHost.cpp)
   elseif(NIGHT_INPROC_HOST STREQUAL "yurt")
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHostYurt.cpp)
+    # NightInprocHostYurt.cpp needs the token form of the JIT mount ABI
+    # (reservation and module tokens, not file descriptors: it never closes
+    # one). Find the yurt_jit.h the runtime's compile resolves (same flags and
+    # include order) and refuse one that does not document reservation tokens
+    # (an fd-era SDK). Both ABIs pass int32_t, so this keys on the header's
+    # documentation: every token-form yurt_jit.h says "reservation token".
+    set(probe "${CMAKE_BINARY_DIR}/night_yurt_jit_probe.cpp")
+    file(WRITE "${probe}" "#include <yurt_jit.h>\n")
+    set(probe_includes)
+    if(NIGHT_YURT_JIT_INCLUDE)
+      get_filename_component(dir "${NIGHT_YURT_JIT_INCLUDE}" ABSOLUTE)
+      list(APPEND probe_includes "-I${dir}")
+    endif()
+    foreach(dir ${NIGHT_INCLUDE_DIRS})
+      list(APPEND probe_includes "-I${dir}")
+    endforeach()
+    execute_process(
+      COMMAND "${SM_CXX}" ${NIGHT_CXX_FLAGS} ${probe_includes} -M "${probe}"
+      OUTPUT_VARIABLE probe_deps ERROR_VARIABLE probe_err RESULT_VARIABLE probe_rc)
+    # -M escapes a space in a path as "\ ".
+    string(REPLACE "\\ " "<night-space>" probe_deps "${probe_deps}")
+    string(REGEX MATCH "[^ \t\r\n\\]*yurt_jit\\.h" yurt_jit_h "${probe_deps}")
+    string(REPLACE "<night-space>" " " yurt_jit_h "${yurt_jit_h}")
+    if(NOT probe_rc EQUAL 0 OR NOT yurt_jit_h OR NOT IS_ABSOLUTE "${yurt_jit_h}" OR NOT EXISTS "${yurt_jit_h}")
+      message(FATAL_ERROR "NIGHT_INPROC_HOST=yurt: the compiler finds no yurt_jit.h (use the guest SDK's sysroot or NIGHT_YURT_JIT_INCLUDE): ${probe_err}")
+    endif()
+    file(READ "${yurt_jit_h}" yurt_jit_text)
+    if(NOT yurt_jit_text MATCHES "reservation token")
+      message(FATAL_ERROR "${yurt_jit_h} has no token-based JIT reservation (an fd-era SDK): use the token form, as in guest SDK 0.0.44")
+    endif()
   else()
     message(FATAL_ERROR "NIGHT_INPROC_HOST must be runner or yurt, not ${NIGHT_INPROC_HOST}")
   endif()
