@@ -3,6 +3,36 @@
 use super::*;
 
 impl<'a> Lower<'a> {
+    /// Store frame `fid`'s site word (`SiteWord`; its slot is at
+    /// `FrameLayout::site` from the frame's `vp`).
+    pub(super) fn set_site(&mut self, fid: u32, w: SiteWord) {
+        let off = self.frame_voff[fid as usize] + self.frame_layouts[fid as usize].site();
+        let bits = self.i64c(w.encode() as u64);
+        self.store_i64(self.vp, off, bits);
+    }
+
+    /// The site word of a call out of the instruction being lowered (its
+    /// op's pc; an instruction no op made reports its frame's first op).
+    pub(super) fn leaf_site(&self) -> SiteWord {
+        SiteWord::Leaf {
+            pc: Pc::new(self.cur_pc.saturating_sub(1)),
+        }
+    }
+
+    /// The site word of a direct call out of the current frame whose
+    /// callee's frame is at `frame` (from `vp`) with `argc` actuals.
+    pub(super) fn call_site(&self, frame: u32, argc: u32) -> SiteWord {
+        let voff = self.frame_voff[self.cur_frame as usize];
+        match frame.checked_sub(voff) {
+            Some(d) if d % 8 == 0 => SiteWord::Call {
+                pc: Pc::new(self.cur_pc.saturating_sub(1)),
+                offset: d / 8,
+                argc,
+            },
+            _ => self.leaf_site(),
+        }
+    }
+
     /// The managed values live across terminator `inst` (into any
     /// successor), in a fixed order.
     pub(super) fn live_across(&self, inst: mir::Inst) -> Vec<mir::Value> {
@@ -475,6 +505,10 @@ impl<'a> Lower<'a> {
     /// stays stored (SSA values do not change, and the GC updates the slot
     /// in place), so repeated calls store it once.
     pub(super) fn root(&mut self, live: &[mir::Value]) -> R<()> {
+        // What the frame is calling out at, for the runtime's walk of
+        // compiled frames (`SiteWord`): every may-GC call roots first.
+        let fid = self.cur_frame;
+        self.set_site(fid, self.leaf_site());
         let mut stores = 0;
         for &v in live {
             if self.slotted.contains(&v) {

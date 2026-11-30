@@ -8,70 +8,30 @@
 # in that test, so keep it narrow and remove it when the cause is fixed (the
 # report notes an entry that no longer differs).
 
-# Designed out (tests/jstests-excludes.txt:21 and :33): compiled frames carry no
-# source positions and no bytecode to decompile, so their error messages name
-# a value, not the expression ("of undefined" for "o is undefined", "42 is not
-# a function" for "f is not a function"), and an uncaught exception from
-# compiled code is reported without its location and stack. This test exists
-# to show that difference; the other corpus tests compare types only.
-tests/differential/corpus/exception-messages.js  # tests/jstests-excludes.txt:33: -"0 TypeError: can't access property "y", o.x is undefined" +"0 TypeError: can't access property "y" of undefined"
+# Designed out (tests/jstests-excludes.txt:26): the engine's expression
+# decompiler cannot see a compiled frame, so error messages from compiled code
+# name a value, not the expression ("of undefined" for "o is undefined", "42 is
+# not a function" for "f is not a function"). This test exists to show that
+# difference; the other corpus tests compare types only. (Positions are no
+# longer a difference: compiled frames are in Error.stack and in an error's
+# location, #57.)
+tests/differential/corpus/exception-messages.js  # tests/jstests-excludes.txt:26: -"0 TypeError: can't access property "y", o.x is undefined" +"0 TypeError: can't access property "y" of undefined"
 
 # The jstests that differ (the differential run of every jstest on PR #54,
-# dispatch 46279591709, all AOT verdicts passing), in the two classes above.
-# These paths are not in tests/jstests-excludes.txt (they pass in the AOT
-# lane); the cited line documents the class. Every difference in them is in
-# what an uncaught exception's report, Error.stack or an error message says,
-# not in what the test computes.
-#
-# No source positions (tests/jstests-excludes.txt:21): the uncaught
-# exception's report loses its file:line:col prefix and its Stack lines (in
-# three tests only the compiled top-level frame's lines; with an Error whose
-# fileName is empty the report starts with a bare ":"), or Error.stack loses
-# the compiled frames.
-non262/Exceptions/regress-350650-n.js  # tests/jstests-excludes.txt:21: -":24:9 uncaught exception: EXC" +"uncaught exception: EXC"
-non262/Unicode/uc-001-n.js  # tests/jstests-excludes.txt:21: -"@:7:1" +"(nothing)"
-non262/regress/regress-139316.js  # tests/jstests-excludes.txt:21: -"STATUS: makeError@:21:5" +"(nothing)"
-non262/regress/regress-344711-n.js  # tests/jstests-excludes.txt:21: -"@:13:1" +"(nothing)"
-non262/regress/regress-96128-n.js  # tests/jstests-excludes.txt:21: -":30:10 InternalError: too much recursion" and 129 Stack lines, +one line (hunk -1,130 +1; the report truncated the diff)
-test262/annexB/language/comments/multi-line-html-close.js  # tests/jstests-excludes.txt:21: -":89:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/annexB/language/comments/single-line-html-close-asi.js  # tests/jstests-excludes.txt:21: -":38:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/annexB/language/comments/single-line-html-close-first-line-1.js  # tests/jstests-excludes.txt:21: -":34:7 EvalError: This is not in a comment" +":EvalError: This is not in a comment"
-test262/annexB/language/comments/single-line-html-close-first-line-2.js  # tests/jstests-excludes.txt:21: -":34:7 EvalError: This is not in a comment" +":EvalError: This is not in a comment"
-test262/annexB/language/comments/single-line-html-close-first-line-3.js  # tests/jstests-excludes.txt:21: -":34:7 EvalError: This is not in a comment" +":EvalError: This is not in a comment"
-test262/annexB/language/comments/single-line-html-close-unicode-separators.js  # tests/jstests-excludes.txt:21: -":53:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/annexB/language/comments/single-line-html-close.js  # tests/jstests-excludes.txt:21: -":49:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/annexB/language/comments/single-line-html-open.js  # tests/jstests-excludes.txt:21: -":43:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/eval-code/indirect/parse-failure-2.js  # tests/jstests-excludes.txt:21: -"Stack: @:15:9" +"(nothing)"
-test262/language/global-code/decl-lex-restricted-global.js  # tests/jstests-excludes.txt:21: -":1:1 SyntaxError: redeclaration of non-configurable globa..." +"SyntaxError: redeclaration of non-configurable global pro..."
-test262/language/line-terminators/comment-multi-lf.js  # tests/jstests-excludes.txt:21: -":30:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-multi-ls.js  # tests/jstests-excludes.txt:21: -":30:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-multi-ps.js  # tests/jstests-excludes.txt:21: -":30:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-single-cr.js  # tests/jstests-excludes.txt:21: -":24:7 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-single-lf.js  # tests/jstests-excludes.txt:21: -":24:7 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-single-ls.js  # tests/jstests-excludes.txt:21: -":24:7 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/line-terminators/comment-single-ps.js  # tests/jstests-excludes.txt:21: -":26:7 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
-test262/language/statements/const/global-use-before-initialization-in-declaration-statement.js  # tests/jstests-excludes.txt:21: -":13:11 ReferenceError: can't access lexical declaration '..." +"ReferenceError: can't access lexical declaration 'x' befo..."
-test262/language/statements/const/global-use-before-initialization-in-prior-statement.js  # tests/jstests-excludes.txt:21: -":13:1 ReferenceError: can't access lexical declaration 'x..." +"ReferenceError: can't access lexical declaration 'x' befo..."
-test262/language/statements/let/global-use-before-initialization-in-declaration-statement.js  # tests/jstests-excludes.txt:21: -":13:9 ReferenceError: can't access lexical declaration 'x..." +"ReferenceError: can't access lexical declaration 'x' befo..."
-test262/language/statements/let/global-use-before-initialization-in-prior-statement.js  # tests/jstests-excludes.txt:21: -":13:1 ReferenceError: can't access lexical declaration 'x..." +"ReferenceError: can't access lexical declaration 'x' befo..."
-test262/language/statements/switch/scope-lex-async-function.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: x is not defined" +"ReferenceError: x is not defined"
-test262/language/statements/switch/scope-lex-async-generator.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: x is not defined" +"ReferenceError: x is not defined"
-test262/language/statements/switch/scope-lex-class.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: x is not defined" +"ReferenceError: x is not defined"
-test262/language/statements/switch/scope-lex-const.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: x is not defined" +"ReferenceError: x is not defined"
-test262/language/statements/switch/scope-lex-generator.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: x is not defined" +"ReferenceError: x is not defined"
-test262/language/statements/switch/scope-lex-let.js  # tests/jstests-excludes.txt:21: -":23:1 ReferenceError: f is not defined" +"ReferenceError: f is not defined"
-test262/language/statements/using/global-use-before-initialization-in-declaration-statement.js  # tests/jstests-excludes.txt:21: -":17:13 ReferenceError: can't access lexical declaration '..." +"ReferenceError: can't access lexical declaration 'x' befo..."
-test262/language/statements/using/global-use-before-initialization-in-prior-statement.js  # tests/jstests-excludes.txt:21: -":17:3 ReferenceError: can't access lexical declaration 'x..." +"ReferenceError: can't access lexical declaration 'x' befo..."
+# dispatch 46279591709, all AOT verdicts passing), in the class above. These
+# paths are not in tests/jstests-excludes.txt (they pass in the AOT lane);
+# the cited line documents the class. Every difference in them is in what an
+# error message says, not in what the test computes.
 
-# No expression decompilation (tests/jstests-excludes.txt:33): the message
+# No expression decompilation (tests/jstests-excludes.txt:26): the message
 # names the value (or its source) instead of the expression.
-non262/String/regress-304376.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: "".join is not a function" +"STATUS: TypeError: undefined is not a function"
-non262/extensions/regress-328443.js  # tests/jstests-excludes.txt:33: -"STATUS: Exception was caught: TypeError: G.call is not a ..." +"STATUS: Exception was caught: TypeError: function call() {"
-non262/regress/regress-315990.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: can't access property "is", this.state..." +"STATUS: TypeError: can't access property "is" of undefined"
-non262/regress/regress-334807-01.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
-non262/regress/regress-334807-02.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
-non262/regress/regress-334807-03.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
-non262/regress/regress-334807-04.js  # tests/jstests-excludes.txt:33: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/String/regress-304376.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: "".join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/extensions/regress-328443.js  # tests/jstests-excludes.txt:26: -"STATUS: Exception was caught: TypeError: G.call is not a ..." +"STATUS: Exception was caught: TypeError: function call() {"
+non262/regress/regress-315990.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: can't access property "is", this.state..." +"STATUS: TypeError: can't access property "is" of undefined"
+non262/regress/regress-334807-01.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-02.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-03.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-04.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
 
 # NaNs computed at run time are boxed canonical (0x7ff8...) by the tiers and
 # keep the hardware sign in the interpreter (0xfff8... on x86-64): #55.

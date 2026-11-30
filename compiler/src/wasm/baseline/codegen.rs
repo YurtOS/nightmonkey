@@ -23,7 +23,7 @@ use waffle::{
 };
 
 use super::layout::{
-    self, FrameLayout, ResumeMode, ResumeWord, StackDepths, ARGC_FLAGS, ARGC_ONRAMP_BIT,
+    self, FrameLayout, ResumeMode, ResumeWord, SiteWord, StackDepths, ARGC_FLAGS, ARGC_ONRAMP_BIT,
     ARGC_RESUME_BIT, ERR_DEOPT, ONRAMP_BACKOFF, ONRAMP_COUNT_MASK, ONRAMP_LEVEL_MAX,
     ONRAMP_LEVEL_SHIFT,
 };
@@ -296,6 +296,8 @@ impl<'a> Gen<'a> {
             self.store_i64(self.sp, off, v);
         }
         // Every slot is a valid Value before the first helper call.
+        let none = self.i64c(SiteWord::NONE as u64);
+        self.store_i64(self.vp, self.layout.site(), none);
         for j in 0..self.layout.nlocals {
             self.store_i64(self.vp, self.layout.local(j), undef);
         }

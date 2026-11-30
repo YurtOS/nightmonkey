@@ -14,7 +14,8 @@
 //! sp+16+8i        actuals, i < max(argc, nargs)   (formals padded with undefined)
 //! vp              = sp + 8*max(0, argc-nargs) if the script reads actuals past
 //!                   its formals (arguments, rest, GetActualArg, mapped args), else sp
-//! vp+L+8j         locals, j < nlocals             L = 16 + 8*nargs
+//! vp+16+8*nargs   site word                       (see `SiteWord`)
+//! vp+L+8j         locals, j < nlocals             L = 24 + 8*nargs
 //! vp+E            env chain                       (only with `has_env`)
 //!   then          arguments object                (only with `has_args_obj`)
 //!   then          new.target                      (only with `has_new_target`)
@@ -27,6 +28,11 @@
 //! The optional slots exist only where the script uses them: a slot
 //! nothing reads would cost every entry a store (the
 //! GC scans the whole frame, so each slot must hold a valid Value).
+//!
+//! The site word sits at a place the runtime finds from the script and the
+//! call's `argc` alone (its `nargs`, and whether it reads its actuals), so
+//! the runtime can walk compiled frames for `Error.stack` without knowing
+//! a frame's locals (`SiteWord`).
 
 use std::collections::BTreeMap;
 
@@ -103,6 +109,92 @@ impl ResumeWord {
     }
 }
 
+/// What a frame is doing, for the runtime's walk of compiled frames
+/// (`Error.stack`, an error's location; `NightHooks.cpp`'s `ForEachFrame`).
+/// A frame stores it in its site slot (`FrameLayout::site`) before every
+/// call out of it that can run script, allocate or throw: a helper or
+/// generic call is a `Leaf` at the op's pc; a direct call of a compiled
+/// body, or the entry of an inlined callee's frame, a `Call` that also
+/// names where the callee's frame is. So the word of every frame but the
+/// innermost on the walk names its callee's frame, and the innermost
+/// frame's names the op calling out of it. A frame's prologue stores
+/// `SiteWord::NONE` (the encoding 0, a valid Value).
+///
+/// Encoded as the bits of a Value that is a double below 2^52 (so the GC
+/// never mistakes it for a pointer): bit 0 says the word is set, bit 1
+/// that it is a `Call`, then the pc, the callee frame's offset from this
+/// frame's `vp` in slots, and the call's `argc`, in the widths
+/// `NightRegionShape.h` gives (`siteWordPcBits`, `siteWordOffsetBits`,
+/// `siteWordArgcBits`). A field that does not fit makes a `Call` a `Leaf`
+/// (the walk stops at this frame) and an out-of-range pc `NONE`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SiteWord {
+    /// Calling out of compiled code (a helper, a generic call), or
+    /// throwing, at `pc`.
+    Leaf { pc: Pc },
+    /// A call at `pc` whose callee runs compiled in the frame at
+    /// `vp + 8 * offset`, with `argc` actuals.
+    Call { pc: Pc, offset: u32, argc: u32 },
+}
+
+impl SiteWord {
+    /// No site recorded yet (what a prologue stores).
+    pub const NONE: i64 = 0;
+    const PC_SHIFT: u32 = 2;
+    const OFF_SHIFT: u32 = Self::PC_SHIFT + crate::region_shape::SITE_WORD_PC_BITS;
+    const ARGC_SHIFT: u32 = Self::OFF_SHIFT + crate::region_shape::SITE_WORD_OFFSET_BITS;
+
+    fn fits(v: u32, bits: u32) -> bool {
+        u64::from(v) < (1u64 << bits)
+    }
+
+    /// The Value bits to store.
+    pub fn encode(self) -> i64 {
+        use crate::region_shape::{SITE_WORD_ARGC_BITS, SITE_WORD_OFFSET_BITS, SITE_WORD_PC_BITS};
+        let leaf = |pc: Pc| {
+            if Self::fits(pc.get(), SITE_WORD_PC_BITS) {
+                1 | (i64::from(pc.get()) << Self::PC_SHIFT)
+            } else {
+                Self::NONE
+            }
+        };
+        match self {
+            SiteWord::Leaf { pc } => leaf(pc),
+            SiteWord::Call { pc, offset, argc } => {
+                if Self::fits(pc.get(), SITE_WORD_PC_BITS)
+                    && Self::fits(offset, SITE_WORD_OFFSET_BITS)
+                    && Self::fits(argc, SITE_WORD_ARGC_BITS)
+                {
+                    3 | (i64::from(pc.get()) << Self::PC_SHIFT)
+                        | (i64::from(offset) << Self::OFF_SHIFT)
+                        | (i64::from(argc) << Self::ARGC_SHIFT)
+                } else {
+                    leaf(pc)
+                }
+            }
+        }
+    }
+
+    /// The inverse of `encode` (tests; the runtime decodes in C++).
+    pub fn decode(w: i64) -> Option<SiteWord> {
+        use crate::region_shape::{SITE_WORD_ARGC_BITS, SITE_WORD_OFFSET_BITS, SITE_WORD_PC_BITS};
+        if w & 1 == 0 {
+            return None;
+        }
+        let field = |shift: u32, bits: u32| ((w >> shift) & ((1i64 << bits) - 1)) as u32;
+        let pc = Pc::new(field(Self::PC_SHIFT, SITE_WORD_PC_BITS));
+        Some(if w & 2 == 0 {
+            SiteWord::Leaf { pc }
+        } else {
+            SiteWord::Call {
+                pc,
+                offset: field(Self::OFF_SHIFT, SITE_WORD_OFFSET_BITS),
+                argc: field(Self::ARGC_SHIFT, SITE_WORD_ARGC_BITS),
+            }
+        })
+    }
+}
+
 /// Byte offsets of a script's baseline frame. `sp`-relative offsets are
 /// for callee, `this` and the actuals; everything else is `vp`-relative.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -155,9 +247,14 @@ impl FrameLayout {
         Self::ARGS + 8 * i
     }
 
+    /// `vp`-relative offset of the site word (`SiteWord`).
+    pub fn site(&self) -> u32 {
+        Self::ARGS + 8 * self.nargs
+    }
+
     /// `vp`-relative offset of the first local.
     pub fn local_base(&self) -> u32 {
-        Self::ARGS + 8 * self.nargs
+        self.site() + 8
     }
 
     pub fn local(&self, j: u32) -> u32 {
@@ -685,20 +782,65 @@ mod tests {
         assert_eq!(l.nlocals, 2);
         assert!(!l.rebase_vp);
         assert_eq!(l.arg(1), 24);
-        assert_eq!(l.local_base(), 32);
-        assert_eq!(l.local(1), 40);
+        assert_eq!(l.site(), 32);
+        assert_eq!(l.local_base(), 40);
+        assert_eq!(l.local(1), 48);
         assert!(!l.has_env && !l.has_args_obj && !l.has_new_target);
-        assert_eq!(l.rval(), 48);
-        assert_eq!(l.resume(), 56);
-        assert_eq!(l.backoff(), 64);
-        assert_eq!(l.operand_base(), 72);
-        assert_eq!(l.operand(2), 88);
+        assert_eq!(l.rval(), 56);
+        assert_eq!(l.resume(), 64);
+        assert_eq!(l.backoff(), 72);
+        assert_eq!(l.operand_base(), 80);
+        assert_eq!(l.operand(2), 96);
         let f = FrameLayout::full(2, 2);
-        assert_eq!(f.env(), 48);
-        assert_eq!(f.args_obj(), 56);
-        assert_eq!(f.new_target(), 64);
-        assert_eq!(f.rval(), 72);
-        assert_eq!(f.operand_base(), 96);
+        assert_eq!(f.env(), 56);
+        assert_eq!(f.args_obj(), 64);
+        assert_eq!(f.new_target(), 72);
+        assert_eq!(f.rval(), 80);
+        assert_eq!(f.operand_base(), 104);
+    }
+
+    #[test]
+    fn site_word_roundtrip_and_value_bits() {
+        use crate::region_shape::{SITE_WORD_ARGC_BITS, SITE_WORD_OFFSET_BITS, SITE_WORD_PC_BITS};
+        let max_pc = (1 << SITE_WORD_PC_BITS) - 1;
+        let max_off = (1 << SITE_WORD_OFFSET_BITS) - 1;
+        let max_argc = (1 << SITE_WORD_ARGC_BITS) - 1;
+        for w in [
+            SiteWord::Leaf { pc: Pc::new(0) },
+            SiteWord::Leaf {
+                pc: Pc::new(max_pc),
+            },
+            SiteWord::Call {
+                pc: Pc::new(7),
+                offset: 12,
+                argc: 3,
+            },
+            SiteWord::Call {
+                pc: Pc::new(max_pc),
+                offset: max_off,
+                argc: max_argc,
+            },
+        ] {
+            let bits = w.encode();
+            assert_eq!(SiteWord::decode(bits), Some(w));
+            // A double Value below 2^52: never a boxed GC thing.
+            assert!((0..1i64 << 52).contains(&bits), "{w:?} -> {bits:#x}");
+        }
+        assert_eq!(SiteWord::decode(SiteWord::NONE), None);
+        // A field that does not fit leaves a leaf at the pc, or nothing.
+        let big = SiteWord::Call {
+            pc: Pc::new(5),
+            offset: max_off + 1,
+            argc: 0,
+        };
+        assert_eq!(
+            SiteWord::decode(big.encode()),
+            Some(SiteWord::Leaf { pc: Pc::new(5) })
+        );
+        let far = SiteWord::Leaf {
+            pc: Pc::new(max_pc + 1),
+        };
+        assert_eq!(far.encode(), SiteWord::NONE);
     }
 
     #[test]

@@ -39,6 +39,23 @@ impl<'a> Lower<'a> {
         }
         // Inline frames are placed from `vp`.
         let sp = self.vp;
+        // The calling frame's site word names this frame (`SiteWord`): its
+        // offset from the caller's `vp`, and the actual count its `vp`
+        // rebase uses. The new frame has made no call yet.
+        let parent = self.f.inline_frames[fid - 1].parent;
+        let pvoff = self.frame_voff[parent as usize];
+        let argc = self.f.inline_frames[fid - 1].argc.unwrap_or(l.nargs);
+        let site = match base.checked_sub(pvoff) {
+            Some(d) if d % 8 == 0 => SiteWord::Call {
+                pc: Pc::new(self.cur_pc.saturating_sub(1)),
+                offset: d / 8,
+                argc,
+            },
+            _ => self.leaf_site(),
+        };
+        self.set_site(parent, site);
+        let none = self.i64c(SiteWord::NONE as u64);
+        self.store_i64(sp, vbase + l.site(), none);
         self.store_i64(sp, base + FrameLayout::CALLEE, boxed[0]);
         self.store_i64(sp, base + FrameLayout::THIS, boxed[1]);
         for i in 0..nact {

@@ -61,6 +61,7 @@ impl<'a> Gen<'a> {
                 let k = self.slot(d - 1);
                 let k = self.unop(Operator::I32WrapI64, k, Type::I32);
                 let rval = self.add_off(self.vp, self.layout.rval());
+                self.set_site(SiteWord::Leaf { pc: self.pc });
                 let top = self.top_addr(d);
                 self.call(
                     h.gen_check_resume,
