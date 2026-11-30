@@ -323,6 +323,7 @@ class RegressionStepsTests(unittest.TestCase):
     def test_the_regression_steps(self):
         release = (REPO / ".github/workflows/engine-release.yml").read_text()
         for name, command in (("Guest tier options contract", "run: python3 scripts/test-guest-tier-options.py build"),
+                              ("Deferred in-process build contract", "run: python3 scripts/test-inproc-warmup.py build"),
                               ("Local regressions", 'run: scripts/ci-suite.sh local "$CI_LANE"'),
                               ("Tier regressions (baseline, MIR stress)", "scripts/run-night-tests.sh build")):
             with self.subTest(step=name):

@@ -110,8 +110,15 @@ static constexpr size_t kWizenThisSlots = 8;
 // `options` is the compiler option string for the batch (the nightmonkey
 // CLI's flags, space-separated, e.g. "--pipeline baseline --dump-tiers");
 // null means the defaults. It need only live for the call.
+//
+// `warmup` defers the build (runtime/NightInproc.cpp): 0 builds the batch
+// now, before `script` runs; N > 0 prepares it and builds it once the
+// tree's scripts have been called N times per script of the tree in total,
+// so a process that ends before that never compiles anything.
+static constexpr uint32_t kNightDefaultWarmup = 1000;
 bool CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
-                      const char* options);
+                      const char* options,
+                      uint32_t warmup = kNightDefaultWarmup);
 #endif
 
 }  // namespace js
