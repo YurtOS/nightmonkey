@@ -96,7 +96,7 @@ static void CheckRefusals() {
       int before = reserveCalls;
       assert(!InprocHostReserve(4, &base));
       assert(!InprocHostReserve(4, &base));
-      assert(reserveCalls == before + 1);  // no retry
+      assert(reserveCalls == before);  // no retry
     });
     assert(err.empty());
     err = CaptureStderr([&] {
