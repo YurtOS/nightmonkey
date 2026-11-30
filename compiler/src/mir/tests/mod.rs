@@ -919,7 +919,7 @@ fn rebuilt_literal_failure_throws() {
     // pc 0, not an `unreachable` (#57).
     let text = optimized(
         "module {\n  layout L3 = { x: val{int32} }\n}\n\
-func @s1 (formals=1, locals=0, depths={0:0, 5:1}) {\n  root entry b0\n\
+func @s1 (formals=1, locals=0, depths={0:0, 3:0, 5:1}) {\n  root entry b0\n\
 b0(v0: obj{Function(s1)}, v1: val, v2: val):\n  lit.new 2 -> ok b1(v5: val{object}), err b10\n\
 b1(v5: val{object}):\n  stamp.fresh v5 0x20004\n  v6 = const.i32 7\n  v7 = box v6\n  v8: val{int32} = weaken v7\n\
   lit.init v5, v8 x, L3 -> ok b2, err b10\n\
@@ -928,9 +928,11 @@ b3(v9: i32):\n  guard.unbox.obj v5 -> ok b4(v10: obj), fail b9\n\
 b4(v10: obj):\n  guard.layout v10 L3 slots -> ok b5(v11: obj{L3 slots}), fail b9\n\
 b5(v11: obj{L3 slots}):\n  v12 = load_slot v11 x\n  return v12\n\
 b9:\n  exit pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
-b10:\n  exit.throw pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
+b10:\n  exit.throw pc=3 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
 b11:\n  exit pc=5 this=v1 args=[v2] locals=[] rval=v1 stack=[v5]\n}\n",
     );
+    // One allocation left: the rebuild on the exit's path.
+    assert_eq!(text.matches("lit.new").count(), 1, "{text}");
     let errs = alloc_err_blocks(&text);
     assert!(!errs.is_empty(), "no rebuild left:\n{text}");
     for b in errs {
@@ -950,15 +952,19 @@ fn materialized_literal_failure_throws() {
     // exit, not an `unreachable` (#57).
     let text = optimized(
         "module {\n  layout L3 = { x: val{int32} }\n}\n\
-func @s1 (formals=1, locals=0, depths={0:0, 5:1}) {\n  root entry b0\n\
+func @s1 (formals=1, locals=0, depths={0:0, 3:0, 5:1}) {\n  root entry b0\n\
 b0(v0: obj{Function(s1)}, v1: val, v2: val):\n  lit.new 1 -> ok b1(v5: val{object}), err b10\n\
 b1(v5: val{object}):\n  stamp.fresh v5 0x20004\n  v6 = const.i32 7\n  v7 = box v6\n  v8: val{int32} = weaken v7\n\
   lit.init v5, v8 x, L3 -> ok b2, err b10\n\
 b2:\n  guard.unbox.i32 v2 -> ok b3(v9: i32), fail b11\n\
 b3(v9: i32):\n  return v5\n\
-b10:\n  exit.throw pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
+b10:\n  exit.throw pc=3 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
 b11:\n  exit pc=5 this=v1 args=[v2] locals=[] rval=v1 stack=[v5]\n}\n",
     );
+    // Two allocations: the materialization at the return and the rebuild
+    // before the exit at pc 5; the literal's own (whose err exit is at
+    // pc 3, which no err edge may name now) is gone.
+    assert_eq!(text.matches("lit.new").count(), 2, "{text}");
     let errs = alloc_err_blocks(&text);
     assert!(errs.len() >= 2, "{text}");
     for b in errs {

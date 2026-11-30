@@ -8,9 +8,10 @@ gcparam('maxBytes', 32 * 1024 * 1024);
 
 var keep = new Array(1000000).fill(0);
 
-// `{ j }` escapes only at the return: pea materializes it there.
+// The literal escapes only at the return: pea materializes it there. Three
+// fields, so the million kept literals are well past the 32 MiB limit.
 function make(j) {
-  return { j };
+  return { j, a: j, b: j };
 }
 
 function fill() {

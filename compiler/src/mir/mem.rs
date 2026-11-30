@@ -495,6 +495,9 @@ fn meet_fields(a: &[FieldState], b: &[FieldState]) -> Vec<FieldState> {
 /// handler from an older state could repeat what ran since. That is what
 /// an exception from a failed Ion bailout (a recovered object it could not
 /// allocate) does to the Ion frame.
+/// That includes an async function's implicit catch: an out of memory
+/// there leaves the function as an exception instead of rejecting its
+/// promise, again as the failed Ion bailout's does.
 pub(crate) fn alloc_fail_exit(f: &mut Func) -> Block {
     use crate::mir::ops::ConstVal;
     let pc = crate::ids::Pc::new(0);
@@ -587,13 +590,14 @@ pub fn sroa(m: &Module, f: &mut Func) -> usize {
         }
         n += plans.len();
         let mut inst_block = snap.inst_block;
-        // The rebuilds' allocations may fail (out of memory).
-        let oom = alloc_fail_exit(f);
+        // The rebuilds' allocations may fail (out of memory): one exit
+        // for the round, made by the first rebuild.
+        let mut oom: Option<Block> = None;
         // Loads' replacements last, all at once: one object's field may
         // be another's load (chains resolve).
         let mut subst: BTreeMap<Value, Value> = BTreeMap::new();
         for p in &plans {
-            apply_plan(f, p, &mut inst_block, oom);
+            apply_plan(f, p, &mut inst_block, &mut oom);
             subst.extend(p.subst.iter().map(|(&a, &b)| (a, b)));
         }
         replace_values(f, &subst);
@@ -1013,7 +1017,12 @@ fn plan_one(m: &Module, f: &Func, snap: &Snapshot, t: Inst) -> Option<Plan> {
 
 /// Rewrite one planned object away. `inst_block` follows the moves (an
 /// exit two objects rebuild before moves twice).
-fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, oom: Block) {
+fn apply_plan(
+    f: &mut Func,
+    p: &Plan,
+    inst_block: &mut BTreeMap<Inst, Block>,
+    oom: &mut Option<Block>,
+) {
     use crate::mir::types::TagSet;
     let Plan {
         t,
@@ -1040,6 +1049,7 @@ fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, oo
         let pos = f.blocks[b].insts.iter().position(|&x| x == e).unwrap();
         let tail: Vec<Inst> = f.blocks[b].insts.split_off(pos);
         debug_assert_eq!(tail, vec![e]);
+        let oom = *oom.get_or_insert_with(|| alloc_fail_exit(f));
         let frame = f.inst_frame[e];
         let first = f.insts.len();
         let mut cur = b;
