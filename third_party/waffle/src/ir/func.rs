@@ -622,11 +622,21 @@ impl FunctionBody {
         Ok(())
     }
 
-    /// Whether the backend's Reducifier makes this body reducible with
-    /// at most `max_blocks` blocks (always, for a reducible body). This
-    /// runs the Reducifier, which clones up to `max_blocks` blocks of an
-    /// irreducible body before it gives up.
+    /// Whether the backend's Reducifier makes this body reducible with at
+    /// most `max_blocks` blocks in all: always for a reducible body; for an
+    /// irreducible one, only if it is also valid. For an irreducible body
+    /// this copies it, runs the max-SSA cut, and clones blocks until the
+    /// total would exceed `max_blocks`.
     pub fn reducifies_within(&self, max_blocks: usize) -> bool {
+        if self.verify_reducible().is_ok() {
+            return true;
+        }
+        // The Reducifier panics on an invalid result; the backend
+        // validates first, and so does this. (Only here: `validate` is
+        // quadratic on long block chains.)
+        if self.validate().is_err() {
+            return false;
+        }
         crate::backend::reducify::Reducifier::new(self)
             .with_block_limit(max_blocks)
             .run()

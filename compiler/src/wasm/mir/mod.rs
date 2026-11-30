@@ -106,8 +106,8 @@ pub fn prebuild(
 }
 
 /// The most blocks a lowered MIR body may reducify into: four times its
-/// own (measured growth is at most 1.4x, docs/MIR.md, W), plus slack for
-/// small bodies.
+/// own (growth was at most 1.4x over the jit-tests at M3, docs/MIR.md, W;
+/// #56's body grew past 33x), plus slack for small bodies.
 fn max_reducified_blocks(blocks: usize) -> usize {
     blocks.saturating_mul(4).saturating_add(256)
 }
@@ -218,7 +218,8 @@ pub fn translate_script(
     // duplicates code until it is reducible: usually a fraction more
     // blocks (docs/MIR.md, W), but it can multiply a large body past the
     // memory the in-process compiler has (#56). Such a body declines to
-    // baseline alone, which has no onramps.
+    // baseline alone, which has no onramps. (An invalid irreducible body
+    // declines here too, where the backend would have refused it.)
     let max_blocks = max_reducified_blocks(lowered.body.blocks.len());
     if !lowered.body.reducifies_within(max_blocks) {
         return Ok(Err(format!(

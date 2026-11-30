@@ -1388,7 +1388,8 @@ the numbers call for it.
   400): an inner loop gets a root only when its outermost enclosing loop
   spans at most `N` bytecode bytes. In this data the default behaved the
   same as no limit.
-- **No reducifier change is called for.** The one waffle change so far
+- **No reducifier change is called for** (at M3; superseded by the
+  bound below). The one waffle change so far
   is the alias fix M3 needed. MIR's coverage is still the M2 subset,
   so re-measure once M4 widens it.
 - **Later (#56):** with M4's coverage, Node's test-fs-readdir-types.js
