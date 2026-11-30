@@ -18,8 +18,12 @@ Apache-2.0 WITH LLVM-exception) except:
   applies `max_reducified_blocks` (16x the body's blocks plus 4,096), so
   `Module::to_wasm_bytes` returns an error instead of exhausting memory;
   `FunctionBody::reducifies_within` lets a caller test a (validated) body
-  first. The limit counts blocks; the copy of the body and the max-SSA cut
-  that precede the duplication are not bounded by it. An
+  first (an invalid irreducible body is an error). The limit counts blocks;
+  the copy of the body, the max-SSA cut and the values in cloned blocks are
+  not bounded by it. The backstop applies to every body, so a regex matcher
+  (which reducifies in every pipeline, with no pre-check) past it fails the
+  whole module: the in-process batch stays interpreted, the snapshot build
+  fails. An
   onramp into an inner loop of a ~2,400-block MIR body made it grow 33x,
   and a larger one exhausted the in-process compiler's memory.
   `compiler/tests/reducify_limit.rs` covers it.

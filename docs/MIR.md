@@ -1399,7 +1399,7 @@ the numbers call for it.
   aborted the process (a smaller variant: 2,435 blocks to 81,009). The
   duplication is now bounded: a lowered body that would reducify into
   more than 4x its blocks plus 256 declines to baseline alone
-  (`max_reducified_blocks` in `wasm/mir/mod.rs`), and waffle's backend
+  (`max_mir_reducified_blocks` in `wasm/mir/mod.rs`), and waffle's backend
   refuses more than 16x plus 4,096 (third_party/waffle/NIGHTMONKEY.md).
 
 **M4. Objects and calls**

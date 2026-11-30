@@ -105,10 +105,13 @@ pub fn prebuild(
     Prebuilt { built, diag }
 }
 
-/// The most blocks a lowered MIR body may reducify into: four times its
-/// own (growth was at most 1.4x over the jit-tests at M3, docs/MIR.md, W;
-/// #56's body grew past 33x), plus slack for small bodies.
-fn max_reducified_blocks(blocks: usize) -> usize {
+/// The most blocks a lowered MIR body may reducify into before it declines
+/// to baseline: four times its own (growth was at most 1.4x over the
+/// jit-tests at M3, docs/MIR.md, W; #56's body grew past 33x), plus slack
+/// for small bodies. Well under waffle's own backstop
+/// (`max_reducified_blocks` in third_party/waffle/src/backend/mod.rs, 16x
+/// plus 4,096).
+fn max_mir_reducified_blocks(blocks: usize) -> usize {
     blocks.saturating_mul(4).saturating_add(256)
 }
 
@@ -214,26 +217,6 @@ pub fn translate_script(
         Ok(l) => l,
         Err(reason) => return Ok(Err(reason)),
     };
-    // Onramps can make the body irreducible, and waffle's backend then
-    // duplicates code until it is reducible: usually a fraction more
-    // blocks (docs/MIR.md, W), but it can multiply a large body past the
-    // memory the in-process compiler has (#56). Such a body declines to
-    // baseline alone, which has no onramps. (An invalid irreducible body
-    // declines here too, where the backend would have refused it.)
-    let max_blocks = max_reducified_blocks(lowered.body.blocks.len());
-    if !lowered.body.reducifies_within(max_blocks) {
-        return Ok(Err(format!(
-            "reducifying the body would take more than {max_blocks} blocks"
-        )));
-    }
-    // The baseline companion is built only once lowering has succeeded: a
-    // declined script falls back to a standalone baseline body (built
-    // without onramps), so building it earlier would be thrown away.
-    let base =
-        match baseline::build_body(ctx, m, atoms, sid, script, is_global, &resumes, &onramps)? {
-            Ok(b) => b,
-            Err(reason) => return Ok(Err(format!("baseline declined: {reason}"))),
-        };
     // A lowering bug (a value used where its definition does not
     // dominate) shows here, not at module serialization.
     if ctx.opts.strict_coverage || ctx.opts.mir_stress > 0 {
@@ -243,6 +226,30 @@ pub fn translate_script(
             ));
         }
     }
+    // Onramps can make the body irreducible, and waffle's backend then
+    // duplicates code until it is reducible: usually a fraction more
+    // blocks (docs/MIR.md, W), but it multiplied #56's large body until
+    // the in-process compiler ran out of memory. A body that would grow
+    // past the limit (counted in blocks) declines to baseline alone, which
+    // has no onramps.
+    let max_blocks = max_mir_reducified_blocks(lowered.body.blocks.len());
+    match lowered.body.reducifies_within(max_blocks) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(Err(format!(
+                "reducifying the body would take more than {max_blocks} blocks"
+            )))
+        }
+        Err(e) => return Ok(Err(format!("BUG: lowered body is not valid SSA ({e})"))),
+    }
+    // The baseline companion is built only once lowering has succeeded: a
+    // declined script falls back to a standalone baseline body (built
+    // without onramps), so building it earlier would be thrown away.
+    let base =
+        match baseline::build_body(ctx, m, atoms, sid, script, is_global, &resumes, &onramps)? {
+            Ok(b) => b,
+            Err(reason) => return Ok(Err(format!("baseline declined: {reason}"))),
+        };
     let params: usize = lowered.body.blocks.values().map(|b| b.params.len()).sum();
     let edge_args: usize = lowered
         .body

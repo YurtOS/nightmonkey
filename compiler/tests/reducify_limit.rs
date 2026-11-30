@@ -64,8 +64,11 @@ fn reducifies_within_counts_the_duplicated_blocks() {
         let body = side_entered_nest(&mut m, depth);
         assert!(body.verify_reducible().is_err());
         let blocks = (depth + 1) * (depth + 1);
-        assert!(body.reducifies_within(blocks), "depth {depth}");
-        assert!(!body.reducifies_within(blocks - 1), "depth {depth}");
+        assert!(body.reducifies_within(blocks).unwrap(), "depth {depth}");
+        assert!(
+            !body.reducifies_within(blocks - 1).unwrap(),
+            "depth {depth}"
+        );
     }
 }
 
@@ -82,7 +85,7 @@ fn a_reducible_body_is_within_any_limit() {
     body.set_terminator(exit, Terminator::Return { values: vec![] });
     body.recompute_edges();
     assert!(body.verify_reducible().is_ok());
-    assert!(body.reducifies_within(0));
+    assert!(body.reducifies_within(0).unwrap());
 }
 
 /// Serializing a module whose body would duplicate past the backstop fails
