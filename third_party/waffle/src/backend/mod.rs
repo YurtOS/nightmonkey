@@ -39,6 +39,13 @@ macro_rules! op {
     };
 }
 
+/// The backstop on the Reducifier's code duplication: past this many
+/// blocks, compiling the body fails instead of duplicating further (the
+/// duplication can be exponential; see `reducify`'s module docs).
+pub fn max_reducified_blocks(blocks: usize) -> usize {
+    blocks.saturating_mul(16).saturating_add(4096)
+}
+
 impl<'a> WasmFuncBackend<'a> {
     pub fn compile(body: &'a FunctionBody) -> Result<wasm_encoder::Function> {
         body.validate()?;
@@ -48,7 +55,9 @@ impl<'a> WasmFuncBackend<'a> {
         // body), we have to run the Reducifier first, own its result
         // in this stack frame, then construct the `WasmFuncBackend`
         // state and run the rest of the compilation in `lower()`.
-        let body = Reducifier::new(body).run();
+        let body = Reducifier::new(body)
+            .with_block_limit(max_reducified_blocks(body.blocks.len()))
+            .run()?;
         let cfg = CFGInfo::new(&body);
         let state = WasmFuncBackend { body, cfg };
         state.lower()
