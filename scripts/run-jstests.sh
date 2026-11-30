@@ -7,7 +7,12 @@
 # Both lanes skip tests/wasi-jstests-excludes.txt (tests the wasm32-wasi
 # shell cannot run at all). The AOT lane (default) also skips
 # tests/jstests-excludes.txt; NIGHT_INPROCESS_OFF=1 runs the tier-off
-# baseline lane.
+# baseline lane. NIGHT_DIFFERENTIAL=1 runs the AOT lane through
+# scripts/aot-differential-shell.sh, which also runs each test in the
+# interpreter and records any difference under NIGHT_DIFF_OUT
+# (scripts/run-aot-differential.sh drives it); the verdicts stay the AOT
+# lane's, and each test gets time for its runs. Each list may have a tests/<list>-<engine version>.txt
+# companion for that engine.
 # The full suite takes hours; pass a path filter to narrow it.
 # Automation output is required to verify actual passing execution results.
 set -euo pipefail
@@ -28,9 +33,24 @@ if [ $# -ge 1 ] && [ "$1" = "--" ]; then
   shift
 fi
 
-excludes=(--exclude-file "$here/tests/wasi-jstests-excludes.txt")
+# The engine version the build is configured for (NIGHT_ENGINE_VERSION);
+# tests/<list>-<version>.txt, where present, adds that version's exclusions
+# (a test only that engine fails, so that the others keep their coverage), as
+# run-jit-tests.sh does.
+version=
+if [ -f "$build/CMakeCache.txt" ]; then
+  version=$(sed -n 's/^NIGHT_ENGINE_VERSION:[A-Z]*=//p' "$build/CMakeCache.txt")
+fi
+add_list() {
+  excludes+=(--exclude-file "$here/tests/$1.txt")
+  if [ -n "$version" ] && [ -f "$here/tests/$1-$version.txt" ]; then
+    excludes+=(--exclude-file "$here/tests/$1-$version.txt")
+  fi
+}
+excludes=()
+add_list wasi-jstests-excludes
 if [ "${NIGHT_INPROCESS_OFF:-0}" != 1 ]; then
-  excludes+=(--exclude-file "$here/tests/jstests-excludes.txt")
+  add_list jstests-excludes
 fi
 
 # jstests.py reads TARGET_XPCOM_ABI, OS_TARGET and MOZ_DEBUG from a
@@ -52,6 +72,22 @@ if [ -e "$firefox/xul-info.txt" ]; then
   fi
 fi
 
+shell=$build/bin/inproc-shell.sh
+harness_args=()
+if [ "${NIGHT_DIFFERENTIAL:-0}" = 1 ]; then
+  if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ]; then
+    echo "run-jstests: NIGHT_DIFFERENTIAL=1 runs both lanes itself; unset NIGHT_INPROCESS_OFF" >&2
+    exit 2
+  fi
+  : "${NIGHT_DIFF_OUT:?NIGHT_DIFFERENTIAL=1 needs NIGHT_DIFF_OUT}"
+  shell=$here/scripts/aot-differential-shell.sh
+  export NIGHT_DIFF_BUILD=$build NIGHT_DIFF_TESTS_ROOT=$firefox/js/src/tests
+  # jstests.py's default is 150 s per test; each lane gets that
+  # (NIGHT_DIFF_TIMEOUT), and a test runs up to four lanes (a mismatch
+  # reruns the interpreter twice), so the harness waits a little longer.
+  harness_args=(--timeout=630)
+fi
+
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 python3 -u "$here/scripts/run-jstests-checked.py" "$firefox/js/src/tests/jstests.py" \
@@ -59,5 +95,6 @@ python3 -u "$here/scripts/run-jstests-checked.py" "$firefox/js/src/tests/jstests
   --xul-info="$xul_info" \
   "${excludes[@]}" \
   --wpt=disabled \
-  "$build/bin/inproc-shell.sh" "$@" 2>&1 | tee "$log"
+  ${harness_args[@]+"${harness_args[@]}"} \
+  "$shell" "$@" 2>&1 | tee "$log"
 python3 "$here/scripts/check-test-log.py" jstests "$log"

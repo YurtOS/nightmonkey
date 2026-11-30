@@ -284,11 +284,15 @@ fn add_funcs_impl(
         (blobs, extern_indices)
     };
 
-    let funcs: Vec<ParsedFunc> = blobs
+    #[allow(unused_mut)] // mutated only with the inject-divergence feature
+    let mut funcs: Vec<ParsedFunc> = blobs
         .iter()
         .enumerate()
         .map(|(i, b)| parse_blob(b).with_context(|| format!("parsing function blob {i}")))
         .collect::<Result<_>>()?;
+    // A test build's deliberate divergence (src/inject.rs); absent otherwise.
+    #[cfg(feature = "inject-divergence")]
+    crate::inject::apply(funcs.iter_mut().map(|f| &mut f.body))?;
 
     // Gather handles to the guest's memories, tables and globals (added as
     // synthetic exports during module editing), in import order.

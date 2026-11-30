@@ -19,6 +19,7 @@
 #include <vector>    // std::vector
 
 #include "jsapi.h"   // JS_NewPlainObject, JS_DefineFunction
+#include "jsfriendapi.h"  // js::GetPropertyKeys, JSITER_*
 #include "runtime/NightEngineVersion.h"  // JSOP_SEMANTICS_VERSION
 #if JSOP_SEMANTICS_VERSION >= 2
 #  include "builtin/Math.h"    // js::math_sin_fdlibm_impl, js::ecmaPow
@@ -126,6 +127,24 @@ template <typename T>
 static inline T* LinMem(uintptr_t addr) {
   return reinterpret_cast<T*>(addr);
 }
+
+// The generic call helpers' record of the compiled frame making the call
+// (see night_runtime_call's `callerSp`): 159 only, where the engine can be
+// asked who called a native (ExternalCompilerHooks::innermostFrame).
+#if JSOP_SEMANTICS_VERSION >= 2
+class MOZ_RAII CallerFrameGuard {
+  js::nightrt::AutoCallerFrame guard_;
+
+ public:
+  CallerFrameGuard(JSContext* cx, uint32_t callerSp)
+      : guard_(cx, callerSp ? LinMem<JS::Value>(callerSp) : nullptr) {}
+};
+#else
+class CallerFrameGuard {
+ public:
+  CallerFrameGuard(JSContext*, uint32_t) {}
+};
+#endif
 
 // Little-endian cursor over a merge-embedded byte table. `u32()` reads without
 // its own bounds check -- callers gate on `remaining()` exactly as the
@@ -1155,6 +1174,117 @@ static bool GetOwnData(JSContext* cx, JS::HandleObject obj, const char* name,
   return GetOwnDataPropertyValue(cx, obj, id, v);
 }
 
+// The pristine-builtin snapshot (NightEnv.h). night_runtime_install_env reads
+// its originals off these holders: the global's standard names, the standard
+// prototypes and constructors, Math and Reflect. Every own data property of
+// each holder is recorded, so a capture added to install_env is covered
+// without a list here to keep in sync; a holder it starts reading must be
+// added below. Recording more than install_env reads only makes the check
+// stricter (a replaced Array.prototype.map also defers to the interpreter).
+struct PristineProp {
+  PristineProp(JSContext* cx, JSObject* h, jsid i, const JS::Value& v)
+      : holder(cx, h), id(cx, i), value(cx, v) {}
+  JS::PersistentRootedObject holder;
+  JS::PersistentRootedId id;
+  JS::PersistentRootedValue value;
+};
+static std::deque<PristineProp>* gPristine = nullptr;
+
+static bool PristineHolders(JSContext* cx, JS::RootedObjectVector& out) {
+  JS::RootedObject g(cx, JS::CurrentGlobalOrNull(cx));
+  if (!g) {
+    return false;
+  }
+  if (!out.append(g)) {
+    return false;
+  }
+  static const JSProtoKey kProtos[] = {JSProto_Array,  JSProto_Function,
+                                       JSProto_Object, JSProto_String,
+                                       JSProto_RegExp, JSProto_Map};
+  JS::RootedObject proto(cx);
+  JS::RootedValue ctor(cx);
+  for (JSProtoKey key : kProtos) {
+    if (!JS_GetClassPrototype(cx, key, &proto) || !proto ||
+        !out.append(proto)) {
+      return false;
+    }
+    if (GetOwnData(cx, proto, "constructor", &ctor) && ctor.isObject() &&
+        !out.append(&ctor.toObject())) {
+      return false;
+    }
+  }
+  JS::RootedValue v(cx);
+  for (const char* name : {"Math", "Reflect"}) {
+    if (GetOwnData(cx, g, name, &v) && v.isObject() &&
+        !out.append(&v.toObject())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+extern "C" bool night_runtime_capture_pristine_builtins(JSContext* cx) {
+  if (!gPristine) {
+    gPristine = new std::deque<PristineProp>();
+  }
+  gPristine->clear();
+  JS::RootedObjectVector holders(cx);
+  if (!PristineHolders(cx, holders)) {
+    JS_ClearPendingException(cx);
+    return false;
+  }
+  JS::RootedObject g(cx, JS::CurrentGlobalOrNull(cx));
+  JS::RootedIdVector ids(cx);
+  JS::RootedValue v(cx);
+  for (size_t h = 0; h < holders.length(); h++) {
+    JS::RootedObject obj(cx, holders[h]);
+    ids.clear();
+    if (obj == g) {
+      // The global holds the program's own bindings too, which change as it
+      // runs: only the standard names install_env reaches through it.
+      for (const char* name : {"Math", "Reflect", "parseInt", "Object",
+                               "String", "Array", "Function", "RegExp",
+                               "Map"}) {
+        JS::RootedString str(cx, JS_AtomizeAndPinString(cx, name));
+        JS::RootedId id(cx);
+        if (!str || !JS_StringToId(cx, str, &id) || !ids.append(id)) {
+          JS_ClearPendingException(cx);
+          return false;
+        }
+      }
+    } else if (!js::GetPropertyKeys(
+                   cx, obj, JSITER_OWNONLY | JSITER_HIDDEN | JSITER_SYMBOLS,
+                   &ids)) {
+      JS_ClearPendingException(cx);
+      return false;
+    }
+    for (size_t i = 0; i < ids.length(); i++) {
+      JS::RootedId id(cx, ids[i]);
+      if (GetOwnDataPropertyValue(cx, obj, id, &v)) {
+        gPristine->emplace_back(cx, obj, id, v);
+      }
+    }
+  }
+  return true;
+}
+
+extern "C" bool night_runtime_pristine_builtins_unchanged(JSContext* cx) {
+  if (!gPristine) {
+    return false;
+  }
+  JS::RootedValue v(cx);
+  for (PristineProp& p : *gPristine) {
+    if (!GetOwnDataPropertyValue(cx, p.holder, p.id, &v) ||
+        v.get().asRawBits() != p.value.get().asRawBits()) {
+      return false;
+    }
+  }
+  // The holders themselves: a replaced global Math or Reflect is a global
+  // name, recorded above; the standard prototypes cannot be replaced.
+  gPristine->clear();
+  return true;
+}
+
 // Resolve a dotted global path ("Array.prototype.forEach") to a JSFunction.
 // A final "@@name" component is a well-known-symbol key (e.g.
 // "RegExp.prototype.@@replace"); a "%Name%" path is a self-hosting intrinsic.
@@ -1525,8 +1655,19 @@ extern "C" void night_runtime_arm_gname_fuses_from_live(JSContext* cx) {
   }
 }
 
+// The context the process's one environment was installed for. Compiled code
+// addresses its regions absolutely, so a second environment, or a second
+// context running on the first one's, would share state keyed by the wrong
+// heap (docs/DESIGN.md section 1).
+static JSContext* gNightEnvContext = nullptr;
+
+JSContext* night_runtime_env_context() { return gNightEnvContext; }
+
 bool night_runtime_install_env(JSContext* cx,
                                const js::night::NightEnvDesc& env) {
+  MOZ_RELEASE_ASSERT(!gNightEnvContext,
+                     "only one NightMonkey environment may be installed");
+  gNightEnvContext = cx;
   // Everything the image published about its reserved regions, taken as
   // one table rather than a global per field. Helpers with no context
   // argument resolve theirs through RtState(cx).cx.
@@ -4896,21 +5037,23 @@ js::night::NightRuntimeData& js::night::NightData(JSContext* cx) {
 }
 }
 
-// Re-read after wizer resume (`JS::NightActivate`): the program's top level
-// runs while wizening, so a setting latched then would be the snapshot's.
-#ifdef __wasi__
-void __wasilibc_deinitialize_environ(void);
-void __wasilibc_initialize_environ(void);
-#endif
-void NightCensusTraceRearm() {
-  JSContext* cx = CurrentNightContext();
-#ifdef __wasi__
-  // The environment wasi-libc read while wizening is the snapshot's.
-  __wasilibc_deinitialize_environ();
-  __wasilibc_initialize_environ();
-#endif
+// `NIGHT_CENSUS_TRACE`, read from the environment only in a build with
+// -DNIGHT_DEBUG_ENV=ON: an embedder may stub the environment, so a default
+// build never looks (tracing is then off).
+static int64_t NightCensusTraceSetting() {
+#ifdef NIGHT_DEBUG_ENV
   const char* e = getenv("NIGHT_CENSUS_TRACE");
-  RtCensus(cx).trace = e ? atoll(e) : 0;
+  return e ? atoll(e) : 0;
+#else
+  return 0;
+#endif
+}
+// Re-read at activation after a wizer resume (`JS::NightActivate`): the
+// program's top level runs while wizening, so a setting latched then would be
+// the snapshot's. The shell refreshes wasi-libc's environment before it
+// activates (shell/nightshell.cpp).
+void NightCensusTraceRearm() {
+  RtCensus(CurrentNightContext()).trace = NightCensusTraceSetting();
 }
 static void NightCensusTrace(uint32_t kind, uint64_t id);
 // The trace line of a set-helper store to a published object with TYPES:
@@ -4981,8 +5124,7 @@ void NightCensusTraceConstructing(uint32_t oldWord, uint32_t newWord,
 static void NightCensusTrace(uint32_t kind, uint64_t id) {
   JSContext* cx = CurrentNightContext();
   if (RtCensus(cx).trace < 0) {
-    const char* e = getenv("NIGHT_CENSUS_TRACE");
-    RtCensus(cx).trace = e ? atoll(e) : 0;
+    RtCensus(cx).trace = NightCensusTraceSetting();
   }
   if (RtCensus(cx).trace > 0) {
     RtCensus(cx).trace--;
@@ -6085,8 +6227,10 @@ bool night_runtime_to_async_iter(JSContext* cx, uint32_t top, uint64_t iter,
 // here.
 bool night_runtime_spread_call(JSContext* cx, uint32_t top, uint64_t calleeBits,
                                uint64_t thisvBits, uint64_t arrBits,
-                               uint64_t newTargetBits, uint32_t constructing) {
+                               uint64_t newTargetBits, uint32_t constructing,
+                               uint32_t callerSp) {
   SetNightTop(cx, top);
+  CallerFrameGuard caller(cx, callerSp);
   JS::RootedValue callee(cx, JS::Value::fromRawBits(calleeBits));
   JS::RootedValue thisv(cx, JS::Value::fromRawBits(thisvBits));
   JS::RootedValue arr(cx, JS::Value::fromRawBits(arrBits));
@@ -6658,7 +6802,7 @@ bool night_runtime_add(JSContext* cx, uint32_t top, uint64_t a, uint64_t b) {
 }
 
 bool night_runtime_call_iter(JSContext* cx, uint32_t top, uint32_t sp,
-                             uint32_t argc) {
+                             uint32_t argc, uint32_t callerSp) {
   JS::Value* frame = LinMem<JS::Value>(sp);
   if (frame[0].isPrimitive()) {
     SetNightTop(cx, top);
@@ -6677,12 +6821,13 @@ bool night_runtime_call_iter(JSContext* cx, uint32_t top, uint32_t sp,
                          fallback);
     return false;
   }
-  return night_runtime_call(cx, top, sp, argc);
+  return night_runtime_call(cx, top, sp, argc, callerSp);
 }
 
 bool night_runtime_call(JSContext* cx, uint32_t top, uint32_t sp,
-                        uint32_t argc) {
+                        uint32_t argc, uint32_t callerSp) {
   SetNightTop(cx, top);
+  CallerFrameGuard caller(cx, callerSp);
   // The frame at `sp` is [callee, this, arg0..arg_{argc-1}] as boxed Values
   // (rooted: `top` covers it). Invoke via the engine call path (which itself
   // dispatches to AOT/interpreter/native).
@@ -6884,19 +7029,19 @@ bool night_runtime_call(JSContext* cx, uint32_t top, uint32_t sp,
 // mirrors night_runtime_call's native tail without the classify / apply-call /
 // RegExp / rope-flatten / tracing branches.
 bool night_runtime_native_dispatch(JSContext* cx, uint32_t top, uint32_t sp,
-                                   uint32_t argc) {
+                                   uint32_t argc, uint32_t callerSp) {
   SetNightTop(cx, top);
   JS::Value* frame = LinMem<JS::Value>(sp);
   JSFunction* fun = &frame[0].toObject().as<JSFunction>();
   // Defensive: cells are only armed for natives, but never call a non-native
   // native() -- fall back to the generic path (also handles apply/call/etc).
   if (MOZ_UNLIKELY(!fun->isNativeFun())) {
-    return night_runtime_call(cx, top, sp, argc);
+    return night_runtime_call(cx, top, sp, argc, callerSp);
   }
   // fun_apply/fun_call want night_runtime_call's AOT-forwarding fast arms.
   JSNative native = fun->native();
   if (MOZ_UNLIKELY(native == js::fun_apply || native == js::fun_call)) {
-    return night_runtime_call(cx, top, sp, argc);
+    return night_runtime_call(cx, top, sp, argc, callerSp);
   }
   // The defineProperty family must run night_runtime_call's binding-fuse blow
   // intercept (a global-binding redefinition bypasses every compiled write
@@ -6909,7 +7054,7 @@ bool night_runtime_native_dispatch(JSContext* cx, uint32_t top, uint32_t sp,
                RtFns(cx).reflectDefineProperty->get().asRawBits()) ||
           (RtFns(cx).defineProperties &&
            frame[0].asRawBits() == RtFns(cx).defineProperties->get().asRawBits()))) {
-    return night_runtime_call(cx, top, sp, argc);
+    return night_runtime_call(cx, top, sp, argc, callerSp);
   }
   // RegExpMatcher/RegExpSearcher with an AOT wasm matcher: run the collapsed
   // fast path (matcher call + statics + result in one frame), skipping the
@@ -6968,6 +7113,7 @@ bool night_runtime_native_dispatch(JSContext* cx, uint32_t top, uint32_t sp,
       }
     }
   }
+  CallerFrameGuard caller(cx, callerSp);
   js::AutoCheckRecursionLimit recursion(cx);
   if (!recursion.check(cx)) {
     return false;
@@ -7059,8 +7205,9 @@ bool night_runtime_apply_fwd(JSContext* cx, uint32_t top, uint64_t applyFnBits,
 // to the out-slot at `top`.
 bool night_runtime_construct(JSContext* cx, uint32_t top, uint32_t sp,
                              uint32_t argc, uint32_t nSlots,
-                             uint32_t stampWord) {
+                             uint32_t stampWord, uint32_t callerSp) {
   SetNightTop(cx, top);
+  CallerFrameGuard caller(cx, callerSp);
 #ifdef ENABLE_JS_NIGHTMONKEY
   return js::night::NightConstruct(cx, LinMem<void>(sp), argc, nSlots,
                                    stampWord, LinMem<uint64_t>(top));
@@ -7769,7 +7916,7 @@ bool night_runtime_eval(JSContext* cx, uint32_t top, uint32_t sp,
   SetNightTop(cx, top);
   JS::Value* frame = LinMem<JS::Value>(sp);
   if (!cx->global()->valueIsEval(frame[0])) {
-    return night_runtime_call(cx, top, sp, argc);
+    return night_runtime_call(cx, top, sp, argc, 0);
   }
   JS::RootedValue arg(cx, argc > 0 ? frame[2] : JS::UndefinedValue());
   JS::RootedObject envChain(cx, &JS::Value::fromRawBits(env).toObject());
@@ -7792,7 +7939,7 @@ bool night_runtime_spread_eval(JSContext* cx, uint32_t top, uint64_t callee,
   SetNightTop(cx, top);
   if (!cx->global()->valueIsEval(JS::Value::fromRawBits(callee))) {
     return night_runtime_spread_call(cx, top, callee, thisv, arr,
-                                     JS::NullValue().asRawBits(), 0);
+                                     JS::NullValue().asRawBits(), 0, 0);
   }
   JS::RootedObject arrObj(cx, &JS::Value::fromRawBits(arr).toObject());
   JS::RootedValue arg(cx);

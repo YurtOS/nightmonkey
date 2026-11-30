@@ -206,13 +206,34 @@ extern NightRegistration gNightRegistration;
 // runtime tables; AOT dispatch stays disabled before that.
 extern bool gNightActivated;
 
+// Warm-up words (the deferred in-process batch, runtime/NightInproc.cpp).
+// While a batch waits for its tree to get warm, each script of the tree
+// carries a script word with the top bit set instead of a table index: the
+// low bits count its calls. A nonzero word is what makes the engine call the
+// entry hooks, so the hooks see every call of the tree and count it; they
+// never enter compiled code for such a word. When the batch is built every
+// warm-up word is replaced, by a table index or by 0.
+constexpr uintptr_t kNightWarmupTag = uintptr_t(1)
+                                      << (sizeof(uintptr_t) * 8 - 1);
+constexpr uintptr_t kNightWarmupCountMask = kNightWarmupTag - 1;
+inline bool IsNightWarmupWord(uintptr_t word) {
+  return (word & kNightWarmupTag) != 0;
+}
+// Set while a deferred batch waits: the entry hooks call it for a script
+// whose word is a warm-up word. False means an error (the call fails).
+extern bool (*gNightWarmupCall)(JSContext* cx, JSScript* script);
+
 void NightBuildLayoutDescriptor();
 
 // Delazify `script`'s function tree and add it to the registration digest
 // without recording a new root (extra compilation roots beyond the user
 // tree, e.g. self-hosted builtins joining an in-process batch). Requires a
-// prior JS::NightRegisterRoot.
-bool NightAppendDigestTree(JSContext* cx, JS::Handle<JSScript*> script);
+// prior JS::NightRegisterRoot. The digest covers every registered script, so
+// rebuilding it per tree is quadratic: a caller appending several trees
+// passes `rebuildDigest = false` and calls NightRebuildDigest once after.
+bool NightAppendDigestTree(JSContext* cx, JS::Handle<JSScript*> script,
+                           bool rebuildDigest = true);
+bool NightRebuildDigest(JSContext* cx);
 
 // Re-derive every raw address the registration block mirrors from the copies
 // the GC traces (the rooted script vectors), so a compacting GC during the
@@ -252,7 +273,12 @@ extern JS_PUBLIC_API bool NightRegisterRoot(JSContext* cx,
                                             bool executedAtInit);
 
 // One-time arming after wizer resume; a no-op (returning false) when the
-// module was not transformed. Idempotent.
+// module was not transformed. Repeating a successful call is a no-op; a
+// failed activation is final, and calling again aborts (#52). On WASI the
+// embedding drops wasi-libc's environment after the resume and before this
+// call (the shell does, shell/nightshell.cpp): until then getenv returns the
+// wizening process's values, for the program and for the -DNIGHT_DEBUG_ENV
+// reads here.
 extern JS_PUBLIC_API bool NightActivate(JSContext* cx);
 
 // Empty every cache and cell NightMonkey keeps about `cx`'s heap: the

@@ -84,6 +84,12 @@ jobs:
       - name: Test workspace (ff147)
         if: matrix.check == 'test'
         run: cargo test --workspace --locked --no-default-features --features ff147
+      - name: Test workspace (ff160)
+        if: matrix.check == 'test'
+        run: cargo test --workspace --locked --no-default-features --features ff160
+      - name: Test workspace (ff159)
+        if: matrix.check == 'test'
+        run: cargo test --workspace --locked --no-default-features --features ff159
       - name: Lint workspace
         if: matrix.check == 'clippy'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -92,6 +98,16 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --locked --no-default-features --features ff147 -- -D warnings
           cargo clippy --workspace --all-targets --locked --no-default-features --features ff147,parallel -- -D warnings
+      - name: Lint workspace (ff160)
+        if: matrix.check == 'clippy'
+        run: |
+          cargo clippy --workspace --all-targets --locked --no-default-features --features ff160 -- -D warnings
+          cargo clippy --workspace --all-targets --locked --no-default-features --features ff160,parallel -- -D warnings
+      - name: Lint workspace (ff159)
+        if: matrix.check == 'clippy'
+        run: |
+          cargo clippy --workspace --all-targets --locked --no-default-features --features ff159 -- -D warnings
+          cargo clippy --workspace --all-targets --locked --no-default-features --features ff159,parallel -- -D warnings
 
   workflows:
     needs: tier
@@ -154,6 +170,7 @@ jobs:
       jit_tests: ${{ steps.tier.outputs.jit_tests }}
       docs_only: ${{ steps.tier.outputs.docs_only }}
       rust_checks: ${{ steps.tier.outputs.rust_checks }}
+      differential: ${{ steps.tier.outputs.differential }}
     steps:
       - name: Pick the jit-test tier
         id: tier
@@ -164,6 +181,10 @@ jobs:
           set -euo pipefail
           jit_tests=sharded
           docs_only=false
+          differential=true
+          # The engine and AOT paths: a pull request touching none of them
+          # skips the AOT differential smoke run (engine-release.yml).
+          differential_paths='^(compiler|runtime|shell|guest|snapshot|nightmonkey|wasm-jit-runner|engine|third_party|tests/differential|tests/jit-test)/|^(CMakeLists\.txt|Cargo\.(toml|lock)|rust-toolchain\.toml|tests/aot-differential-allow\.txt|tests/night-tests-excludes.*\.txt|scripts/(aot-differential.*|run-aot-differential\.sh|ci-suite\.sh|inproc-shell\.sh\.in)|\.github/workflows/(ci|engine-release)\.yml)$'
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
             if ! grep -qx 'ci:full' <<< "$labels"; then
@@ -178,9 +199,13 @@ jobs:
               if [ "$(wc -l <<< "$files")" -lt 3000 ] && ! grep -qvE '\.md$' <<< "$files"; then
                 docs_only=true
               fi
+              if [ "$(wc -l <<< "$files")" -lt 3000 ] && ! grep -qE "$differential_paths" <<< "$files"; then
+                differential=false
+              fi
             fi
           fi
           if [ "$docs_only" = true ]; then
+            differential=false
             rust_checks='["fmt"]'
             echo '### Markdown-only pull request: lint only (Rust fmt, workflows)' >> "$GITHUB_STEP_SUMMARY"
           else
@@ -190,7 +215,11 @@ jobs:
             echo "jit_tests=$jit_tests"
             echo "docs_only=$docs_only"
             echo "rust_checks=$rust_checks"
+            echo "differential=$differential"
           } >> "$GITHUB_OUTPUT"
+          if [ "$differential" = false ]; then
+            echo '### AOT differential smoke: skipped (no engine or AOT path changed)' >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$jit_tests" = subset ]; then
             echo "### jit-tests: pull request subset (label the PR \`ci:full\` for all of them)" >> "$GITHUB_STEP_SUMMARY"
           else
@@ -204,6 +233,7 @@ jobs:
     uses: ./.github/workflows/engine-release.yml
     with:
       jit_tests: ${{ needs.tier.outputs.jit_tests }}
+      differential: ${{ needs.tier.outputs.differential == 'true' }}
 
   # The merge tier's jit-tests (see the top), from the engine job's build.
   # On the pull request tier the whole job is skipped.

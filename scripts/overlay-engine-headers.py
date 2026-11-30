@@ -7,7 +7,8 @@ scripts/syntax-check-runtime.py when no build of that engine is at hand.
 Copies <base-dist> (an engine release's spidermonkey/ directory: its
 generated headers and js-build-config.json) to <out-dist> and puts over it
 the headers of <ref> in the Firefox repository <firefox-git-dir> (the
-patched tree: js/public -> include/js, mfbt -> include/mozilla, js/src ->
+patched tree: js/public -> include/js, mfbt -> include/mozilla, the mozglue
+and memory/build headers the base already has in include/mozilla, js/src ->
 include-private), deletes the base's headers that <ref> no longer has
 (other than generated ones), installs <Opcodes.h> (the patched engine's,
 as the opcode table check reads it) and regenerates js/PrefsGenerated.h
@@ -90,13 +91,24 @@ def main():
     shutil.copytree(base, out, symlinks=True, ignore=shutil.ignore_patterns("lib", "bin"))
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp)
-        export(git_dir, ref, ["js/public", "js/src", "mfbt"], src)
+        export(git_dir, ref, ["js/public", "js/src", "mfbt", "mozglue", "memory/build"], src)
         for f in (src / "js/public").rglob("*.h"):
             put(out / "include/js" / f.relative_to(src / "js/public"), f)
         for f in (src / "mfbt").rglob("*.h"):
             rel = f.relative_to(src / "mfbt")
             if rel.parts[0] != "tests":
                 put(out / "include/mozilla" / rel, f)
+        # The base's other mozilla/ headers come from mozglue and memory/build
+        # (the profiler buffers, TimeStamp.h, ...): refresh each by file name,
+        # or they keep using what <ref>'s mfbt no longer has.
+        glue = {}
+        for top in ("mozglue", "memory/build"):
+            for f in sorted((src / top).rglob("*.h")):
+                if "tests" not in f.relative_to(src).parts:
+                    glue.setdefault(f.name, f)
+        for f in (out / "include/mozilla").glob("*.h"):
+            if not (src / "mfbt" / f.name).exists() and f.name in glue:
+                put(f, glue[f.name])
         for name in ("jsapi.h", "jsfriendapi.h", "jspubtd.h", "jstypes.h"):
             if (src / "js/src" / name).exists():
                 put(out / "include" / name, src / "js/src" / name)

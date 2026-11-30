@@ -1,10 +1,12 @@
 /* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
  * vim: set ts=8 sts=2 et sw=2 tw=80: */
 
-// The Yurt in-process host (NightInprocHost.h), over Yurt's JIT mount ABI
-// (yurtos-kernel docs/abi/jit-mount.md): reserve a table range sized by the
-// exact translated blob count, bind its base, assemble the blobs into one module
-// (night_inproc_module) and mount it into the reservation, which publishes
+// The Yurt in-process host (NightInprocHost.h), over the token form of Yurt's
+// JIT mount ABI (yurtos-kernel docs/abi/jit-mount.md; guest SDK 0.0.44
+// yurt_jit.h): reservations and modules are tokens (rows of the caller's
+// module table, never 0), not file descriptors, so nothing here is closed.
+// Reserve a table range sized by the exact translated blob count, bind its
+// base, assemble the blobs into one module (night_inproc_module) and mount it into the reservation, which publishes
 // export __jit_entry_<i> at base + i. Reservations and reserved mounts are
 // Wasmtime-only today; elsewhere yurt_jit_reserve fails (EOPNOTSUPP) and the
 // shell stays interpreted. A mount belongs to the calling thread's store, so
@@ -17,12 +19,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <yurt_jit.h>
 
-// The live reservation fd between Reserve and Install, or -1.
-static int32_t gReservation = -1;
+// The live reservation token between Reserve and Install, or 0 (tokens are
+// never 0). The kernel keeps an unused reservation until the address space
+// goes; there is no call that gives one back.
+static int32_t gReservation = 0;
 static uint32_t gReservedLen = 0;
 // Set once the host refuses the tier as unsupported; never retried.
 static bool gRefused = false;
@@ -44,47 +47,50 @@ static void JitError(const char* what, int32_t rc) {
 }
 
 bool js::night::InprocHostReserve(uint32_t nblobs, uint32_t* tableBase) {
-  // One reservation at a time: drop one still held rather than leak its fd
-  // (and its table range) by overwriting it below.
+  // One reservation at a time: forget one still held.
   InprocHostRelease();
   if (gRefused) {
     return false;
   }
   struct yurt_jit_info info;
-  int32_t fd = yurt_jit_reserve(nblobs, &info);
-  if (fd < 0) {
-    if (Unsupported(fd)) {
+  int32_t token = yurt_jit_reserve(nblobs, &info);
+  if (token < 0) {
+    if (Unsupported(token)) {
       gRefused = true;
       if (!InprocVerbose()) {
         return false;
       }
     }
-    JitError("yurt_jit_reserve", fd);
+    JitError("yurt_jit_reserve", token);
     return false;
   }
-  if (info.len < nblobs || info.base < 0) {
+  if (token == 0 || info.len < nblobs || info.base < 0) {
     fprintf(stderr,
-            "night: inprocess: invalid reservation: base %d, %u slots "
-            "for %u requested\n", info.base, info.len, nblobs);
-    close(fd);
+            "night: inprocess: invalid reservation: token %d, base %d, %u "
+            "slots for %u requested\n",
+            token, info.base, info.len, nblobs);
     return false;
   }
-  gReservation = fd;
+  gReservation = token;
   gReservedLen = info.len;
   *tableBase = static_cast<uint32_t>(info.base);
   return true;
 }
 
+// Forget the reservation (nothing to close: see gReservation).
 void js::night::InprocHostRelease() {
-  if (gReservation >= 0) {
-    close(gReservation);
-    gReservation = -1;
-  }
+  gReservation = 0;
+  gReservedLen = 0;
 }
 
 bool js::night::InprocHostInstall(night_inproc_out_t* out,
                                   uint32_t tableBase) {
   uint32_t nblobs = night_inproc_num_blobs(out);
+  if (gReservation == 0) {
+    fprintf(stderr, "night: inprocess: no live table reservation to mount "
+                    "into\n");
+    return false;
+  }
   if (nblobs > gReservedLen) {
     // Refuse an inconsistent host session before publishing anything.
     fprintf(stderr,
@@ -109,10 +115,10 @@ bool js::night::InprocHostInstall(night_inproc_out_t* out,
       fclose(f);
     }
   }
-  // The mount consumes the reservation fd whether or not it succeeds (and
-  // the fd number may be reused at once), so it is never closed after this.
+  // A mount request that names a live reservation consumes it, whatever the
+  // outcome, so it is forgotten first.
   int32_t reservation = gReservation;
-  gReservation = -1;
+  InprocHostRelease();
   yurt_jit_module_t mod;
   int32_t rc =
       yurt_jit_mount_module_reserved(module, len, 0, reservation, &mod);
@@ -130,7 +136,7 @@ bool js::night::InprocHostInstall(night_inproc_out_t* out,
   rc = yurt_jit_query_module(mod, &info);
   if (rc < 0) {
     JitError("yurt_jit_query_module", rc);
-  } else if (static_cast<uint32_t>(info.base) == tableBase &&
+  } else if (info.base >= 0 && static_cast<uint32_t>(info.base) == tableBase &&
              info.len >= nblobs) {
     // Entry i is at INFO.base + i, as baked into the compiled code.
     return true;
@@ -140,12 +146,12 @@ bool js::night::InprocHostInstall(night_inproc_out_t* out,
             "table[%u..+%u]\n",
             info.base, info.len, tableBase, nblobs);
   }
-  // Nothing has been armed yet, but the mount published callable entries.
-  // Unpublish them before the driver frees the batch and stays interpreted.
+  // The module stays mounted until the address space goes (an unmount only
+  // closes its token), but nothing has been armed, so no script reaches its
+  // entries: the driver frees the batch and stays interpreted.
   rc = yurt_jit_unmount_module(mod);
   if (rc < 0) {
-    JitError("unmounting invalid published module; module is still live", rc);
-    abort();
+    JitError("yurt_jit_unmount_module", rc);
   }
   return false;
 }

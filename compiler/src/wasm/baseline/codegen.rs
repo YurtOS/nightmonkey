@@ -23,7 +23,7 @@ use waffle::{
 };
 
 use super::layout::{
-    self, FrameLayout, ResumeMode, ResumeWord, StackDepths, ARGC_FLAGS, ARGC_ONRAMP_BIT,
+    self, FrameLayout, ResumeMode, ResumeWord, SiteWord, StackDepths, ARGC_FLAGS, ARGC_ONRAMP_BIT,
     ARGC_RESUME_BIT, ERR_DEOPT, ONRAMP_BACKOFF, ONRAMP_COUNT_MASK, ONRAMP_LEVEL_MAX,
     ONRAMP_LEVEL_SHIFT,
 };
@@ -43,9 +43,10 @@ use crate::wasm::mir::stamp::{
     construct_nslots, typed_alloc_word, typed_keep_bits, typed_restamp_args,
 };
 use crate::wasm::translate::{
-    AtomTable, Helpers, TranslateCtx, GEN_CLOSING_UNWIND, INLINE_IC_STRIDE, MAGIC_ELEMENTS_HOLE,
-    MAGIC_IS_CONSTRUCTING, MAGIC_NO_ITER_VALUE, MAGIC_RESUME_THIS, MAGIC_UNINITIALIZED_LEXICAL,
-    RESUME_VALUES, TAG_BIGINT_HI, TAG_BOOLEAN, TAG_CLEAR, TAG_INT32, TAG_MAGIC, TAG_NULL,
+    AtomTable, Helpers, TranslateCtx, CMP_TYPE_BOOLEAN, CMP_TYPE_NULL, CMP_TYPE_UNDEFINED,
+    GEN_CLOSING_UNWIND, INLINE_IC_STRIDE, MAGIC_ELEMENTS_HOLE, MAGIC_IS_CONSTRUCTING,
+    MAGIC_NO_ITER_VALUE, MAGIC_RESUME_THIS, MAGIC_UNINITIALIZED_LEXICAL, RESUME_VALUES,
+    TAG_BIGINT_HI, TAG_BOOLEAN, TAG_CLEAR, TAG_IMMEDIATE_SPAN, TAG_INT32, TAG_MAGIC, TAG_NULL,
     TAG_OBJECT, TAG_STRING, TAG_SYMBOL, TAG_UNDEFINED,
 };
 
@@ -295,6 +296,8 @@ impl<'a> Gen<'a> {
             self.store_i64(self.sp, off, v);
         }
         // Every slot is a valid Value before the first helper call.
+        let none = self.i64c(SiteWord::NONE as u64);
+        self.store_i64(self.vp, self.layout.site(), none);
         for j in 0..self.layout.nlocals {
             self.store_i64(self.vp, self.layout.local(j), undef);
         }

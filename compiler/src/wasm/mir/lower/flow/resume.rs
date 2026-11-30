@@ -108,6 +108,8 @@ impl<'a> Lower<'a> {
         // leave dead slots as they find them.
         let l = self.layout;
         let vp = self.vp;
+        let none = self.i64c(SiteWord::NONE as u64);
+        self.store_i64(vp, l.site(), none);
         for j in 0..l.nlocals {
             self.store_i64(vp, l.local(j), undef);
         }
@@ -213,7 +215,8 @@ impl<'a> Lower<'a> {
     /// frame's state at `pc`: `this`, formals, locals, rval and the
     /// operand stack.
     /// A generator's resume (baseline's `finalize_gen_dispatch`): read
-    /// the descriptor `EnterNightResume` staged over the locals, set the
+    /// the descriptor `EnterNightResume` staged over the site word and the
+    /// locals, set the
     /// fixed slots a fresh prologue would, restore the locals, operands
     /// and environment from the generator, push the resume protocol's
     /// `[sent value, generator, resume kind]` at the landing's depth, and
@@ -221,7 +224,7 @@ impl<'a> Lower<'a> {
     pub(in crate::wasm::mir::lower) fn gen_resume_dispatch(&mut self) -> R<()> {
         let l = self.layout;
         let vp = self.vp;
-        let desc = self.add_off(vp, l.local_base());
+        let desc = self.add_off(vp, l.site());
         let ridx = self.load_i32(desc, 0);
         let roots: Vec<(u32, Pc, mir::Block)> = self
             .f
@@ -243,10 +246,12 @@ impl<'a> Lower<'a> {
             let b = self.body.add_block();
             targets[k as usize] = Self::to(b);
             self.cur = b;
-            let desc = self.add_off(vp, l.local_base());
+            let desc = self.add_off(vp, l.site());
             let rkind = self.load_i32(desc, 4);
             let rgen = self.load_i64(desc, 8);
             let rarg = self.load_i64(desc, 16);
+            let none = self.i64c(SiteWord::NONE as u64);
+            self.store_i64(vp, l.site(), none);
             let undef = self.i64c(UNDEF);
             let mut fixed = l.optional_slots();
             fixed.push(l.rval());

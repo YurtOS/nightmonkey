@@ -148,7 +148,7 @@ impl<'a> Gen<'a> {
         } else {
             let saved = (self.cur, self.live);
             let t = self.fresh();
-            self.run_closes(&closes, depth);
+            self.run_closes(&closes, depth, pc);
             let dest = self.handler_dest(pc, handler);
             self.br(dest);
             (self.cur, self.live) = saved;
@@ -173,7 +173,7 @@ impl<'a> Gen<'a> {
         let (all_closes, closing_handler) = self.walk_try_notes_impl(pc, depth, true);
         let saved = (self.cur, self.live);
         let t = self.fresh();
-        self.run_closes(&closes, depth);
+        self.run_closes(&closes, depth, pc);
         let closing_blk = self.body.add_block();
         let catch_blk = self.body.add_block();
         let gic = self.h.gen_is_closing;
@@ -185,7 +185,7 @@ impl<'a> Gen<'a> {
         self.br(dest);
         self.cur = closing_blk;
         self.live = true;
-        self.run_closes(&all_closes[closes.len()..], depth);
+        self.run_closes(&all_closes[closes.len()..], depth, pc);
         let dest = self.handler_dest(pc, closing_handler);
         self.br(dest);
         (self.cur, self.live) = saved;
@@ -224,7 +224,8 @@ impl<'a> Gen<'a> {
         self.set_env(env);
     }
 
-    pub(super) fn run_closes(&mut self, closes: &[Close], depth: u32) {
+    /// Close the iterators an exception at `pc` leaves.
+    pub(super) fn run_closes(&mut self, closes: &[Close], depth: u32, pc: Pc) {
         for c in closes {
             match *c {
                 Close::ForIn(sd) => {
@@ -235,6 +236,9 @@ impl<'a> Gen<'a> {
                 Close::Destructuring(sd) => {
                     let done = self.slot(sd - 1);
                     let it = self.slot(sd - 2);
+                    // Runs the iterator's `return()`: the frame's site
+                    // word may still name the callee that threw.
+                    self.set_site(SiteWord::Leaf { pc });
                     let top = self.top_addr(depth);
                     let f = self.h.close_iter_for_exception;
                     self.call(f, &[self.cx, top, done, it], None);

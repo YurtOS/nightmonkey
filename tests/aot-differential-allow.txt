@@ -1,0 +1,40 @@
+# Allowed AOT/interpreter differences (scripts/aot-differential.py report).
+# One test per line, as the runner names it (jstests: relative to
+# js/src/tests; the seed corpus: relative to the repository), then `#` and
+# the reason with its evidence: the difference itself (- interpreter,
+# + AOT, shortened) and the issue (#N), or the comment line of an exclude
+# list that documents a designed-out capability (tests/<list>.txt:<line>),
+# that explains it. An entry hides every difference
+# in that test, so keep it narrow and remove it when the cause is fixed (the
+# report notes an entry that no longer differs).
+
+# Designed out (tests/jstests-excludes.txt:26): the engine's expression
+# decompiler cannot see a compiled frame, so error messages from compiled code
+# name a value, not the expression ("of undefined" for "o is undefined", "42 is
+# not a function" for "f is not a function"). This test exists to show that
+# difference; the other corpus tests compare types only. (Positions are no
+# longer a difference: compiled frames are in Error.stack and in an error's
+# location, #57.)
+tests/differential/corpus/exception-messages.js  # tests/jstests-excludes.txt:26: -"0 TypeError: can't access property "y", o.x is undefined" +"0 TypeError: can't access property "y" of undefined"
+
+# The jstests that differ (the differential run of every jstest on PR #54,
+# dispatch 46279591709, all AOT verdicts passing), in the class above. These
+# paths are not in tests/jstests-excludes.txt (they pass in the AOT lane);
+# the cited line documents the class. Every difference in them is in what an
+# error message says, not in what the test computes.
+
+# No expression decompilation (tests/jstests-excludes.txt:26): the message
+# names the value (or its source) instead of the expression.
+non262/String/regress-304376.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: "".join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/extensions/regress-328443.js  # tests/jstests-excludes.txt:26: -"STATUS: Exception was caught: TypeError: G.call is not a ..." +"STATUS: Exception was caught: TypeError: function call() {"
+non262/regress/regress-315990.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: can't access property "is", this.state..." +"STATUS: TypeError: can't access property "is" of undefined"
+non262/regress/regress-334807-01.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-02.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-03.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+non262/regress/regress-334807-04.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
+
+# NaNs computed at run time are boxed canonical (0x7ff8...) by the tiers and
+# keep the hardware sign in the interpreter (0xfff8... on x86-64): #55.
+tests/differential/corpus/nan-and-typed.js  # #55: -"NIGHT-DIFF print[8] fff8000000000000" +"... 7ff8000000000000"
+tests/jit-test/night/mir-math-native.js  # #55: -"NIGHT-DIFF assertEq fff8000000000000" +"... 7ff8000000000000"
+tests/jit-test/night/mir-math-typed.js  # #55: -"NIGHT-DIFF assertEq fff8000000000000" +"... 7ff8000000000000"

@@ -92,6 +92,9 @@ impl<'a> Lower<'a> {
                     },
                 );
                 self.cur = call_b;
+                let fid = self.cur_frame;
+                let site = self.call_site(frame, argc);
+                self.set_site(fid, site);
                 let thisv = self.load_i64(top, 0);
                 self.store_i64(base, FrameLayout::THIS, thisv);
                 // `create_this` may GC: the frame's copies are current, the
@@ -134,9 +137,10 @@ impl<'a> Lower<'a> {
                 });
                 self.cur = generic;
                 let (av, nv, wv) = (self.i32c(argc), self.i32c(nslots), self.i32c(word));
+                let caller = self.actuals().0;
                 let ok = self.call1(
                     self.h.construct,
-                    &[self.cx, top, base, av, nv, wv],
+                    &[self.cx, top, base, av, nv, wv, caller],
                     Type::I32,
                 );
                 let r = self.load_i64(top, 0);

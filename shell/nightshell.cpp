@@ -49,6 +49,9 @@ static bool enableNightInprocess = false;
 // Compiler options for the in-process batch (--night-options); owned by the
 // option parser, which outlives every script compile.
 static const char* nightInprocOptions = nullptr;
+// --night-warmup: calls per script of the tree before the batch is built
+// (0: before the script runs).
+static uint32_t nightInprocWarmup = kNightDefaultWarmup;
 #endif
 
 static bool AddOptions(OptionParser& op) {
@@ -71,6 +74,13 @@ static bool AddOptions(OptionParser& op) {
                           "(e.g. \"--pipeline baseline --dump-tiers\")")) {
     return false;
   }
+  if (!op.addIntOption('\0', "night-warmup",
+                       "Defer the --night-inprocess build until the tree's "
+                       "scripts have been called N times per script in "
+                       "total (0: compile before the script runs)",
+                       "N", int(kNightDefaultWarmup))) {
+    return false;
+  }
 #endif
   return true;
 }
@@ -81,6 +91,12 @@ static bool OptionsParsed(OptionParser& op) {
 #ifdef ENABLE_JS_NIGHTMONKEY_INPROCESS
   enableNightInprocess = op.getBoolOption("night-inprocess");
   nightInprocOptions = op.getStringOption("night-options");
+  int warmup = op.getIntOption("night-warmup");
+  if (warmup < 0) {
+    fprintf(stderr, "--night-warmup must not be negative\n");
+    return false;
+  }
+  nightInprocWarmup = uint32_t(warmup);
 #endif
   return true;
 }
@@ -126,7 +142,7 @@ static bool ScriptCompiled(JSContext* cx, JS::HandleScript script,
   }
 #ifdef ENABLE_JS_NIGHTMONKEY_INPROCESS
   if (enableNightInprocess && primary) {
-    if (!CompileInProcess(cx, script, nightInprocOptions)) {
+    if (!CompileInProcess(cx, script, nightInprocOptions, nightInprocWarmup)) {
       return false;
     }
   }
@@ -178,11 +194,24 @@ static void WizerInit() {
 
 WIZER_INIT(WizerInit);
 
+#  ifdef __wasi__
+extern "C" void __wasilibc_deinitialize_environ(void);
+#  endif
+
 int main(int argc, char** argv) {
   if (!wizenedContext) {
     Install();
     return ShellMain(argc, argv, /* retainContext = */ false).as<int>();
   }
+
+#  ifdef __wasi__
+  // The environment wasi-libc read while wizening is the snapshot's: drop
+  // it, so the first getenv after this (the program's `os.getenv`, or the
+  // runtime's -DNIGHT_DEBUG_ENV reads) loads this run's. Loading it lazily
+  // keeps a program that never reads the environment off the WASI
+  // environment imports, which an embedder may stub.
+  __wasilibc_deinitialize_environ();
+#  endif
 
   JSContext* cx = wizenedContext.value().cx;
   JS::RootedObject glob(cx, wizenedContext.value().glob);

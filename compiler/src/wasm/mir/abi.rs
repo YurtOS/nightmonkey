@@ -23,8 +23,11 @@
 /// `JSVAL_TAG_PRIVATE_GCTHING` in 159.
 #[cfg(feature = "ff147")]
 pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF86;
-#[cfg(feature = "ff159")]
+#[cfg(all(feature = "ff159", not(feature = "ff160")))]
 pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF87;
+// 160 (JSVAL_TAG_PRIVATE_GCTHING, 0x0b).
+#[cfg(feature = "ff160")]
+pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF8B;
 
 // --- JSObject / NativeObject ----------------------------------------------
 //
@@ -108,8 +111,12 @@ pub(crate) const SHAPE_SMALL_SLOTSPAN_SHIFT: u32 = 11;
 pub(crate) const SHAPE_SMALL_SLOTSPAN_MASK_BITS: u32 = 0x3ff;
 /// Set on a shape whose slots may not follow property insertion order (the
 /// engine's `ObjectFlag::PermutedSlots`, mirrored into the immutable flags):
-/// its span no longer says the slots below it all hold properties.
+/// its span no longer says the slots below it all hold properties. 161 took
+/// bit 21 for `REPLACEABLE_INITIAL_SHAPE_BIT`; the engine patch moved to 22.
+#[cfg(not(feature = "ff161"))]
 pub(crate) const SHAPE_PERMUTED_SLOTS_BIT: u32 = 1 << 21;
+#[cfg(feature = "ff161")]
+pub(crate) const SHAPE_PERMUTED_SLOTS_BIT: u32 = 1 << 22;
 pub(crate) const BASESHAPE_CLASP_OFFSET: u32 = 0;
 pub(crate) const BASESHAPE_PROTO_OFFSET: u32 = 8;
 

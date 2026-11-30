@@ -26,6 +26,7 @@ set(SPIDERMONKEY_DIST "" CACHE PATH
     "dist/ directory of a SpiderMonkey build with --enable-external-compiler-hooks")
 option(NIGHT_INPROCESS "Build the in-process test lane (guest compiler, wasm-jit-runner)" ON)
 option(NIGHT_DEBUG "Runtime diagnostics and crash-on-failure in the in-process lane" OFF)
+option(NIGHT_DEBUG_ENV "Read the NIGHT_GC_STATS and NIGHT_CENSUS_TRACE diagnostics from the environment" OFF)
 # How js-inproc installs a compiled batch (runtime/NightInprocHost.h):
 #   runner  wasm-jit-runner's hostcalls (env.wasm_table_size/wasm_add_funcs2)
 #   yurt    Yurt's JIT mount ABI (yurt_jit_reserve + a reserved module mount)
@@ -33,13 +34,14 @@ set(NIGHT_INPROC_HOST "runner" CACHE STRING "in-process host: runner or yurt")
 set_property(CACHE NIGHT_INPROC_HOST PROPERTY STRINGS runner yurt)
 # For a Yurt guest SDK whose libyurt_abi predates the reservation wrappers
 # (yurt_jit_reserve, yurt_jit_mount_module_reserved): a directory holding a
-# yurt_jit.h that declares them, and objects or libraries defining them.
+# yurt_jit.h that declares them, and objects or libraries defining them. The
+# header must be the token form of the ABI (checked below).
 set(NIGHT_YURT_JIT_INCLUDE "" CACHE PATH "directory with a yurt_jit.h newer than the SDK's")
 set(NIGHT_YURT_JIT_LIBS "" CACHE STRING "objects/libraries providing the yurt_jit reservation wrappers")
 set(NIGHT_CARGO "cargo" CACHE STRING "cargo executable")
 set(NIGHT_STACK_SIZE "67108864" CACHE STRING "linear-memory stack size of the shells, in bytes")
 set(NIGHT_CARGO_TARGET_DIR "" CACHE PATH "cargo target directory (default: <build>/cargo; share it between build trees)")
-set(NIGHT_ENGINE_VERSION "ff159" CACHE STRING
+set(NIGHT_ENGINE_VERSION "ff161" CACHE STRING
     "engine version the compiler is built for: a checked-in opcode table compiler/src/opcodes/<version>.rs and the cargo feature of the same name")
 # A packaged engine's config names a bare clang/clang++ and no sysroot; the
 # consumer provides both. When set, these replace the config's compilers and
@@ -150,12 +152,22 @@ set(NIGHT_OPCODE_TABLE "${CMAKE_SOURCE_DIR}/compiler/src/opcodes/${NIGHT_ENGINE_
 if(NOT EXISTS "${NIGHT_OPCODE_TABLE}")
   message(FATAL_ERROR "NIGHT_ENGINE_VERSION=${NIGHT_ENGINE_VERSION}: no opcode table ${NIGHT_OPCODE_TABLE}")
 endif()
+# Read at configure time: a regenerated table must re-run CMake.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NIGHT_OPCODE_TABLE}")
 file(STRINGS "${NIGHT_OPCODE_TABLE}" NIGHT_SEMANTICS_LINE
      REGEX "^pub const JSOP_SEMANTICS_VERSION: u32 = [0-9]+")
 if(NOT NIGHT_SEMANTICS_LINE MATCHES "^pub const JSOP_SEMANTICS_VERSION: u32 = ([0-9]+)")
   message(FATAL_ERROR "${NIGHT_OPCODE_TABLE} records no JSOP_SEMANTICS_VERSION: regenerate it with scripts/gen_opcodes.py")
 endif()
 list(APPEND NIGHT_DEFINES "NIGHT_JSOP_SEMANTICS_VERSION=${CMAKE_MATCH_1}")
+# The Firefox major version of the selected engine (ff160 -> 160), for what the
+# opcode table cannot tell apart: 160 has 159's opcodes and semantics version
+# but different Value tags (runtime/NightEngineVersion.h), and 161 moves a
+# shape flag bit (runtime/NightInlineHeap.cpp).
+if(NOT NIGHT_ENGINE_VERSION MATCHES "^ff([0-9]+)$")
+  message(FATAL_ERROR "NIGHT_ENGINE_VERSION=${NIGHT_ENGINE_VERSION}: expected ff<Firefox major version>")
+endif()
+list(APPEND NIGHT_DEFINES "NIGHT_ENGINE_FF=${CMAKE_MATCH_1}")
 foreach(d ${SM_DEBUG_DEFINES})
   list(APPEND NIGHT_DEFINES "${d}=1")
 endforeach()
@@ -164,6 +176,9 @@ foreach(d ${SM_LIBRARY_DEFINES})
 endforeach()
 if(NIGHT_DEBUG)
   list(APPEND NIGHT_DEFINES NIGHTMONKEY_DEBUG=1)
+endif()
+if(NIGHT_DEBUG_ENV)
+  list(APPEND NIGHT_DEFINES NIGHT_DEBUG_ENV=1)
 endif()
 set(NIGHT_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}")
 foreach(d ${SM_INCLUDE_DIRS})
@@ -210,6 +225,36 @@ if(NIGHT_INPROCESS)
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHost.cpp)
   elseif(NIGHT_INPROC_HOST STREQUAL "yurt")
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHostYurt.cpp)
+    # NightInprocHostYurt.cpp needs the token form of the JIT mount ABI
+    # (reservation and module tokens, not file descriptors: it never closes
+    # one). Find the yurt_jit.h the runtime's compile resolves (same flags and
+    # include order) and refuse one that does not document reservation tokens
+    # (an fd-era SDK). Both ABIs pass int32_t, so this keys on the header's
+    # documentation: every token-form yurt_jit.h says "reservation token".
+    set(probe "${CMAKE_BINARY_DIR}/night_yurt_jit_probe.cpp")
+    file(WRITE "${probe}" "#include <yurt_jit.h>\n")
+    set(probe_includes)
+    if(NIGHT_YURT_JIT_INCLUDE)
+      get_filename_component(dir "${NIGHT_YURT_JIT_INCLUDE}" ABSOLUTE)
+      list(APPEND probe_includes "-I${dir}")
+    endif()
+    foreach(dir ${NIGHT_INCLUDE_DIRS})
+      list(APPEND probe_includes "-I${dir}")
+    endforeach()
+    execute_process(
+      COMMAND "${SM_CXX}" ${NIGHT_CXX_FLAGS} ${probe_includes} -M "${probe}"
+      OUTPUT_VARIABLE probe_deps ERROR_VARIABLE probe_err RESULT_VARIABLE probe_rc)
+    # -M escapes a space in a path as "\ ".
+    string(REPLACE "\\ " "<night-space>" probe_deps "${probe_deps}")
+    string(REGEX MATCH "[^ \t\r\n\\]*yurt_jit\\.h" yurt_jit_h "${probe_deps}")
+    string(REPLACE "<night-space>" " " yurt_jit_h "${yurt_jit_h}")
+    if(NOT probe_rc EQUAL 0 OR NOT yurt_jit_h OR NOT IS_ABSOLUTE "${yurt_jit_h}" OR NOT EXISTS "${yurt_jit_h}")
+      message(FATAL_ERROR "NIGHT_INPROC_HOST=yurt: the compiler finds no yurt_jit.h (use the guest SDK's sysroot or NIGHT_YURT_JIT_INCLUDE): ${probe_err}")
+    endif()
+    file(READ "${yurt_jit_h}" yurt_jit_text)
+    if(NOT yurt_jit_text MATCHES "reservation token")
+      message(FATAL_ERROR "${yurt_jit_h} has no token-based JIT reservation (an fd-era SDK): use the token form, as in guest SDK 0.0.44")
+    endif()
   else()
     message(FATAL_ERROR "NIGHT_INPROC_HOST must be runner or yurt, not ${NIGHT_INPROC_HOST}")
   endif()

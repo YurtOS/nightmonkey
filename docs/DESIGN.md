@@ -18,12 +18,13 @@ It does not consume execution profiles. The intended deployment is one
 wasm32-wasi SpiderMonkey runtime, one active `JSContext`, and one installed AOT
 environment per process.
 
-Those restrictions are currently embedding assumptions, not fully enforced API
-properties. Most AOT runtime state is process-global. An embedding must not
-install two environments or activate NightMonkey in two runtimes. The
-module-wide BigInt optimization also assumes values cannot enter from source or
-an embedder outside the captured program. Until enforced or removed, these are
-part of the trusted deployment boundary.
+Most AOT runtime state is process-global. Installing a second environment, or
+activating NightMonkey in a second context, is a release assertion failure
+(`night_runtime_install_env`, `JS::NightActivate`). The rest are embedding
+assumptions, not enforced API properties. The module-wide BigInt optimization
+also assumes values cannot enter from source or an embedder outside the
+captured program. Until enforced or removed, these are part of the trusted
+deployment boundary.
 
 A compilation unit is a registered script tree plus selected self-hosted
 scripts and regular-expression programs. A script is compiled as a whole or
@@ -76,6 +77,39 @@ into the shell); the host only provides table slots and installs a module.
 
 The helper indices, table indices, region addresses, and serialized tables must
 describe exactly the module that receives the blobs.
+
+The build can wait for the tree to get warm (`CompileInProcess`'s `warmup`,
+the shell's `--night-warmup N`; default 1000, the test wrapper passes 0).
+Step 1 then only prepares the batch: it registers the root (so the
+dynamic-code fuse covers exactly the tree), resolves the self-hosted roots
+while they are pristine, and puts a warm-up word (top bit set, a call count
+below it) on every script of the tree. A nonzero word is what makes the
+engine call the entry hooks, so they see every call of the tree; they count
+it and run it interpreted. Once the calls reach N per script of the tree,
+steps 2 to 5 run inside that call, if the native stack is within 512 KiB of
+where the batch was prepared, and every warm-up word becomes a table index
+or 0. A process that ends before that compiles nothing: compiling is per
+script of the tree (the analysis is a small part of it), so a large tree that
+mostly never runs, the shape of a short-lived process's start-up, is where
+an up-front build costs the most.
+
+A build in the middle of the run arms scripts that may already have
+interpreter frames; those frames finish in the interpreter. Generators are the
+exception to arming: a suspended generator's saved frame is the layout of
+the tier that suspended it, and the engine asks the tier to resume every
+generator of an armed script. So a generator or async script that was called
+before the build (a nonzero count, or no warm-up word at all) stays
+interpreted; one first called after the build is compiled. The environment
+install captures builtins (`Math.floor`, `Array.prototype.push`,
+`Object.defineProperty`, ...) as the originals its inline arms stand for, so
+preparing snapshots the own data properties of the standard objects it reads
+them from, and a build finding any of them changed is refused (the run stays
+interpreted, also under `NIGHT_INPROC_STRICT`: that is the fallback, not a
+failure). A build that fails with an error, or any failure under
+`NIGHT_INPROC_STRICT`, ends the process: it happens inside an arbitrary call,
+where an exception could be caught. Loops do not count
+(the engine consults the word at calls only), and there is no on-stack
+replacement: the top level and any frame already running stay interpreted.
 
 ## 3. Compiler inputs and identities
 
@@ -291,9 +325,9 @@ data should use generated shared definitions rather than paired literals.
 `JSContext`; its live prefix is traced as roots. `AutoNightReentry` restores the
 old top after interpreter-to-AOT reentry.
 
-An entry frame contains callee, receiver, actual/formal slots, locals, and
-operand storage. Missing actuals are padded with `undefined`. The complete frame
-must fit before entry. Bounds checks must compare integer slot counts before
+An entry frame contains callee, receiver, actual/formal slots, the site word
+(§12), locals, and operand storage. Missing actuals are padded with
+`undefined`. The complete frame must fit before entry. Bounds checks must compare integer slot counts before
 forming an end pointer, because an already-out-of-range C++ pointer is undefined
 even if it is used only in a comparison.
 
@@ -358,14 +392,28 @@ interpreter lane (`tests/jit-test-excludes.txt`):
   are not called for exceptions thrown in compiled code, and `evalInFrame`
   finds no frame. This is why direct eval is declined: it reads the caller's
   interpreter frame.
-- A compiled frame carries no pc, so an error message that names an expression
-  prints the value instead (`[] is not ...` where the interpreter prints
-  `arr is not ...`). The text is implementation-defined.
-- Anything that walks the interpreter's frames sees nothing for compiled ones:
-  `new Error().stack` is empty and `lineNumber` is 0 for an error made in
-  compiled code, `f.caller` is `null`, and an uncaught exception's report loses
-  its `file:line:col` and `Stack:` lines. The jstests that depend on these are
-  listed in `tests/jstests-excludes.txt`.
+- The engine's expression decompiler reads an interpreter frame, so an error
+  message that names an expression prints the value instead for a compiled
+  frame (`[] is not ...` where the interpreter prints `arr is not ...`). The
+  text is implementation-defined.
+- Anything else that walks the interpreter's frames sees nothing for compiled
+  ones: `f.caller` is `null`, and `fun.arguments` reads `null`. The jstests
+  that depend on these are listed in `tests/jstests-excludes.txt`.
+
+Stack captures do see compiled frames. `Error.stack`, an Error's `fileName`,
+`lineNumber` and `columnNumber`, and an error report's location ask the tier
+for its frames (the engine's `forEachFrame` hook, yurt-firefox's patch queue)
+and merge them with the engine's by activation, as the scripted-caller queries
+do (`innermostFrame`). The runtime walks them on the value stack
+(`runtime/NightHooks.cpp`): each run of compiled frames starts at an entry
+(`AutoCallerFrame`), and each frame's site word (`FrameLayout::site`,
+`SiteWord`) names the op it is calling out at and, for a direct call of a
+compiled body or an inlined callee's frame, where the callee's frame is. A
+frame stores its word before every call out that can run script, allocate or
+throw (a constant store), so each word on the walk is current. An inlined
+callee has a real baseline-format frame (§5.5 of `docs/MIR.md`), so it appears
+as its own frame. A MIR instruction that no op made (a pass's) reports its
+frame's first op.
 - A formal of a script that reads its actuals later (`Rest`, `arguments`,
   spread forwarding) keeps the caller's value in its frame slot, which those
   reads need, so the compiled tiers do not write an assignment to it there:

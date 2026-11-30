@@ -3,6 +3,36 @@
 use super::*;
 
 impl<'a> Lower<'a> {
+    /// Store frame `fid`'s site word (`SiteWord`; its slot is at
+    /// `FrameLayout::site` from the frame's `vp`).
+    pub(super) fn set_site(&mut self, fid: u32, w: SiteWord) {
+        let off = self.frame_voff[fid as usize] + self.frame_layouts[fid as usize].site();
+        let bits = self.i64c(w.encode() as u64);
+        self.store_i64(self.vp, off, bits);
+    }
+
+    /// The site word of a call out of the instruction being lowered (its
+    /// op's pc; an instruction no op made reports its frame's first op).
+    pub(super) fn leaf_site(&self) -> SiteWord {
+        SiteWord::Leaf {
+            pc: Pc::new(self.cur_pc.saturating_sub(1)),
+        }
+    }
+
+    /// The site word of a direct call out of the current frame whose
+    /// callee's frame is at `frame` (from `vp`) with `argc` actuals.
+    pub(super) fn call_site(&self, frame: u32, argc: u32) -> SiteWord {
+        let voff = self.frame_voff[self.cur_frame as usize];
+        match frame.checked_sub(voff) {
+            Some(d) if d % 8 == 0 => SiteWord::Call {
+                pc: Pc::new(self.cur_pc.saturating_sub(1)),
+                offset: d / 8,
+                argc,
+            },
+            _ => self.leaf_site(),
+        }
+    }
+
     /// The managed values live across terminator `inst` (into any
     /// successor), in a fixed order.
     pub(super) fn live_across(&self, inst: mir::Inst) -> Vec<mir::Value> {
@@ -267,7 +297,142 @@ impl<'a> Lower<'a> {
                     Opcode::ArgsObject | Opcode::FrameNewTarget => fixed = Fixed::All,
                     Opcode::InlineEnter if d.args.len() != 2 + nact => fixed = Fixed::All,
                     Opcode::EnvSet | Opcode::EnvPop if fixed == Fixed::None => fixed = Fixed::Env,
-                    _ => {}
+                    // The rest use only the part of the frame every inlinee has
+                    // (`inline.enter` always writes `this` and the actuals).
+                    Opcode::ConstVal(..)
+                    | Opcode::ConstI32(..)
+                    | Opcode::ConstF64(..)
+                    | Opcode::ConstBool(..)
+                    | Opcode::ConstObj(..)
+                    | Opcode::ConstStr(..)
+                    | Opcode::Box
+                    | Opcode::BoxDouble
+                    | Opcode::Unbox(..)
+                    | Opcode::I32ToInt
+                    | Opcode::I32ToF64
+                    | Opcode::IntToF64
+                    | Opcode::Weaken
+                    | Opcode::GuardUnbox(..)
+                    | Opcode::GuardTags(..)
+                    | Opcode::GuardKind(..)
+                    | Opcode::GuardLayout { .. }
+                    | Opcode::GuardCtor { .. }
+                    | Opcode::GuardSingleton(..)
+                    | Opcode::GuardScript(..)
+                    | Opcode::MethodLoad { .. }
+                    | Opcode::F64ToIntExact
+                    | Opcode::IntToI32
+                    | Opcode::GuardRange(..)
+                    | Opcode::CheckFuse(..)
+                    | Opcode::CheckBinding(..)
+                    | Opcode::CheckNative(..)
+                    | Opcode::AccessorProbe(..)
+                    | Opcode::Jump
+                    | Opcode::Br
+                    | Opcode::Switch(..)
+                    | Opcode::SwitchStr(..)
+                    | Opcode::Return
+                    | Opcode::Exit { .. }
+                    | Opcode::ExitThrow { .. }
+                    | Opcode::GenSuspend { .. }
+                    | Opcode::IsGenClosing
+                    | Opcode::ExitInline { .. }
+                    | Opcode::InlineEnter
+                    | Opcode::Unreachable
+                    | Opcode::I32Ovf(..)
+                    | Opcode::I32Wrap(..)
+                    | Opcode::IntArith(..)
+                    | Opcode::F64Arith(..)
+                    | Opcode::F64Neg
+                    | Opcode::I32Bit(..)
+                    | Opcode::I32Ushr
+                    | Opcode::ToInt32
+                    | Opcode::Cmp(..)
+                    | Opcode::Math(..)
+                    | Opcode::JsAdd
+                    | Opcode::JsBinop(..)
+                    | Opcode::JsUnop(..)
+                    | Opcode::JsCompare(..)
+                    | Opcode::JsTypeof
+                    | Opcode::JsTypeofEq(..)
+                    | Opcode::JsConstantStrictEq(..)
+                    | Opcode::ArgsMapped(..)
+                    | Opcode::ArgsMappedSet(..)
+                    | Opcode::JsToBool
+                    | Opcode::JsToNumeric
+                    | Opcode::Prim(..)
+                    | Opcode::JsGetProp(..)
+                    | Opcode::GetPropData(..)
+                    | Opcode::SetPropData(..)
+                    | Opcode::JsSetProp(..)
+                    | Opcode::JsGetElem
+                    | Opcode::GetElemData
+                    | Opcode::SetElemData(..)
+                    | Opcode::JsSetElem(..)
+                    | Opcode::JsGetName(..)
+                    | Opcode::JsBoxThis
+                    | Opcode::JsBindGName(..)
+                    | Opcode::JsSetName(..)
+                    | Opcode::JsRt(..)
+                    | Opcode::ArgsLength
+                    | Opcode::FrameCallee
+                    | Opcode::IterMore
+                    | Opcode::IterIsDone
+                    | Opcode::IterEnd
+                    | Opcode::IterOptimizable
+                    | Opcode::JsIsBuiltin(..)
+                    | Opcode::JsThrow
+                    | Opcode::FrameStore(..)
+                    | Opcode::JsLambda(..)
+                    | Opcode::LoadField(..)
+                    | Opcode::LoadSlot(..)
+                    | Opcode::StoreSlot(..)
+                    | Opcode::StoreField(..)
+                    | Opcode::InitField(..)
+                    | Opcode::PublishLayout
+                    | Opcode::NewObject(..)
+                    | Opcode::LitNew(..)
+                    | Opcode::LitInit(..)
+                    | Opcode::NewArray
+                    | Opcode::LoadElem
+                    | Opcode::StoreElem(..)
+                    | Opcode::LoadTa
+                    | Opcode::StoreTa
+                    | Opcode::LengthArray
+                    | Opcode::LengthString
+                    | Opcode::LengthTa
+                    | Opcode::ElementsPtr
+                    | Opcode::StrCharCodeAt
+                    | Opcode::LoadGName(..)
+                    | Opcode::StoreGName(..)
+                    | Opcode::GlobalObject
+                    | Opcode::EnvCurrent
+                    | Opcode::EnvCallee(..)
+                    | Opcode::ObjectLit(..)
+                    | Opcode::EnvSet
+                    | Opcode::EnvPop
+                    | Opcode::EnvParent
+                    | Opcode::EnvLoad(..)
+                    | Opcode::EnvStore(..)
+                    | Opcode::Call
+                    | Opcode::CallIter
+                    | Opcode::CallEval(..)
+                    | Opcode::CallDirect
+                    | Opcode::Construct(..)
+                    | Opcode::CreateThis(..)
+                    | Opcode::NewThis(..)
+                    | Opcode::NewThisInit { .. }
+                    | Opcode::FnIsCtor
+                    | Opcode::ObjEmulatesUndef
+                    | Opcode::Restamp(..)
+                    | Opcode::StampFresh(..)
+                    | Opcode::CtorStamp(..)
+                    | Opcode::CtorPublish(..)
+                    | Opcode::CallNative(..)
+                    | Opcode::RestArray(..)
+                    | Opcode::ActualArgOr(..)
+                    | Opcode::ActualArg
+                    | Opcode::ApplyFwd => {}
                 }
             }
             self.frame_off.push(off);
@@ -340,6 +505,10 @@ impl<'a> Lower<'a> {
     /// stays stored (SSA values do not change, and the GC updates the slot
     /// in place), so repeated calls store it once.
     pub(super) fn root(&mut self, live: &[mir::Value]) -> R<()> {
+        // What the frame is calling out at, for the runtime's walk of
+        // compiled frames (`SiteWord`): every may-GC call roots first.
+        let fid = self.cur_frame;
+        self.set_site(fid, self.leaf_site());
         let mut stores = 0;
         for &v in live {
             if self.slotted.contains(&v) {

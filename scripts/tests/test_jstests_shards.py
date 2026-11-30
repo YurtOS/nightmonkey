@@ -118,7 +118,7 @@ class WeeklyAotTests(unittest.TestCase):
         self.assertEqual([int(s) for s in matrix.split(",")], list(range(1, shards + 1)))
         self.assertIn("needs: engine", self.shard)
         run = step(self.shard, "AOT jstests (shard ${{ matrix.shard }})")
-        self.assertIn('scripts/ci-suite.sh jstests aot -- --total-chunks="$SHARDS" --this-chunk="$SHARD"', run)
+        self.assertIn('scripts/ci-suite.sh jstests differential -- --total-chunks="$SHARDS" --this-chunk="$SHARD"', run)
 
     def test_the_shard_downloads_what_the_engine_uploads(self):
         upload = step(body("engine-release.yml"), "Upload the jstests inputs")

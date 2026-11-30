@@ -69,12 +69,13 @@ pub struct Helpers {
     /// pair the compiled arm proved both-string. Quiet alloc -- no user
     /// code, no pre-existing-heap writes.
     pub concat: Func,
-    /// `night_runtime_call(cx, sp, argc, out) -> ok` (generic call).
+    /// `night_runtime_call(cx, top, frame, argc, callerSp) -> ok` (generic
+    /// call; `callerSp` is the calling frame's base).
     pub call: Func,
     /// `night_runtime_call` for a `CallIter`/`CallContentIter` site: a
     /// primitive callee reports the iterable as not iterable.
     pub call_iter: Func,
-    /// `night_runtime_native_dispatch(cx, top, sp, argc) -> ok`: lean native invoke
+    /// `night_runtime_native_dispatch(cx, top, sp, argc, callerSp) -> ok`: lean native invoke
     /// for a callee already proved (by identity cell) a pristine builtin --
     /// recursion check + AutoRealm + `fun->native()`, no classify/apply/rope
     /// machinery. Used by the String.prototype direct-dispatch arms (Part B).
@@ -1033,11 +1034,31 @@ pub const INTRINSIC_CELL_BYTES: u32 = 8;
 // `JS::Value` is `(tag << 32) | payload`; doubles are stored as their raw
 // IEEE bits (the tag space is NaN-space). Carried from prior phases / Value.h.
 pub(super) const TAG_CLEAR: u32 = 0xFFFF_FF80;
+// 147 and 159 number the immediates INT32, BOOLEAN, UNDEFINED, NULL, MAGIC
+// consecutively from 1. 160 gives every non-GC, non-double type an even
+// code (js/public/Value.h, point 7 of the encoding's rules) and so orders
+// them INT32, NULL, UNDEFINED, BOOLEAN, MAGIC with the odd codes unused;
+// nothing may assume the tags are consecutive (`TAG_IMMEDIATE_SPAN`).
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_INT32: u64 = 0xFFFF_FF81;
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_BOOLEAN: u64 = 0xFFFF_FF82;
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_UNDEFINED: u64 = 0xFFFF_FF83;
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_NULL: u64 = 0xFFFF_FF84;
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_MAGIC: u64 = 0xFFFF_FF85;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_INT32: u64 = 0xFFFF_FF82;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_BOOLEAN: u64 = 0xFFFF_FF88;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_UNDEFINED: u64 = 0xFFFF_FF86;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_NULL: u64 = 0xFFFF_FF84;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_MAGIC: u64 = 0xFFFF_FF8A;
 // 159 renumbered the GC-thing types (JSVAL_TYPE_PRIVATE_GCTHING 0x07,
 // SYMBOL 0x08, STRING 0x0e; 147: STRING 0x06, SYMBOL 0x07, PRIVATE_GCTHING
 // 0x08), so a string's tag is no longer the lowest GC-thing tag:
@@ -1049,9 +1070,44 @@ pub(super) const TAG_STRING: u64 = 0xFFFF_FF86;
 pub(super) const TAG_SYMBOL: u64 = 0xFFFF_FF87;
 #[cfg(feature = "ff159")]
 pub(super) const TAG_STRING: u64 = 0xFFFF_FF8E;
-#[cfg(feature = "ff159")]
+#[cfg(all(feature = "ff159", not(feature = "ff160")))]
 pub(super) const TAG_SYMBOL: u64 = 0xFFFF_FF88;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_SYMBOL: u64 = 0xFFFF_FF8F;
+#[cfg(not(feature = "ff160"))]
 pub(super) const TAG_BIGINT_HI: u32 = 0xFFFF_FF89;
+#[cfg(feature = "ff160")]
+pub(super) const TAG_BIGINT_HI: u32 = 0xFFFF_FF8D;
+/// The distance from `TAG_INT32` to the highest of the four immediates that
+/// ToBoolean and (in)equality decide inline (int32, boolean, undefined,
+/// null): `tag - TAG_INT32 <= TAG_IMMEDIATE_SPAN` selects them (and, in 160,
+/// the unused odd codes between them, which no Value carries).
+pub(super) const TAG_IMMEDIATE_SPAN: u32 = {
+    let (i, b, u, n) = (TAG_INT32, TAG_BOOLEAN, TAG_UNDEFINED, TAG_NULL);
+    let mut hi = i;
+    if b > hi {
+        hi = b;
+    }
+    if u > hi {
+        hi = u;
+    }
+    if n > hi {
+        hi = n;
+    }
+    (hi - i) as u32
+};
+// INT32 is the lowest of the four, and no other tag lies in its range: the
+// magic, symbol, bigint, object and string tags are above it, and doubles
+// below `TAG_CLEAR`.
+const _: () = {
+    assert!(TAG_INT32 < TAG_BOOLEAN && TAG_INT32 < TAG_UNDEFINED && TAG_INT32 < TAG_NULL);
+    let hi = TAG_INT32 + TAG_IMMEDIATE_SPAN as u64;
+    assert!(TAG_MAGIC > hi);
+    assert!(TAG_SYMBOL > hi);
+    assert!(TAG_BIGINT_HI as u64 > hi);
+    assert!(TAG_OBJECT > hi);
+    assert!(TAG_STRING > hi);
+};
 // `JSVAL_TAG_OBJECT` (= `JSVAL_TAG_CLEAR | JSVAL_TYPE_OBJECT` = 0xFFFFFF80|0x0c),
 // Value.h:200-212. On NUNBOX32 the low 32 bits of a boxed object Value are the
 // `JSObject*` directly (Value::toObjectOrNull, Value.h:945), so the object
@@ -1091,6 +1147,19 @@ impl ConstValue {
         }
     }
 }
+
+// The type byte of a `StrictConstantEq`/`Ne` operand (`js::ConstantCompareOperand`) is the
+// engine's `JSValueType` number, which 160 renumbered along with the tags (159: boolean 2,
+// undefined 3, null 4; 160: boolean 8, undefined 6, null 4). Any other type byte is an int8.
+#[cfg(not(feature = "ff160"))]
+pub(super) const CMP_TYPE_BOOLEAN: u16 = 2;
+#[cfg(not(feature = "ff160"))]
+pub(super) const CMP_TYPE_UNDEFINED: u16 = 3;
+#[cfg(feature = "ff160")]
+pub(super) const CMP_TYPE_BOOLEAN: u16 = 8;
+#[cfg(feature = "ff160")]
+pub(super) const CMP_TYPE_UNDEFINED: u16 = 6;
+pub(super) const CMP_TYPE_NULL: u16 = 4;
 
 // MagicValue payloads (the low half of a TAG_MAGIC value): the engine's
 // `JSWhyMagic` numbering, which 159 changed (JS_UNINITIALIZED_LEXICAL moved
@@ -1626,7 +1695,7 @@ pub(crate) fn uses_new_target(script: &Script) -> bool {
 
 /// Whether the script pushes the arguments object (`JSOp::Arguments`), so the
 /// prologue must capture it before locals-init: actuals beyond `nargs` live
-/// where the locals region starts (`local_base = 16 + 8*nargs`) and are
+/// where the site word and the locals region start (`FrameLayout::site`) and are
 /// clobbered by the `undefined` seeding. Capturing once in the prologue also
 /// gives the required per-activation identity (the interpreter frame caches
 /// its args object the same way).
@@ -3063,8 +3132,11 @@ mod tests {
             params: vec![Type::I32, Type::I32, Type::I64, Type::I64],
             returns: vec![Type::I32],
         });
+        // call / call_iter / native_dispatch: (cx, top, frame, argc, callerSp)
+        // -> ok. `callerSp` is the calling compiled frame's base (0: none),
+        // which the helper records for the engine's scripted-caller queries.
         let call_sig = m.signatures.push(SignatureData {
-            params: vec![Type::I32, Type::I32, Type::I32, Type::I32],
+            params: vec![Type::I32; 5],
             returns: vec![Type::I32],
         });
         let getp_sig = m.signatures.push(SignatureData {
@@ -3122,9 +3194,9 @@ mod tests {
         });
         let apply_fwd = stub(&mut m, apply_fwd_sig, true, "night_runtime_apply_fwd");
         // construct: (cx i32, top i32, frame i32, argc i32, nSlots i32,
-        // stampWord i32) -> i32.
+        // stampWord i32, callerSp i32) -> i32.
         let construct_sig = m.signatures.push(SignatureData {
-            params: vec![Type::I32; 6],
+            params: vec![Type::I32; 7],
             returns: vec![Type::I32],
         });
         let construct = stub(&mut m, construct_sig, true, "night_runtime_construct");
@@ -3669,7 +3741,7 @@ mod tests {
             returns: vec![Type::I32],
         });
         let create_this = stub(&mut m, create_this_sig, true, "night_runtime_create_this");
-        // rest: (cx, top, sp i32, argc i32, nformal i32) -> ok (= construct_sig).
+        // rest: (cx, top, sp i32, argc i32, nformal i32) -> ok.
         let rest = stub(&mut m, rest_sig, true, "night_runtime_rest");
         // implicit_this / check_this_reinit / obj_with_proto: (cx, top, v i64) ->
         // ok (= tonum_sig shape).
@@ -3932,7 +4004,7 @@ mod tests {
         // to_async_iter: (cx, top, iter i64, next i64) -> ok (= gete_sig shape).
         let to_async_iter = stub(&mut m, gete_sig, true, "night_runtime_to_async_iter");
         // spread_call: (cx, top, callee i64, this i64, arr i64, newTarget i64,
-        // constructing i32) -> ok.
+        // constructing i32, callerSp i32) -> ok.
         let spread_sig = m.signatures.push(SignatureData {
             params: vec![
                 Type::I32,
@@ -3941,6 +4013,7 @@ mod tests {
                 Type::I64,
                 Type::I64,
                 Type::I64,
+                Type::I32,
                 Type::I32,
             ],
             returns: vec![Type::I32],
@@ -4609,8 +4682,12 @@ mod tests {
     fn opcode_table_is_the_selected_engine_version() {
         #[cfg(feature = "ff147")]
         let expected = ("ff147", 1);
-        #[cfg(feature = "ff159")]
+        #[cfg(all(feature = "ff159", not(feature = "ff160")))]
         let expected = ("ff159", 2);
+        #[cfg(all(feature = "ff160", not(feature = "ff161")))]
+        let expected = ("ff160", 2);
+        #[cfg(feature = "ff161")]
+        let expected = ("ff161", 2);
         assert_eq!(
             (
                 crate::opcodes::ENGINE_VERSION,
@@ -4638,7 +4715,7 @@ mod tests {
             ("BIGINT", 0x09, true),
             ("OBJECT", 0x0c, true),
         ];
-        #[cfg(feature = "ff159")]
+        #[cfg(all(feature = "ff159", not(feature = "ff160")))]
         let types = [
             ("INT32", 0x01, false),
             ("BOOLEAN", 0x02, false),
@@ -4650,6 +4727,21 @@ mod tests {
             ("BIGINT", 0x09, true),
             ("OBJECT", 0x0c, true),
             ("STRING", 0x0e, true),
+        ];
+        // 160 (js/public/Value.h): every non-GC, non-double type has an even
+        // code; the odd codes below the GC things are unused.
+        #[cfg(feature = "ff160")]
+        let types = [
+            ("INT32", 0x02, false),
+            ("NULL", 0x04, false),
+            ("UNDEFINED", 0x06, false),
+            ("BOOLEAN", 0x08, false),
+            ("MAGIC", 0x0a, false),
+            ("PRIVATE_GCTHING", 0x0b, true),
+            ("OBJECT", 0x0c, true),
+            ("BIGINT", 0x0d, true),
+            ("STRING", 0x0e, true),
+            ("SYMBOL", 0x0f, true),
         ];
         types.map(|(name, ty, gc)| (name, 0xFFFF_FF80 | ty, gc))
     }
@@ -4722,6 +4814,20 @@ mod tests {
         // The engine's ValueLowerInclGCThingTag: its lowest GC-thing tag.
         let lowest_gc = types.iter().filter(|t| t.2).map(|t| t.1).min();
         assert_eq!(Some(VAL_GCTHING_TAG_MIN), lowest_gc);
+        // A `StrictConstantEq` operand's type byte is the engine's JSValueType, the tag's
+        // low bits (tag = TAG_CLEAR | type).
+        for (name, want) in [
+            ("BOOLEAN", CMP_TYPE_BOOLEAN),
+            ("UNDEFINED", CMP_TYPE_UNDEFINED),
+            ("NULL", CMP_TYPE_NULL),
+        ] {
+            let tag = types.iter().find(|t| t.0 == name).map(|t| t.1);
+            assert_eq!(
+                tag.map(|t| t - TAG_CLEAR),
+                Some(u32::from(want)),
+                "{name}: constant-compare type byte"
+            );
+        }
         for (name, tag, gc) in types {
             assert!(tag >= TAG_CLEAR, "{name} is not a double");
             assert_eq!(tag >= VAL_GCTHING_TAG_MIN, gc, "{name}: is a GC thing");
@@ -4731,9 +4837,22 @@ mod tests {
                 "{name}: is a number"
             );
             assert_eq!(
-                tag.wrapping_sub(TAG_INT32 as u32) < 4,
+                tag.wrapping_sub(TAG_INT32 as u32) <= TAG_IMMEDIATE_SPAN,
                 matches!(name, "INT32" | "BOOLEAN" | "UNDEFINED" | "NULL"),
                 "{name}: is an immediate with a ToBoolean inline case"
+            );
+            // The lowerings that no longer rely on the tags being consecutive
+            // (ToBoolean's payload test, equality's undefined/null case) test
+            // these four constants for equality.
+            assert_eq!(
+                [TAG_INT32, TAG_BOOLEAN].contains(&(tag as u64)),
+                matches!(name, "INT32" | "BOOLEAN"),
+                "{name}: carries a payload that decides its truthiness"
+            );
+            assert_eq!(
+                [TAG_UNDEFINED, TAG_NULL].contains(&(tag as u64)),
+                matches!(name, "UNDEFINED" | "NULL"),
+                "{name}: has a single value, whatever its payload"
             );
         }
     }
@@ -5003,12 +5122,17 @@ mod tests {
 
     /// Lower one MIR function (text) to its Wasm body.
     fn lower_mir_text(src: &str, push_atom: bool) -> (waffle::FunctionBody, Helpers) {
+        lower_mir_text_atoms(src, if push_atom { &["push"] } else { &[] })
+    }
+
+    /// `lower_mir_text` with the function naming each of `names` (the push
+    /// and pop arms are emitted only where it names `push` / `pop`).
+    fn lower_mir_text_atoms(src: &str, names: &[&str]) -> (waffle::FunctionBody, Helpers) {
         use crate::wasm::baseline::layout::FrameLayout;
         let mut mm = crate::mir::parse(src).expect("parse");
-        if push_atom {
-            // The push arm is emitted only where the function names `push`.
+        for name in names {
             mm.atoms.push(crate::ids::JsString::from_chars(
-                "push".encode_utf16().collect(),
+                name.encode_utf16().collect(),
             ));
         }
         let (mut m, helpers) = module_with_helpers();
@@ -5083,14 +5207,23 @@ mod tests {
     ///
     /// Covered: the elements loads in the lowerings the fixtures below
     /// exercise (`js.setelem`'s dense overwrite through `dense_slot` and its
-    /// append arm, the push arm). Not covered (no fixture lowers them):
-    /// `pop_arm`, `elem_addr` (LoadElem / StoreElem), `init_elem_inline`,
-    /// the arguments/array length arm (strings.rs), the for-in elements
-    /// check (iteration.rs), `LengthArray` and `StoreElem`'s own read
-    /// (inst_access.rs), and the baseline tier's dense read
-    /// (baseline/codegen.rs).
+    /// append arm, `js.getelem`'s dense read through `dense_slot`, the push
+    /// arm, and the pop arm behind its array-class test). Not covered: no
+    /// fixture lowers `init_elem_inline`, the arguments/array length arm
+    /// (strings.rs; it does test the array class before its load), the
+    /// for-in elements check (iteration.rs; the receiver's read follows its
+    /// object-tag and iterator-cache checks, a prototype's only a non-null
+    /// test) or the baseline tier's dense read (baseline/codegen.rs; it checks the
+    /// native bit). `elem_addr` (LoadElem / StoreElem), `LengthArray` and
+    /// `StoreElem`'s own read (inst_access.rs) are also uncovered, and their
+    /// guard is a MIR-level type fact the oracle does not model.
     ///
-    /// Mutation evidence (each turns the setelem and/or push test red):
+    /// Mutation evidence (each turns the setelem and/or push test red; the
+    /// pop test goes red with its class check deleted from `pop_arm`, moved
+    /// after the load, inverted, compared to a constant, or testing the
+    /// wrong object, and when the arm is not emitted; the getelem test with
+    /// `check_native` deleted from or moved after the load in `dense_slot`,
+    /// and when `dense_element` is skipped):
     /// `check_native` deleted from either arm or from `dense_slot`;
     /// computed without a branch;
     /// branched on `eqz` (inverted); moved after the elements load; deleted
@@ -5458,6 +5591,59 @@ b9:
         assert!(r.loads >= 1 && r.guards >= 1, "{r:?}");
         // The classify call cell and `append_row`'s proto word.
         assert_eq!(r.exempt, 2, "{r:?}");
+    }
+
+    /// `o[i]` (generic `js.getelem`): the dense read goes through
+    /// `dense_slot`, which reads `o`'s elements only behind its native check.
+    #[test]
+    fn getelem_reads_elements_only_of_native_objects() {
+        let (body, h) = lower_mir_text(
+            "func @s3 (formals=2, locals=0, depths={0:0}) {
+  root entry b0
+b0(v0: obj{Function(s3)}, v1: val, v2: val, v3: val):
+  js.getelem v2, v3 -> ok_clean b1(v4: val), ok_dirty b2(v5: val), err b9
+b1(v4: val):
+  return v4
+b2(v5: val):
+  return v5
+b9:
+  v6 = const.val undefined
+  exit.throw pc=0 this=v1 args=[v2, v3] locals=[] rval=v6 stack=[]
+}
+",
+            false,
+        );
+        let r = element_safety(&body, &known_cells(&h));
+        assert_eq!(r.unguarded, vec![]);
+        // `dense_slot`'s one load behind its native-bit guard, no table read.
+        assert_eq!((r.loads, r.guards, r.exempt), (1, 1, 0), "{r:?}");
+    }
+
+    /// `o.pop()` (a two-operand `call` in a function naming `pop`): the pop
+    /// arm reads `o`'s elements only behind its array-class test.
+    #[test]
+    fn pop_reads_elements_only_of_arrays() {
+        let (body, h) = lower_mir_text_atoms(
+            "func @s2 (formals=2, locals=0, depths={0:0}) {
+  root entry b0
+b0(v0: obj{Function(s2)}, v1: val, v2: val, v3: val):
+  call v2, v3 -> ok_clean b1(v5: val), ok_dirty b2(v8: val), err b9
+b1(v5: val):
+  return v5
+b2(v8: val):
+  return v8
+b9:
+  v7 = const.val undefined
+  exit.throw pc=0 this=v1 args=[v2, v3] locals=[] rval=v7 stack=[]
+}
+",
+            &["pop"],
+        );
+        let r = element_safety(&body, &known_cells(&h));
+        assert_eq!(r.unguarded, vec![]);
+        // The pop arm's one load behind its array-class test; the exempt
+        // read is the classify call cell's word.
+        assert_eq!((r.loads, r.guards, r.exempt), (1, 1, 1), "{r:?}");
     }
 
     /// The MIR fixtures that use only lowered ops lower to a valid module:

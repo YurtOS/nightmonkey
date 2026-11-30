@@ -378,15 +378,18 @@ impl<'a> Gen<'a> {
         };
         self.cur = disp;
         self.live = true;
-        // The descriptor [index i32, kind i32, gen, arg] overlaps the
-        // locals: read it all before writing the frame.
-        let desc = self.add_off(self.vp, self.layout.local_base());
+        // The descriptor [index i32, kind i32, gen, arg] overlaps the site
+        // word and the locals (`EnterNightResume` stages it past the
+        // formals): read it all before writing the frame.
+        let desc = self.add_off(self.vp, self.layout.site());
         let ridx = self.load_i32(desc, 0);
         let rkind = self.load_i32(desc, 4);
         let m = self.mem(3, 8);
         let rgen = self.unop(Operator::I64Load { memory: m }, desc, Type::I64);
         let m = self.mem(3, 16);
         let rarg = self.unop(Operator::I64Load { memory: m }, desc, Type::I64);
+        let none = self.i64c(SiteWord::NONE as u64);
+        self.store_i64(self.vp, self.layout.site(), none);
         // The fixed slots the skipped prologue would have set.
         let undef = self.i64c(UNDEF);
         let mut fixed = self.layout.optional_slots();

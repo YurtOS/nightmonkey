@@ -12,6 +12,9 @@
 
 mod addfuncs;
 mod cache;
+// Without the inject-divergence feature only its unit tests use it.
+#[cfg_attr(not(feature = "inject-divergence"), allow(dead_code))]
+mod inject;
 mod modedit;
 
 use anyhow::{Context, Result};
