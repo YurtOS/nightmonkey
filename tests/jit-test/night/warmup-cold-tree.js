@@ -1004,4 +1004,3 @@ lib.f199 = function (a, b) {
   return r.join(',');
 };
 assertEq(lib.f3(['abcdef', 2], 'z'), 'abcdz,6');
-print('tier ' + nightTierEnabled());

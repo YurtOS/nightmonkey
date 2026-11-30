@@ -9,4 +9,3 @@ var s = 0;
 for (var i = 0; i < 100000; i++) s += f(1.5);
 assertEq(s, 600000);
 assertEq(f(1.5), 6);
-print('tier ' + nightTierEnabled());

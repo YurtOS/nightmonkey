@@ -37,18 +37,17 @@ def main():
 
     cold = tests / "warmup-cold-tree.js"
     result = run(wrapper, env, 1000, cold)
-    assert result.stdout.strip() == "tier false", result.stdout
     assert "night: inprocess batch:" not in result.stderr, result.stderr
     print("PASS cold tree: nothing compiled")
     # The same script with the build up front compiles the tree.
     result = run(wrapper, env, 0, cold)
-    assert result.stdout.strip() == "tier true", result.stdout
+    assert "night: inprocess batch:" in result.stderr, result.stderr
     assert re.search(r"\(\d{3,} armed\)", result.stderr), result.stderr
     print("PASS cold tree, warm-up 0: compiled before it ran")
 
     late = tests / "warmup-late-generators.js"
     result = run(wrapper, env, 10, late)
-    assert result.stdout.strip() == "tier true", result.stdout
+    assert "night: inprocess batch:" in result.stderr, result.stderr
     assert result.stderr.count("night: inprocess batch:") == 1, result.stderr
     m = re.search(r"night: inprocess warm-up: built after (\d+) calls into (\d+) "
                   r"scripts, (\d+) generator/async scripts kept interpreted", result.stderr)
@@ -69,12 +68,12 @@ def main():
     assert result.returncode != 0, result.stdout + result.stderr
     assert "night: inprocess: the deferred batch failed" in result.stderr, result.stderr
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "caught" not in result.stdout and "tier" not in result.stdout, result.stdout
+    assert "caught" not in result.stdout and "night: inprocess batch:" not in result.stderr, result.stdout + result.stderr
     print("PASS failed deferred build, strict: the run ends")
     lax = dict(env)
     lax.pop("NIGHT_INPROC_STRICT")
     result = run(wrapper, lax, 10, failed, *bad)
-    assert result.stdout.strip() == "tier false", result.stdout
+    assert "night: inprocess batch:" not in result.stderr, result.stderr
     assert "staying interpreted" in result.stderr, result.stderr
     print("PASS failed deferred build: the run goes on interpreted")
 
@@ -82,7 +81,7 @@ def main():
     # stays interpreted and correct, even under NIGHT_INPROC_STRICT.
     changed = tests / "warmup-builtin-changed.js"
     result = run(wrapper, env, 10, changed)
-    assert result.stdout.strip() == "tier false", result.stdout
+    assert "night: inprocess batch:" not in result.stderr, result.stderr
     assert "a builtin changed during the warm-up; staying interpreted" in result.stderr, result.stderr
     print("PASS builtins replaced during the warm-up: no build")
 

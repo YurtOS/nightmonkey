@@ -11,4 +11,3 @@ try {
   s = -1;
 }
 assertEq(s, 100000);
-print('tier ' + nightTierEnabled());

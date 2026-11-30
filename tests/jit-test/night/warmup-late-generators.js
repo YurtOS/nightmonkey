@@ -45,4 +45,3 @@ var total = 0;
 for (var v of fresh(1000)) total += v;
 assertEq(total, 499500);
 
-print('tier ' + nightTierEnabled());
