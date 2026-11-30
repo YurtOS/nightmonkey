@@ -229,7 +229,8 @@ if(NIGHT_INPROCESS)
     # (reservation and module tokens, not file descriptors: it never closes
     # one). Find the yurt_jit.h the runtime's compile resolves (same flags and
     # include order) and refuse one that does not document reservation tokens
-    # (an fd-era SDK).
+    # (an fd-era SDK). Both ABIs pass int32_t, so this keys on the header's
+    # documentation: every token-form yurt_jit.h says "reservation token".
     set(probe "${CMAKE_BINARY_DIR}/night_yurt_jit_probe.cpp")
     file(WRITE "${probe}" "#include <yurt_jit.h>\n")
     set(probe_includes)

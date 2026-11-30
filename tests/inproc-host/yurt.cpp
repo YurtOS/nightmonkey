@@ -3,8 +3,8 @@
 //
 // Reservations and modules are tokens, not file descriptors. The substituted
 // yurt_jit_reserve hands out the number of a live fd (the canary) as its
-// token, so a host that close()s a token closes the canary and the test sees
-// it.
+// token, and the substituted mount another (modCanary) as its module token,
+// so a host that close()s either closes a canary and the test sees it.
 #include "runtime/NightInprocHost.h"
 #include <yurt_jit.h>
 #include <assert.h>
@@ -16,7 +16,7 @@
 #endif
 
 static uint32_t reservedLen = 3, blobCount = 2;
-static int canary;
+static int canary, modCanary;
 static int32_t token;
 static int reserves, mounts, unmounts;
 static int32_t mountRc;
@@ -41,25 +41,28 @@ extern "C" int32_t yurt_jit_mount_module_reserved(const void*, uint32_t,
   // The kernel consumes the reservation whatever the outcome.
   ++mounts;
   if (mountRc == 0) {
-    *mod = 123;
+    *mod = modCanary;
   }
   return mountRc;
 }
 extern "C" int32_t yurt_jit_query_module(yurt_jit_module_t mod, yurt_jit_info* info) {
-  assert(mod == 123);
+  assert(mod == modCanary);
   *info = {mountedBase, reservedLen};
   return queryRc;
 }
 extern "C" int32_t yurt_jit_unmount_module(yurt_jit_module_t mod) {
-  assert(mod == 123);
+  assert(mod == modCanary);
   ++unmounts;
   return unmountRc;
 }
-static bool canaryOpen() { return fcntl(canary, F_GETFD) != -1; }
+static bool canaryOpen() {
+  return fcntl(canary, F_GETFD) != -1 && fcntl(modCanary, F_GETFD) != -1;
+}
 int main() {
   using namespace js::night;
   canary = dup(STDOUT_FILENO);
-  assert(canary > 0);
+  modCanary = dup(STDOUT_FILENO);
+  assert(canary > 0 && modCanary > 0);
   token = canary;
   uint32_t base = 999;
 
@@ -134,11 +137,11 @@ int main() {
   reservedLen = 1;
   assert(!InprocHostInstall(nullptr, base));
   reservedLen = 4;
-  assert(mounts == 4 && unmounts == 2);
+  assert(mounts == 4 && unmounts == 2 && canaryOpen());
   assert(InprocHostReserve(4, &base));
   queryRc = -5;
   assert(!InprocHostInstall(nullptr, base));
-  assert(mounts == 5 && unmounts == 3);
+  assert(mounts == 5 && unmounts == 3 && canaryOpen());
   queryRc = 0;
   // A failed unmount is reported, not fatal: nothing was armed, so no
   // script reaches the module's entries.
@@ -148,5 +151,6 @@ int main() {
   assert(!InprocHostInstall(nullptr, base));
   assert(mounts == 6 && unmounts == 4 && canaryOpen());
   close(canary);
+  close(modCanary);
   return 0;
 }
