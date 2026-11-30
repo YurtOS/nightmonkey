@@ -32,7 +32,6 @@ non262/Exceptions/regress-350650-n.js  # tests/jstests-excludes.txt:21: -":24:9 
 non262/Unicode/uc-001-n.js  # tests/jstests-excludes.txt:21: -"@:7:1" +"(nothing)"
 non262/regress/regress-139316.js  # tests/jstests-excludes.txt:21: -"STATUS: makeError@:21:5" +"(nothing)"
 non262/regress/regress-344711-n.js  # tests/jstests-excludes.txt:21: -"@:13:1" +"(nothing)"
-non262/regress/regress-3649-n.js  # tests/jstests-excludes.txt:21: -":25:3 InternalError: allocation size overflow" +"InternalError: allocation size overflow"
 non262/regress/regress-96128-n.js  # tests/jstests-excludes.txt:21: -":30:10 InternalError: too much recursion" and 129 Stack lines, +one line (hunk -1,130 +1; the report truncated the diff)
 test262/annexB/language/comments/multi-line-html-close.js  # tests/jstests-excludes.txt:21: -":89:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
 test262/annexB/language/comments/single-line-html-close-asi.js  # tests/jstests-excludes.txt:21: -":38:9 uncaught exception: Test262Error:" +"uncaught exception: Test262Error:"
