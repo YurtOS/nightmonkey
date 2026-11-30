@@ -41,8 +41,6 @@ bool js::night::InprocHostReserve(uint32_t, uint32_t* tableBase) {
   return true;
 }
 
-bool js::night::InprocHostRefused() { return false; }
-
 bool js::night::InprocHostInstall(night_inproc_out_t* out,
                                   uint32_t tableBase) {
   uint32_t nblobs = night_inproc_num_blobs(out);
@@ -81,3 +79,5 @@ bool js::night::InprocHostInstall(night_inproc_out_t*, uint32_t) {
 #endif  // __wasm__
 
 void js::night::InprocHostRelease() {}
+
+bool js::night::InprocHostRefused() { return false; }
