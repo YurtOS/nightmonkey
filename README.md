@@ -455,8 +455,10 @@ run every jstest differentially.
 - Layout facts the compiler bakes into generated code are pinned by
   `static_assert`s in `runtime/NightInlineHeap.cpp` against the engine
   headers, and the snapshot reader checks the registration block's ABI
-  version and layout descriptor at runtime, so a SpiderMonkey upgrade that
-  moves a field fails to build or refuses to compile rather than
+  version and layout descriptor at runtime, including the Firefox version of
+  the engine that wrote the snapshot, which must be the one the tool was
+  built for (`-DNIGHT_ENGINE_VERSION`, `--features ffNNN`), so a SpiderMonkey
+  upgrade that moves a field fails to build or refuses to compile rather than
   miscompiling. The opcode table is checked in per engine version and
   verified against the engine's `Opcodes.h` by every build (see "Engine
   versions").
