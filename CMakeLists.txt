@@ -224,6 +224,27 @@ if(NIGHT_INPROCESS)
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHost.cpp)
   elseif(NIGHT_INPROC_HOST STREQUAL "yurt")
     list(APPEND NIGHT_RUNTIME_SOURCES runtime/NightInprocHostYurt.cpp)
+    # NightInprocHostYurt.cpp needs the token form of the JIT mount ABI
+    # (reservation and module tokens, not file descriptors: it never closes
+    # one). Find the yurt_jit.h the compiler resolves and refuse one that does
+    # not document reservation tokens (an fd-era SDK, before 0.0.44).
+    set(probe "${CMAKE_BINARY_DIR}/night_yurt_jit_probe.cpp")
+    file(WRITE "${probe}" "#include <yurt_jit.h>\n")
+    set(probe_includes)
+    if(NIGHT_YURT_JIT_INCLUDE)
+      set(probe_includes "-I${NIGHT_YURT_JIT_INCLUDE}")
+    endif()
+    execute_process(
+      COMMAND "${SM_CXX}" ${SM_CXX_CMD} ${probe_includes} -M "${probe}"
+      OUTPUT_VARIABLE probe_deps ERROR_VARIABLE probe_err RESULT_VARIABLE probe_rc)
+    string(REGEX MATCH "[^ \t\r\n\\]*yurt_jit\\.h" yurt_jit_h "${probe_deps}")
+    if(NOT probe_rc EQUAL 0 OR NOT yurt_jit_h)
+      message(FATAL_ERROR "NIGHT_INPROC_HOST=yurt: the compiler finds no yurt_jit.h (use the guest SDK's sysroot or NIGHT_YURT_JIT_INCLUDE): ${probe_err}")
+    endif()
+    file(READ "${yurt_jit_h}" yurt_jit_text)
+    if(NOT yurt_jit_text MATCHES "reservation token")
+      message(FATAL_ERROR "${yurt_jit_h} has no token-based JIT reservation: use guest SDK 0.0.44 or later")
+    endif()
   else()
     message(FATAL_ERROR "NIGHT_INPROC_HOST must be runner or yurt, not ${NIGHT_INPROC_HOST}")
   endif()

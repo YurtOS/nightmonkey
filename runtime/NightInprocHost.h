@@ -26,8 +26,9 @@ namespace night {
 //   InprocHostRelease()                 when the build fails in between
 // Reserve and Install return false, with a message on stderr, on failure;
 // the caller then stays interpreted. Install releases the reservation on its
-// own failures. A published module that fails validation is unmounted;
-// failure to unmount is fatal because its entries remain callable.
+// own failures. A published module that fails validation is never armed, so
+// no compiled entry of it is reached; the Yurt host closes its module token
+// (the kernel keeps the module mounted until the address space goes).
 bool InprocHostReserve(uint32_t nblobs, uint32_t* tableBase);
 bool InprocHostInstall(night_inproc_out_t* out, uint32_t tableBase);
 void InprocHostRelease();

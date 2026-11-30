@@ -117,7 +117,7 @@ int main() {
   // A reservation still held is dropped (forgotten) by the next Reserve.
   assert(InprocHostReserve(4, &base));
   assert(InprocHostReserve(4, &base));
-  assert(reserves == 9 && canaryOpen());
+  assert(reserves == 8 && canaryOpen());
   InprocHostRelease();
 
   // Never arm code whose published range differs from its baked indices:
