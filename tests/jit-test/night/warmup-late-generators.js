@@ -1,7 +1,8 @@
 // A batch built in the middle of the run (--night-warmup N > 0) must leave
 // what the interpreter already started to the interpreter: a generator and
 // an async function suspended before the build resume where they stopped,
-// and a generator first called after the build runs compiled.
+// and a generator first called after the build is not held back from the
+// tier (scripts/test-inproc-warmup.py checks which ones stay interpreted).
 function* counter(start) {
   var a = start, b = [start];
   // Operands live across the yields: the saved frame is the suspender's.

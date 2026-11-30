@@ -152,9 +152,10 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
               "staying interpreted\n");
       return true;
     }
-    // Registration delazified every script the walk reads, and a shrinking
-    // GC since may have relazified some (rooting does not prevent it):
-    // delazify them again.
+    // Registration delazified every script the walk reads. SpiderMonkey
+    // relazifies only scripts of a realm not in use (or on the shell's
+    // relazifyFunctions()), but a script that lost its bytecode since is
+    // delazified again rather than read lazy.
     JS::Rooted<JSFunction*> fun(cx);
     for (size_t i = 0; i < night::NightAllScriptsLength(); i++) {
       JSScript* s = night::NightAllScriptAt(i);
