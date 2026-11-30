@@ -622,6 +622,17 @@ impl FunctionBody {
         Ok(())
     }
 
+    /// Whether the backend's Reducifier makes this body reducible with
+    /// at most `max_blocks` blocks (always, for a reducible body). This
+    /// runs the Reducifier, which clones up to `max_blocks` blocks of an
+    /// irreducible body before it gives up.
+    pub fn reducifies_within(&self, max_blocks: usize) -> bool {
+        crate::backend::reducify::Reducifier::new(self)
+            .with_block_limit(max_blocks)
+            .run()
+            .is_ok()
+    }
+
     /// Compile this function to Wasm bytecode. See
     /// `Module::to_wasm_bytes()` for the Wasm-level compilation entry
     /// point. This is mostly useful for custom per-function

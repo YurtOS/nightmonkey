@@ -105,6 +105,13 @@ pub fn prebuild(
     Prebuilt { built, diag }
 }
 
+/// The most blocks a lowered MIR body may reducify into: four times its
+/// own (measured growth is at most 1.4x, docs/MIR.md, W), plus slack for
+/// small bodies.
+fn max_reducified_blocks(blocks: usize) -> usize {
+    blocks.saturating_mul(4).saturating_add(256)
+}
+
 /// Compile `script` as a MIR body plus its baseline body, from its
 /// [`prebuild`]. `Ok(Err(reason))` is a decline: the caller falls back to
 /// baseline alone.
@@ -207,6 +214,17 @@ pub fn translate_script(
         Ok(l) => l,
         Err(reason) => return Ok(Err(reason)),
     };
+    // Onramps can make the body irreducible, and waffle's backend then
+    // duplicates code until it is reducible: usually a fraction more
+    // blocks (docs/MIR.md, W), but it can multiply a large body past the
+    // memory the in-process compiler has (#56). Such a body declines to
+    // baseline alone, which has no onramps.
+    let max_blocks = max_reducified_blocks(lowered.body.blocks.len());
+    if !lowered.body.reducifies_within(max_blocks) {
+        return Ok(Err(format!(
+            "reducifying the body would take more than {max_blocks} blocks"
+        )));
+    }
     // The baseline companion is built only once lowering has succeeded: a
     // declined script falls back to a standalone baseline body (built
     // without onramps), so building it earlier would be thrown away.
