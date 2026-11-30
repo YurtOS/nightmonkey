@@ -24,6 +24,11 @@ namespace night {
 //   InprocHostReserve(nblobs, &base)    callback from night_inproc_build
 //   InprocHostInstall(out, base)        after it
 //   InprocHostRelease()                 when the build fails in between
+// On Yurt a reservation and a mounted module are tokens (never 0), not file
+// descriptors: nothing is closed. Release only forgets the reservation (the
+// kernel keeps an unused one until the address space goes), and Install
+// forgets it before mounting, since the mount consumes it whatever the
+// outcome.
 // Reserve and Install return false, with a message on stderr, on failure;
 // the caller then stays interpreted. Install releases the reservation on its
 // own failures. A published module that fails validation is never armed, so

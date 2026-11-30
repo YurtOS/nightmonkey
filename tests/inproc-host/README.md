@@ -1,8 +1,8 @@
 Run the native Yurt host contract test against the installed SDK header:
 
-The SDK's `yurt_jit.h` must be the token form of the JIT mount ABI (guest
-SDK 0.0.44 or later: reservations and modules are tokens, not file
-descriptors). Use a current SDK header; do not add local declarations.
+The SDK's `yurt_jit.h` must be the token form of the JIT mount ABI
+(reservations and modules are tokens, not file descriptors; its comments say
+"reservation token"), as in guest SDK 0.0.44. Use a current SDK header; do not add local declarations.
 Keep assertions enabled: the test rejects builds with `NDEBUG`.
 
 ```sh
@@ -15,7 +15,8 @@ cargo test -p night-compiler --lib
 
 The C++ test exercises the production host translation unit with substituted
 compiler FFI and Yurt calls. The substituted `yurt_jit_reserve` hands out the
-number of a live fd as its token, so a host that closes a token is caught.
+number of a live fd as its reservation token, so a host that closes a
+reservation is caught.
 It covers early rejection of capped and zero-token reservations, successful
 mounting, failed mounts consuming their reservation, refusing an install
 without a live reservation, and closing the module token (without aborting,

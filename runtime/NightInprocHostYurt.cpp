@@ -66,7 +66,12 @@ void js::night::InprocHostRelease() {
 bool js::night::InprocHostInstall(night_inproc_out_t* out,
                                   uint32_t tableBase) {
   uint32_t nblobs = night_inproc_num_blobs(out);
-  if (gReservation == 0 || nblobs > gReservedLen) {
+  if (gReservation == 0) {
+    fprintf(stderr, "night: inprocess: no live table reservation to mount "
+                    "into\n");
+    return false;
+  }
+  if (nblobs > gReservedLen) {
     // Refuse an inconsistent host session before publishing anything.
     fprintf(stderr,
             "night: inprocess: batch has %u blobs but only %u table slots were "

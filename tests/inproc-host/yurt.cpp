@@ -82,8 +82,12 @@ int main() {
   assert(InprocHostInstall(nullptr, base));
   InprocHostRelease();
   assert(mounts == 1 && unmounts == 0 && canaryOpen());
-  // Install without a live reservation refuses before mounting.
+  // Install without a live reservation refuses before mounting, even for a
+  // batch that would fit in zero slots.
   assert(!InprocHostInstall(nullptr, base));
+  blobCount = 0;
+  assert(!InprocHostInstall(nullptr, base));
+  blobCount = 2;
   assert(mounts == 1);
 
   // A failed mount consumed the reservation: it is forgotten, not closed,
