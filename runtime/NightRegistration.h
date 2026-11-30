@@ -137,8 +137,8 @@ static constexpr uint32_t NightAotAbiVersion = 12;
   _(scopeKindGlobal, uint32_t(js::ScopeKind::Global))                          \
   _(scopeKindNonSyntactic, uint32_t(js::ScopeKind::NonSyntactic))              \
   _(scopeKindNamedLambda, uint32_t(js::ScopeKind::NamedLambda))                \
-  _(scopeKindStrictNamedLambda, uint32_t(js::ScopeKind::StrictNamedLambda))   \
-  /* The Firefox major version of the engine (NIGHT_ENGINE_FF): the reader   */ \
+  _(scopeKindStrictNamedLambda, uint32_t(js::ScopeKind::StrictNamedLambda))    \
+  /* The Firefox major version of the engine (NIGHT_ENGINE_FF): the reader  */ \
   /* rejects a snapshot from an engine other than the one it was built for. */ \
   _(engineFf, uint32_t(NIGHT_ENGINE_FF))
 
