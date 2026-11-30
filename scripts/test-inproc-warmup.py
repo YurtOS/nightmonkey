@@ -68,7 +68,8 @@ def main():
     result = run(wrapper, env, 10, failed, *bad, ok=False)
     assert result.returncode != 0, result.stdout + result.stderr
     assert "night: inprocess: the deferred batch failed" in result.stderr, result.stderr
-    assert "tier" not in result.stdout, result.stdout
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "caught" not in result.stdout and "tier" not in result.stdout, result.stdout
     print("PASS failed deferred build, strict: the run ends")
     lax = dict(env)
     lax.pop("NIGHT_INPROC_STRICT")
@@ -76,6 +77,14 @@ def main():
     assert result.stdout.strip() == "tier false", result.stdout
     assert "staying interpreted" in result.stderr, result.stderr
     print("PASS failed deferred build: the run goes on interpreted")
+
+    # Builtins replaced during the warm-up: the build is refused, the run
+    # stays interpreted and correct, even under NIGHT_INPROC_STRICT.
+    changed = tests / "warmup-builtin-changed.js"
+    result = run(wrapper, env, 10, changed)
+    assert result.stdout.strip() == "tier false", result.stdout
+    assert "a builtin changed during the warm-up; staying interpreted" in result.stderr, result.stderr
+    print("PASS builtins replaced during the warm-up: no build")
 
 
 if __name__ == "__main__":

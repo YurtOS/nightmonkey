@@ -97,7 +97,15 @@ exception to arming: a suspended generator's saved frame is the layout of
 the tier that suspended it, and the engine asks the tier to resume every
 generator of an armed script. So a generator or async script that was called
 before the build (a nonzero count, or no warm-up word at all) stays
-interpreted; one first called after the build is compiled. Loops do not count
+interpreted; one first called after the build is compiled. The environment
+install captures builtins (`Math.floor`, `Array.prototype.push`,
+`Object.defineProperty`, ...) as the originals its inline arms stand for, so
+preparing snapshots the own data properties of the standard objects it reads
+them from, and a build finding any of them changed is refused (the run stays
+interpreted, also under `NIGHT_INPROC_STRICT`: that is the fallback, not a
+failure). A build that fails with an error, or any failure under
+`NIGHT_INPROC_STRICT`, ends the process: it happens inside an arbitrary call,
+where an exception could be caught. Loops do not count
 (the engine consults the word at calls only), and there is no on-stack
 replacement: the top level and any frame already running stay interpreted.
 

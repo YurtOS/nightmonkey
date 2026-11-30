@@ -10,8 +10,7 @@
 // mounted degrades to the interpreter (fatal under NIGHT_INPROC_STRICT). One
 // after it (the environment install) ends the run with an error: the module
 // stays mounted, nothing is armed, and its data stays alive for it. (A
-// deferred build, below, goes on interpreted after either kind of failure,
-// and ends the run under NIGHT_INPROC_STRICT.)
+// deferred build, below, ends the process for either error.)
 // NIGHT_INPROCESS_STATS=1 in the environment prints a one-line summary.
 //
 // Warm-up: with a nonzero warm-up the build waits. CompileInProcess only
@@ -142,12 +141,32 @@ static void ClearWarmupWords(size_t treeLength) {
 // Build, install and arm the prepared batch. Same contract as
 // CompileInProcess: false is a real error; a degraded batch returns true.
 static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
-  // Registration delazified every script the walk reads. A deferred build
-  // runs after the program did, and a script that was relazified in between
-  // (the shell's relazifyFunctions() can) has no bytecode to read.
-  for (size_t i = 0; i < night::NightAllScriptsLength(); i++) {
-    if (!night::NightAllScriptAt(i)->hasBytecode()) {
-      return InprocFail(cx, "a registered script was relazified");
+  if (b.deferred) {
+    // The runtime's install captures builtins as the originals its inline
+    // arms stand for; the program has run since they were snapshotted.
+    // A program that replaced one is not a failure of the batch (it is the
+    // fallback working, strict or not): the run stays interpreted.
+    if (!night_runtime_pristine_builtins_unchanged(cx)) {
+      fprintf(stderr,
+              "night: inprocess: a builtin changed during the warm-up; "
+              "staying interpreted\n");
+      return true;
+    }
+    // Registration delazified every script the walk reads, and a shrinking
+    // GC since may have relazified some (rooting does not prevent it):
+    // delazify them again.
+    JS::Rooted<JSFunction*> fun(cx);
+    for (size_t i = 0; i < night::NightAllScriptsLength(); i++) {
+      JSScript* s = night::NightAllScriptAt(i);
+      if (s->hasBytecode()) {
+        continue;
+      }
+      fun = s->function();
+      if (!fun || !JSFunction::getOrCreateScript(cx, fun) ||
+          !night::NightAllScriptAt(i)->hasBytecode()) {
+        JS_ClearPendingException(cx);
+        return InprocFail(cx, "delazifying a relazified script failed");
+      }
     }
   }
   std::vector<uint32_t> shAddrs;
@@ -395,23 +414,15 @@ static bool WarmupCall(JSContext* cx, JSScript* script) {
   if (BuildBatch(cx)) {
     return true;
   }
-  // Nothing is armed after a failed build (an environment install that
-  // fails after the mount included), so the run can go on interpreted. Under
-  // NIGHT_INPROC_STRICT it ends here instead, uncatchably: an exception would
-  // land in whatever call reached the threshold, and a try/catch around it
-  // would turn a failed batch into a passing interpreted run.
-  if (InprocStrict()) {
-    if (JS_IsExceptionPending(cx)) {
-      JS::RootedValue exn(cx);
-      (void)JS_GetPendingException(cx, &exn);
-      JS_ClearPendingException(cx);
-    }
-    fprintf(stderr, "night: inprocess: the deferred batch failed\n");
-    return false;
-  }
-  JS_ClearPendingException(cx);
-  fprintf(stderr, "night: inprocess: the deferred batch failed; staying interpreted\n");
-  return true;
+  // A real error (an environment install that failed after the mount, or
+  // any failure under NIGHT_INPROC_STRICT) ends the run, as it does before
+  // the script runs. It cannot be an exception or an uncatchable error here:
+  // either would surface in whatever call reached the threshold, where a
+  // try/catch or the job queue (which drops uncatchable job failures) would
+  // let the run go on interpreted.
+  fprintf(stderr, "night: inprocess: the deferred batch failed\n");
+  fflush(stderr);
+  exit(EXIT_FAILURE);
 }
 
 bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
@@ -479,6 +490,11 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
 
   if (warmup == 0) {
     return BuildBatch(cx);
+  }
+  if (!night_runtime_capture_pristine_builtins(cx)) {
+    gBatch = nullptr;
+    js_delete(b);
+    return InprocFail(cx, "snapshotting the builtins failed");
   }
   b->deferred = true;
   b->threshold = uint64_t(warmup) * treeLength;

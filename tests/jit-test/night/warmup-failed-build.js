@@ -7,6 +7,7 @@ var s = 0;
 try {
   for (var i = 0; i < 100000; i++) s = hot(s);
 } catch (e) {
+  print('caught ' + e);
   s = -1;
 }
 assertEq(s, 100000);
