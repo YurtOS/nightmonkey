@@ -255,7 +255,15 @@ impl<'a> Gen<'a> {
     /// above the operand stack at the op's entry depth. Branches to the
     /// op's exception landing on failure; returns the boxed result the
     /// helper wrote to `*top` (meaningless for helpers without one).
+    /// Store the frame's site word (`SiteWord`), as every call out of the
+    /// frame that can run script, allocate or throw does first.
+    pub(super) fn set_site(&mut self, w: SiteWord) {
+        let bits = self.i64c(w.encode() as u64);
+        self.store_i64(self.vp, self.layout.site(), bits);
+    }
+
     pub(super) fn rt(&mut self, f: Func, args: &[Value]) -> Value {
+        self.set_site(SiteWord::Leaf { pc: self.pc });
         let top = self.top_addr(self.d);
         let mut full = vec![self.cx, top];
         full.extend_from_slice(args);
@@ -267,6 +275,7 @@ impl<'a> Gen<'a> {
 
     /// A may-GC helper that always throws.
     pub(super) fn rt_throw(&mut self, f: Func, args: &[Value]) {
+        self.set_site(SiteWord::Leaf { pc: self.pc });
         let top = self.top_addr(self.d);
         let mut full = vec![self.cx, top];
         full.extend_from_slice(args);

@@ -92,6 +92,9 @@ impl<'a> Lower<'a> {
                     },
                 );
                 self.cur = call_b;
+                let fid = self.cur_frame;
+                let site = self.call_site(frame, argc);
+                self.set_site(fid, site);
                 let thisv = self.load_i64(top, 0);
                 self.store_i64(base, FrameLayout::THIS, thisv);
                 // `create_this` may GC: the frame's copies are current, the

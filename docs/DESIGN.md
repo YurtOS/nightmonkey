@@ -323,9 +323,9 @@ data should use generated shared definitions rather than paired literals.
 `JSContext`; its live prefix is traced as roots. `AutoNightReentry` restores the
 old top after interpreter-to-AOT reentry.
 
-An entry frame contains callee, receiver, actual/formal slots, locals, and
-operand storage. Missing actuals are padded with `undefined`. The complete frame
-must fit before entry. Bounds checks must compare integer slot counts before
+An entry frame contains callee, receiver, actual/formal slots, the site word
+(§12), locals, and operand storage. Missing actuals are padded with
+`undefined`. The complete frame must fit before entry. Bounds checks must compare integer slot counts before
 forming an end pointer, because an already-out-of-range C++ pointer is undefined
 even if it is used only in a comparison.
 
@@ -390,14 +390,28 @@ interpreter lane (`tests/jit-test-excludes.txt`):
   are not called for exceptions thrown in compiled code, and `evalInFrame`
   finds no frame. This is why direct eval is declined: it reads the caller's
   interpreter frame.
-- A compiled frame carries no pc, so an error message that names an expression
-  prints the value instead (`[] is not ...` where the interpreter prints
-  `arr is not ...`). The text is implementation-defined.
-- Anything that walks the interpreter's frames sees nothing for compiled ones:
-  `new Error().stack` is empty and `lineNumber` is 0 for an error made in
-  compiled code, `f.caller` is `null`, and an uncaught exception's report loses
-  its `file:line:col` and `Stack:` lines. The jstests that depend on these are
-  listed in `tests/jstests-excludes.txt`.
+- The engine's expression decompiler reads an interpreter frame, so an error
+  message that names an expression prints the value instead for a compiled
+  frame (`[] is not ...` where the interpreter prints `arr is not ...`). The
+  text is implementation-defined.
+- Anything else that walks the interpreter's frames sees nothing for compiled
+  ones: `f.caller` is `null`, and `fun.arguments` reads `null`. The jstests
+  that depend on these are listed in `tests/jstests-excludes.txt`.
+
+Stack captures do see compiled frames. `Error.stack`, an Error's `fileName`,
+`lineNumber` and `columnNumber`, and an error report's location ask the tier
+for its frames (the engine's `forEachFrame` hook, yurt-firefox's patch queue)
+and merge them with the engine's by activation, as the scripted-caller queries
+do (`innermostFrame`). The runtime walks them on the value stack
+(`runtime/NightHooks.cpp`): each run of compiled frames starts at an entry
+(`AutoCallerFrame`), and each frame's site word (`FrameLayout::site`,
+`SiteWord`) names the op it is calling out at and, for a direct call of a
+compiled body or an inlined callee's frame, where the callee's frame is. A
+frame stores its word before every call out that can run script, allocate or
+throw (a constant store), so each word on the walk is current. An inlined
+callee has a real baseline-format frame (§5.5 of `docs/MIR.md`), so it appears
+as its own frame. A MIR instruction that no op made (a pass's) reports its
+frame's first op.
 - A formal of a script that reads its actuals later (`Rest`, `arguments`,
   spread forwarding) keeps the caller's value in its frame slot, which those
   reads need, so the compiled tiers do not write an assignment to it there:

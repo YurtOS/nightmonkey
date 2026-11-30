@@ -442,6 +442,9 @@ impl<'a> Lower<'a> {
         self.cond_br(direct, Self::to(direct_b), Self::to(generic_b));
 
         self.cur = direct_b;
+        let fid = self.cur_frame;
+        let site = self.call_site(frame, argc);
+        self.set_site(fid, site);
         let argc_v = self.i32c(argc);
         let undef = self.i64c(UNDEF);
         // The site's likely callees (one, or a guard
@@ -600,6 +603,9 @@ impl<'a> Lower<'a> {
         self.cond_br(fits, Self::to(direct_b), Self::to(generic_b));
 
         self.cur = direct_b;
+        let fid = self.cur_frame;
+        let site = self.call_site(frame, argc);
+        self.set_site(fid, site);
         let script = self.i32c(addr);
         let funcidx = self.load_i32(script, BASESCRIPT_NIGHTFUNCINDEX_OFFSET);
         let argc_v = self.i32c(argc);

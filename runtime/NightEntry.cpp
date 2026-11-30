@@ -69,14 +69,17 @@ using NightFn = int32_t (*)(JSContext* cx, void* sp, uint32_t argc,
 //
 // It also records the frame as the innermost compiled one for the engine's
 // scripted-caller queries (nightrt::AutoCallerFrame): `frame` is the frame's
-// base, whose slot 0 holds the callee (or, for global code, the script).
+// base, whose slot 0 holds the callee (or, for global code, the script), and
+// `argc` the actual count the body is called with (which places its `vp`),
+// where the walk of compiled frames for the engine's stack captures starts.
 class MOZ_RAII AutoLiveCompiledFrame {
   nightrt::NightContextState* state_;
   nightrt::AutoCallerFrame callerFrame_;
 
  public:
-  AutoLiveCompiledFrame(JSContext* cx, JS::Value* frame)
-      : state_(nightrt::NightStateOf(cx)), callerFrame_(cx, frame) {
+  AutoLiveCompiledFrame(JSContext* cx, JS::Value* frame, uint32_t argc)
+      : state_(nightrt::NightStateOf(cx)),
+        callerFrame_(cx, frame, /* isEntry = */ true, argc) {
     MOZ_ASSERT(state_);
     state_->liveFrames++;
   }
@@ -164,7 +167,7 @@ static EnterNightStatus EnterNight(JSContext* cx, JSScript* script,
 
   uint64_t retval = 0;
 #if JSOP_SEMANTICS_VERSION >= 2
-  AutoLiveCompiledFrame liveFrame(cx, sp);
+  AutoLiveCompiledFrame liveFrame(cx, sp, argc);
 #endif
   NightFn fn = reinterpret_cast<NightFn>(static_cast<uintptr_t>(index));
   // The body receives its own JSScript (compiled-body ABI) so closure ops can
@@ -233,7 +236,7 @@ static EnterNightStatus EnterNightGlobal(JSContext* cx, JSScript* script,
 
   uint64_t retval = 0;
 #if JSOP_SEMANTICS_VERSION >= 2
-  AutoLiveCompiledFrame liveFrame(cx, sp);
+  AutoLiveCompiledFrame liveFrame(cx, sp, 0);
 #endif
   NightFn fn = reinterpret_cast<NightFn>(static_cast<uintptr_t>(index));
   // Global code has no new.target.
@@ -395,7 +398,7 @@ EnterNightStatus NightApplyOrCall(JSContext* cx, const Value& targetv,
   stack.setTop(frameTop);
   uint64_t retval = 0;
 #if JSOP_SEMANTICS_VERSION >= 2
-  AutoLiveCompiledFrame liveFrame(cx, sp);
+  AutoLiveCompiledFrame liveFrame(cx, sp, nactuals);
 #endif
   NightFn fn = reinterpret_cast<NightFn>(static_cast<uintptr_t>(index));
   // apply/call forwarding is always an ordinary call: new.target = undefined.
@@ -485,7 +488,7 @@ EnterNightStatus EnterNightResume(JSContext* cx,
 
   uint64_t retval = 0;
 #if JSOP_SEMANTICS_VERSION >= 2
-  AutoLiveCompiledFrame liveFrame(cx, sp);
+  AutoLiveCompiledFrame liveFrame(cx, sp, 0);
 #endif
   NightFn fn = reinterpret_cast<NightFn>(static_cast<uintptr_t>(index));
   int32_t err =

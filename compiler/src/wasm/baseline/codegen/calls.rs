@@ -67,6 +67,12 @@ impl<'a> Gen<'a> {
 
         self.cur = direct_blk;
         self.live = true;
+        // The callee's frame is the operands from `d - need` up.
+        self.set_site(SiteWord::Call {
+            pc: self.pc,
+            offset: self.layout.top(d - need) / 8,
+            argc,
+        });
         let argc_v = self.i32c(argc);
         let undef = self.i64c(UNDEF);
         // Bodies sit `N` table slots below their adapters (`wasm/mod.rs`).
@@ -99,6 +105,7 @@ impl<'a> Gen<'a> {
 
         self.cur = generic_blk;
         self.live = true;
+        self.set_site(SiteWord::Leaf { pc: self.pc });
         let argc_v = self.i32c(argc);
         let ok_generic = self
             .call(

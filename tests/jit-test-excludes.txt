@@ -7,7 +7,6 @@ arguments/bug1227287.js
 arguments/bug1423937.js
 arguments/bug1827073.js
 arguments/function_dot_caller_restrictions.js
-arrow-functions/column-number.js
 asm.js/testBug878520.js
 asm.js/testStackWalking.js
 auto-regress/bug1147907.js
@@ -24,20 +23,15 @@ basic/bug1015339.js
 basic/bug1122581.js
 basic/bug1293575.js
 basic/bug1731540.js
-basic/bug1883828.js
 basic/bug592927.js
 basic/bug709634.js
 basic/bug827104.js
 basic/bug839420.js
-basic/bug951632.js
 basic/decompile-script.js
 basic/eif-generator.js
-basic/exception-column-number.js
 basic/expression-autopsy.js
 basic/iterable-error-messages.js
-basic/json-parse-errors.js
 basic/metadata-hook-regexp-result.js
-basic/metadata-hook.js
 basic/prop-access-error-message.js
 basic/property-error-message-fix-disabled.js
 basic/property-error-message-fix.js
@@ -47,13 +41,8 @@ basic/testBug663789-2.js
 basic/testDynamicLookup.js
 basic/testEvalInFrameEdgeCase.js
 basic/testPaths.js
-basic/throw-exception-stack-location.js
-basic/throw-exception-stack.js
-basic/track-allocation-sites.js
-cacheir/object-constructor-metadata-builder.js
 # AOT tier flattens ropes at char-access sites by design; isRope() differs.
 cacheir/rope-char-at.js
-class/checkreturn-source-location.js
 debug/Debugger-findScripts-27.js
 debug/Debugger-findScripts-28.js
 debug/Debugger-findScripts-29.js
@@ -70,8 +59,6 @@ debug/Frame-identity-01.js
 debug/Frame-identity-02.js
 debug/Frame-identity-03.js
 debug/Frame-onStack-02.js
-debug/Memory-takeCensus-09.js
-debug/Memory-trackingAllocationSites-03.js
 debug/Object-getPromiseReactions-07.js
 debug/Source-url-01.js
 debug/Source-url-02.js
@@ -100,9 +87,6 @@ debug/prologueFailure-02.js
 debug/prologueFailure-03.js
 debug/resumption-03.js
 debug/resumption-05.js
-errors/bug1961019.js
-errors/capture-stack-jit.js
-errors/capture-stack.js
 fields/bug1702420.js
 fields/private-eval-in-frame.js
 for-of/interrupt-1.js
@@ -160,36 +144,16 @@ profiler/interpreter-stacks.js
 promise/newpromisecapability-error-message.js
 realms/bug1518821.js
 realms/scripted-caller-global.js
-saved-stacks/1438121-async-function.js
-saved-stacks/asm-frames.js
 saved-stacks/async-implicit.js
-saved-stacks/async-livecache.js
-saved-stacks/async-max-frame-count.js
 saved-stacks/async.js
 saved-stacks/bug-1505387-dbg-eval-ion.js
-saved-stacks/bug-1509420.js
 saved-stacks/bug-1744495.js
-saved-stacks/bug1907801.js
-saved-stacks/evals.js
-saved-stacks/function-display-name.js
-saved-stacks/gc-frame-cache.js
-saved-stacks/generators.js
-saved-stacks/get-set.js
-saved-stacks/getters-on-invalid-objects.js
-saved-stacks/max-frame-count.js
-saved-stacks/native-calls.js
-saved-stacks/proxy-handlers.js
-saved-stacks/self-hosted.js
-saved-stacks/shared-parent-frames.js
-saved-stacks/stringify-with-self-hosted.js
 self-hosting/method-called-on-incompatible.js
 # AOT tier eagerly delazifies and compiles self-hosted builtins.
 self-hosting/relazify.js
 self-test/baselineCompile-Bug1444894.js
-structured-clone/saved-stack.js
 # AOT literal evaluation allocates nursery strings; the minor-GC count differs.
 structured-clone/tenuring.js
-warp/throw-exception-stack-location.js
 
 # External AOT frames are invisible to Debugger/evalInFrame (base-reproduced).
 # Keep these covered by the interpreter lane.
@@ -205,8 +169,9 @@ parser/bug-1263355-27.js
 # because it bailed on import()). Keep covered by the interpreter lane.
 modules/bug-1502669.js
 
-# Compiled frames carry no pc, so an error naming an argument expression
-# prints the value (`[]`) where the interpreter prints the name (`arr`)
+# The expression decompiler cannot read a compiled frame, so an error naming
+# an argument expression prints the value (`[]`) where the interpreter prints
+# the name (`arr`)
 # (base-reproduced with a variant run in a compiled function).
 heap-analysis/shortestPaths.js
 

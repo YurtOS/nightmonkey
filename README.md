@@ -432,7 +432,7 @@ To allow a difference, add a line to `tests/aot-differential-allow.txt`: the
 test as the report names it, `#`, and the reason with its evidence: the
 difference itself (`-` interpreter, `+` AOT, shortened), and the issue that
 holds it (`#123`) or the line of an exclude list that documents a
-designed-out capability (`tests/jstests-excludes.txt:21`). An entry without a
+designed-out capability (`tests/jstests-excludes.txt:26`). An entry without a
 reason is refused, and a unit test checks that every entry cites an issue or
 an exclude-list comment line. An entry hides every difference in that test, so remove it once the
 cause is fixed; the report notes an entry that no longer differs.

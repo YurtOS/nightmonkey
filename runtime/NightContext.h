@@ -100,15 +100,25 @@ inline NightStack& TheNightStackInline(JSContext* cx) {
 // returns the chain is empty and an interpreted frame's native calls see
 // none. A null `frame` (a fallback from a helper with no frame to name)
 // pushes nothing.
+//
+// An entry's guard (`isEntry`: the engine entering a compiled body, whose
+// actual count is `argc`) also starts a run of compiled frames the runtime
+// walks for the engine's stack captures (ExternalCompilerHooks::
+// forEachFrame, NightHooks.cpp): from it, each frame's site word names the
+// next (compiler/src/wasm/baseline/layout.rs, SiteWord).
 class MOZ_RAII AutoCallerFrame {
   NightContextState* state_;
   AutoCallerFrame* prev_ = nullptr;
   JS::Value* frame_;
   js::Activation* activation_ = nullptr;
+  uint32_t argc_ = 0;
+  bool isEntry_ = false;
 
  public:
-  AutoCallerFrame(JSContext* cx, JS::Value* frame)
-      : state_(NightStateOf(cx)), frame_(frame) {
+  AutoCallerFrame(JSContext* cx, JS::Value* frame, bool isEntry = false,
+                  uint32_t argc = 0)
+      : state_(NightStateOf(cx)), frame_(frame), argc_(argc),
+        isEntry_(isEntry) {
     if (frame_) {
       prev_ = state_->callerTop;
       activation_ = cx->activation();
@@ -125,6 +135,8 @@ class MOZ_RAII AutoCallerFrame {
 
   JS::Value* frame() const { return frame_; }
   js::Activation* activation() const { return activation_; }
+  bool isEntry() const { return isEntry_; }
+  uint32_t argc() const { return argc_; }
   // The guard that was innermost when this one was pushed.
   AutoCallerFrame* prev() const { return prev_; }
 };

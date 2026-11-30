@@ -18,6 +18,9 @@
 #include "vm/JSScript.h"
 #include "vm/NativeObject.h"
 
+#include "vm/BytecodeIterator-inl.h"
+#include "vm/BytecodeLocation-inl.h"
+
 using namespace js;
 using namespace js::night;
 
@@ -229,6 +232,151 @@ static JSScript* InnermostFrame(JSContext* cx, js::Activation** activation) {
 }
 #endif
 
+#if JSOP_SEMANTICS_VERSION >= 2
+// The engine's stack captures (Error.stack, an Error's location, an error
+// report's; ExternalCompilerHooks::forEachFrame) cannot see compiled frames.
+// Each entry guard (nightrt::AutoCallerFrame::isEntry) starts a run of
+// compiled frames on the value stack: from the entry frame, each frame's
+// site word (FrameLayout::site, SiteWord in compiler/src/wasm/baseline/
+// layout.rs) names the op it is calling out at and, for a direct call of a
+// compiled body or an inlined callee's frame, where the callee's frame is;
+// the frame whose word names no callee is the run's innermost. A frame
+// stores its word before every call out that can run script, allocate or
+// throw, so each word on the walk is current. Nothing here allocates on the
+// GC heap or runs script.
+
+// Whether a frame of `script` has its variable region past the actuals
+// beyond its formals (FrameLayout::rebase_vp; layout::reads_actuals): a
+// mapped arguments object, or an op reading the actuals. Asked only for a
+// frame called with more actuals than formals; it scans the bytecode each
+// time (a capture is not a hot path).
+static bool FrameReadsActuals(JSScript* script) {
+  if (script->needsArgsObj() && script->hasMappedArgsObj()) {
+    return true;
+  }
+  for (js::BytecodeLocation loc : js::AllBytecodesIterable(script)) {
+    JSOp op = loc.getOp();
+    if (op == JSOp::Arguments || op == JSOp::Rest ||
+        op == JSOp::GetActualArg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A compiled frame's script, from its slot 0: the callee or, for global
+// code, the script itself (see InnermostFrame).
+static JSScript* FrameScript(const JS::Value& slot0) {
+  if (slot0.isObject()) {
+    JSObject& obj = slot0.toObject();
+    if (obj.is<JSFunction>()) {
+      JSFunction& fun = obj.as<JSFunction>();
+      if (fun.hasBaseScript() && fun.baseScript()->hasBytecode()) {
+        return fun.nonLazyScript();
+      }
+    }
+    return nullptr;
+  }
+  if (slot0.isPrivateGCThing()) {
+    return static_cast<JSScript*>(slot0.toGCThing());
+  }
+  return nullptr;
+}
+
+namespace {
+struct SiteWordFields {
+  bool call;
+  uint32_t pc, offset, argc;
+};
+}  // namespace
+
+// Decode a site word (SiteWord::encode); false for SiteWord::NONE.
+static bool DecodeSiteWord(uint64_t w, SiteWordFields* out) {
+  constexpr uint32_t pcShift = 2;
+  constexpr uint32_t offShift = pcShift + js::night::Night_siteWordPcBits;
+  constexpr uint32_t argcShift = offShift + js::night::Night_siteWordOffsetBits;
+  static_assert(argcShift + js::night::Night_siteWordArgcBits <= 52,
+                "a site word must stay a double Value below 2^52");
+  auto field = [w](uint32_t shift, uint32_t bits) {
+    return uint32_t((w >> shift) & ((uint64_t(1) << bits) - 1));
+  };
+  if (!(w & 1)) {
+    return false;
+  }
+  out->call = (w & 2) != 0;
+  out->pc = field(pcShift, js::night::Night_siteWordPcBits);
+  out->offset = field(offShift, js::night::Night_siteWordOffsetBits);
+  out->argc = field(argcShift, js::night::Night_siteWordArgcBits);
+  return true;
+}
+
+static void ForEachFrame(JSContext* cx,
+                         bool (*frame)(void* closure,
+                                       const JS::ExternalTierFrame& f),
+                         void* closure) {
+  nightrt::NightContextState* state = nightrt::NightStateOf(cx);
+  if (!state) {
+    return;
+  }
+  // Every live frame's slots are below the top the innermost call out
+  // published; a word past it would be a dead frame's. The walk counts
+  // slots from the stack's base and compares counts before it forms a
+  // pointer (DESIGN.md section 9).
+  JS::Value* base = state->stack.base();
+  size_t live = size_t(state->stack.top() - base);
+  // One run's frames, oldest first, reported newest first.
+  js::Vector<JS::ExternalTierFrame, 32, js::SystemAllocPolicy> run;
+  for (nightrt::AutoCallerFrame* g = state->callerTop; g; g = g->prev()) {
+    if (!g->isEntry()) {
+      continue;
+    }
+    run.clear();
+    if (g->frame() < base) {
+      continue;
+    }
+    size_t sp = size_t(g->frame() - base);
+    size_t argc = g->argc();
+    // Each step moves up the stack (a callee's frame is at least two slots
+    // above its caller's `vp`), so the walk ends.
+    while (sp < live && live - sp >= 2) {
+      JSScript* script = FrameScript(base[sp]);
+      if (!script) {
+        break;
+      }
+      JSFunction* fun = script->function();
+      size_t nargs = fun ? fun->nargs() : 0;
+      size_t vp = sp;
+      if (argc > nargs && FrameReadsActuals(script)) {
+        vp += argc - nargs;
+      }
+      size_t slot = vp + 2 + nargs;
+      if (slot >= live) {
+        break;
+      }
+      SiteWordFields site;
+      if (!DecodeSiteWord(base[slot].asRawBits(), &site)) {
+        break;
+      }
+      if (!run.append(
+              JS::ExternalTierFrame{script, site.pc, g->activation()})) {
+        break;
+      }
+      if (!site.call || site.offset < 2) {
+        break;
+      }
+      sp = vp + site.offset;
+      argc = site.argc;
+    }
+    for (size_t i = run.length(); i > 0; i--) {
+      if (!frame(closure, run[i - 1])) {
+        return;
+      }
+    }
+  }
+}
+
+#endif
+
 JS::ExternalCompilerHooks js::night::gNightHooks = {
     /* newContext */ NightNewContext,
     /* destroyContext */ NightDestroyContext,
@@ -252,6 +400,7 @@ JS::ExternalCompilerHooks js::night::gNightHooks = {
 #if JSOP_SEMANTICS_VERSION >= 2
     /* externalFramesLive */ ExternalFramesLive,
     /* innermostFrame */ InnermostFrame,
+    /* forEachFrame */ ForEachFrame,
 #endif
 };
 
