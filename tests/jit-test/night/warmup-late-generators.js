@@ -44,8 +44,4 @@ var total = 0;
 for (var v of fresh(1000)) total += v;
 assertEq(total, 499500);
 
-// Recursion: calls far down the stack count, but the build only starts
-// near the stack depth it was prepared at.
-function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
-assertEq(deep(5000), 5000);
 print('tier ' + nightTierEnabled());

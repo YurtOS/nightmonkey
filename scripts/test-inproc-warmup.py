@@ -10,12 +10,13 @@ import re
 import subprocess
 
 
-def run(wrapper, env, warmup, fixture):
+def run(wrapper, env, warmup, fixture, *extra, ok=True):
     result = subprocess.run(
-        [str(wrapper), "--night-warmup", str(warmup), str(fixture)],
+        [str(wrapper), "--night-warmup", str(warmup), *extra, str(fixture)],
         env=env, capture_output=True, text=True, timeout=600,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    if ok:
+        assert result.returncode == 0, result.stdout + result.stderr
     return result
 
 
@@ -54,9 +55,27 @@ def main():
     assert m, result.stderr
     calls, scripts, kept = map(int, m.groups())
     assert calls >= 10 * scripts, result.stderr
-    # counter and doubleLater were called before the build; fresh was not.
+    # counter and doubleLater were called before the build; fresh was not
+    # (no self-hosted builtin of the batch is a generator or async).
     assert kept == 2, result.stderr
     print(f"PASS late build: after {calls} calls, {kept} started generators kept interpreted")
+
+    # A failed deferred build: invalid compiler options fail it at the
+    # threshold. Strict ends the run although the fixture catches around the
+    # call that triggers it; non-strict goes on interpreted.
+    failed = tests / "warmup-failed-build.js"
+    bad = ("--night-options", "--pipeline invalid-tier")
+    result = run(wrapper, env, 10, failed, *bad, ok=False)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "night: inprocess: the deferred batch failed" in result.stderr, result.stderr
+    assert "tier" not in result.stdout, result.stdout
+    print("PASS failed deferred build, strict: the run ends")
+    lax = dict(env)
+    lax.pop("NIGHT_INPROC_STRICT")
+    result = run(wrapper, lax, 10, failed, *bad)
+    assert result.stdout.strip() == "tier false", result.stdout
+    assert "staying interpreted" in result.stderr, result.stderr
+    print("PASS failed deferred build: the run goes on interpreted")
 
 
 if __name__ == "__main__":

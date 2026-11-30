@@ -9,7 +9,9 @@
 // each compiled script's nightFuncIndex. A failure before the module is
 // mounted degrades to the interpreter (fatal under NIGHT_INPROC_STRICT). One
 // after it (the environment install) ends the run with an error: the module
-// stays mounted, nothing is armed, and its data stays alive for it.
+// stays mounted, nothing is armed, and its data stays alive for it. (A
+// deferred build, below, goes on interpreted after either kind of failure,
+// and ends the run under NIGHT_INPROC_STRICT.)
 // NIGHT_INPROCESS_STATS=1 in the environment prints a one-line summary.
 //
 // Warm-up: with a nonzero warm-up the build waits. CompileInProcess only
@@ -140,6 +142,14 @@ static void ClearWarmupWords(size_t treeLength) {
 // Build, install and arm the prepared batch. Same contract as
 // CompileInProcess: false is a real error; a degraded batch returns true.
 static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
+  // Registration delazified every script the walk reads. A deferred build
+  // runs after the program did, and a script that was relazified in between
+  // (the shell's relazifyFunctions() can) has no bytecode to read.
+  for (size_t i = 0; i < night::NightAllScriptsLength(); i++) {
+    if (!night::NightAllScriptAt(i)->hasBytecode()) {
+      return InprocFail(cx, "a registered script was relazified");
+    }
+  }
   std::vector<uint32_t> shAddrs;
   for (size_t i = 0; i < b.shScripts.get().length(); i++) {
     shAddrs.push_back(
@@ -385,12 +395,18 @@ static bool WarmupCall(JSContext* cx, JSScript* script) {
   if (BuildBatch(cx)) {
     return true;
   }
-  // Nothing is armed after a failed build, so the run can go on interpreted
-  // (it fails under NIGHT_INPROC_STRICT, with an error to report).
+  // Nothing is armed after a failed build (an environment install that
+  // fails after the mount included), so the run can go on interpreted. Under
+  // NIGHT_INPROC_STRICT it ends here instead, uncatchably: an exception would
+  // land in whatever call reached the threshold, and a try/catch around it
+  // would turn a failed batch into a passing interpreted run.
   if (InprocStrict()) {
-    if (!JS_IsExceptionPending(cx)) {
-      JS_ReportErrorASCII(cx, "night: inprocess: the deferred batch failed");
+    if (JS_IsExceptionPending(cx)) {
+      JS::RootedValue exn(cx);
+      (void)JS_GetPendingException(cx, &exn);
+      JS_ClearPendingException(cx);
     }
+    fprintf(stderr, "night: inprocess: the deferred batch failed\n");
     return false;
   }
   JS_ClearPendingException(cx);
