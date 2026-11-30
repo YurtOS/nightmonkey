@@ -5,6 +5,7 @@
 #define night_runtime_NightInprocHost_h
 
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "compiler/night-compiler.h"
 
@@ -28,9 +29,27 @@ namespace night {
 // the caller then stays interpreted. Install releases the reservation on its
 // own failures. A published module that fails validation is unmounted;
 // failure to unmount is fatal because its entries remain callable.
+//
+// A host that does not support the tier (reserve or mount fails with a
+// "not supported" class errno) is a refusal, not a failure: the process stays
+// interpreted without a message, InprocHostRefused() stays true for the rest
+// of the process, and no later build is attempted. NIGHT_INPROC_VERBOSE=1
+// prints the refusal; failures that indicate a bug stay loud either way.
 bool InprocHostReserve(uint32_t nblobs, uint32_t* tableBase);
 bool InprocHostInstall(night_inproc_out_t* out, uint32_t tableBase);
 void InprocHostRelease();
+bool InprocHostRefused();
+
+// NIGHT_INPROC_VERBOSE=1 (diagnostics), or NIGHT_INPROC_STRICT=1 (a refusal
+// is then an error and must say why): also report refusals.
+inline bool InprocEnvOn(const char* name) {
+  const char* v = getenv(name);
+  return v && v[0] && v[0] != '0';
+}
+inline bool InprocVerbose() {
+  return InprocEnvOn("NIGHT_INPROC_VERBOSE") ||
+         InprocEnvOn("NIGHT_INPROC_STRICT");
+}
 
 }  // namespace night
 }  // namespace js

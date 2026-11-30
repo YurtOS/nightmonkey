@@ -67,10 +67,19 @@ static bool InprocStrict() {
 
 static bool InprocFail(JSContext* cx, const char* what) {
   const bool strict = InprocStrict();
-  fprintf(stderr, "night: inprocess: %s%s\n", what,
-          strict ? "" : "; staying interpreted");
+  // The host refused the tier as unsupported: stay interpreted quietly
+  // (NIGHT_INPROC_VERBOSE=1 shows the host's own message). Strict runs
+  // still fail.
+  const bool quiet =
+      !strict && night::InprocHostRefused() && !night::InprocVerbose();
+  if (!quiet) {
+    fprintf(stderr, "night: inprocess: %s%s\n", what,
+            strict ? "" : "; staying interpreted");
+  }
 #ifdef NIGHTMONKEY_DEBUG
-  MOZ_CRASH("in-process AOT compilation failed");
+  if (!quiet) {
+    MOZ_CRASH("in-process AOT compilation failed");
+  }
 #endif
   if (strict) {
     JS_ReportErrorASCII(cx, "night: inprocess: %s", what);
@@ -84,6 +93,11 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
   // Single batch: only the first registered tree compiles; everything else
   // (eval, -f prologues, other realms) stays interpreted.
   if (night::gNightActivated || night::gNightRegistration.numRoots != 0) {
+    return true;
+  }
+  // A host that refused the tier once will refuse again: no retry. Strict
+  // runs still attempt it so that the refusal is an error.
+  if (night::InprocHostRefused() && !InprocStrict()) {
     return true;
   }
 

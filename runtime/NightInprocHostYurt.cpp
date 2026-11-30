@@ -13,6 +13,7 @@
 
 #include "runtime/NightInprocHost.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,17 @@
 // The live reservation fd between Reserve and Install, or -1.
 static int32_t gReservation = -1;
 static uint32_t gReservedLen = 0;
+// Set once the host refuses the tier as unsupported; never retried.
+static bool gRefused = false;
+
+// "Not supported" class errors: the host has no reserved JIT mounts (or is
+// not allowed to use them). Anything else indicates a bug and stays loud.
+static bool Unsupported(int32_t rc) {
+  int e = -rc;
+  return e == EOPNOTSUPP || e == ENOSYS || e == EINVAL || e == EPERM;
+}
+
+bool js::night::InprocHostRefused() { return gRefused; }
 
 static void JitError(const char* what, int32_t rc) {
   char msg[512] = {0};
@@ -35,9 +47,18 @@ bool js::night::InprocHostReserve(uint32_t nblobs, uint32_t* tableBase) {
   // One reservation at a time: drop one still held rather than leak its fd
   // (and its table range) by overwriting it below.
   InprocHostRelease();
+  if (gRefused) {
+    return false;
+  }
   struct yurt_jit_info info;
   int32_t fd = yurt_jit_reserve(nblobs, &info);
   if (fd < 0) {
+    if (Unsupported(fd)) {
+      gRefused = true;
+      if (!InprocVerbose()) {
+        return false;
+      }
+    }
     JitError("yurt_jit_reserve", fd);
     return false;
   }
@@ -96,6 +117,12 @@ bool js::night::InprocHostInstall(night_inproc_out_t* out,
   int32_t rc =
       yurt_jit_mount_module_reserved(module, len, 0, reservation, &mod);
   if (rc < 0) {
+    if (Unsupported(rc)) {
+      gRefused = true;
+      if (!InprocVerbose()) {
+        return false;
+      }
+    }
     JitError("yurt_jit_mount_module_reserved", rc);
     return false;
   }

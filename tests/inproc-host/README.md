@@ -16,7 +16,8 @@ cargo test -p night-compiler --lib
 The C++ test exercises the production host translation unit with substituted
 compiler FFI and Yurt calls, including a real fd that is closed and reused.
 It covers early rejection of capped reservations, successful mounting, and
-failed mounts consuming their reservation without closing a reused fd.
+a host that refuses the tier (unsupported errno) staying silent, once per
+process, unless `NIGHT_INPROC_VERBOSE=1`, and failed mounts consuming their reservation without closing a reused fd.
 The Rust assembler test uses real Wasmtime shared memory, a funcref table,
 and named helper imports; it publishes entries at a reserved base and executes
 an indirect call through that table. These tests do not replace an end-to-end
