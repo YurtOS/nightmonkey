@@ -77,7 +77,7 @@ static bool InprocFail(JSContext* cx, const char* what) {
             strict ? "" : "; staying interpreted");
   }
 #ifdef NIGHTMONKEY_DEBUG
-  if (!quiet) {
+  if (!night::InprocHostRefused()) {
     MOZ_CRASH("in-process AOT compilation failed");
   }
 #endif

@@ -18,12 +18,14 @@
 static uint32_t reservedLen = 3, blobCount = 2;
 static int fd, mounts, unmounts;
 static int32_t mountRc, reserveRc;
+static int reserveCalls;
 static bool moduleAvailable = true;
 static int32_t mountedBase = 40;
 static int32_t queryRc, unmountRc;
 extern "C" int32_t yurt_jit_reserve(uint32_t, yurt_jit_info* info) {
   fd = dup(STDOUT_FILENO);
   *info = {40, reservedLen};
+  ++reserveCalls;
   if (reserveRc) {
     close(fd);
     return reserveRc;
@@ -83,13 +85,18 @@ static std::string CaptureStderr(F body) {
 static void CheckRefusals() {
   using namespace js::night;
   uint32_t base = 0;
+  unsetenv("NIGHT_INPROC_STRICT");
+  unsetenv("NIGHT_INPROC_VERBOSE");
   // The host refuses the tier: silent by default, no retry, loud on request.
   for (int e : {EOPNOTSUPP, ENOSYS, EINVAL, EPERM}) {
     reserveRc = -e;
     std::string err = CaptureStderr([&] {
       assert(!InprocHostReserve(4, &base));
       assert(InprocHostRefused());
+      int before = reserveCalls;
       assert(!InprocHostReserve(4, &base));
+      assert(!InprocHostReserve(4, &base));
+      assert(reserveCalls == before + 1);  // no retry
     });
     assert(err.empty());
     err = CaptureStderr([&] {
