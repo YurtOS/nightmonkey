@@ -30,11 +30,15 @@ static uint32_t gReservedLen = 0;
 // Set once the host refuses the tier as unsupported; never retried.
 static bool gRefused = false;
 
-// "Not supported" class errors: the host has no reserved JIT mounts (or is
-// not allowed to use them). Anything else indicates a bug and stays loud.
-static bool Unsupported(int32_t rc) {
+// "Not supported" class errors: the host has no reserved JIT mounts (the
+// JavaScript host answers EOPNOTSUPP to reserve) or is not allowed to use
+// them. EINVAL counts only from reserve (a count the host will not reserve);
+// from the mount it can also mean the compiler produced a bad module, so a
+// mount EINVAL stays loud and does not make the refusal sticky.
+static bool Unsupported(int32_t rc, bool fromMount) {
   int e = -rc;
-  return e == EOPNOTSUPP || e == ENOSYS || e == EINVAL || e == EPERM;
+  return e == EOPNOTSUPP || e == ENOSYS || e == EPERM ||
+         (e == EINVAL && !fromMount);
 }
 
 bool js::night::InprocHostRefused() { return gRefused; }
@@ -55,7 +59,7 @@ bool js::night::InprocHostReserve(uint32_t nblobs, uint32_t* tableBase) {
   struct yurt_jit_info info;
   int32_t token = yurt_jit_reserve(nblobs, &info);
   if (token < 0) {
-    if (Unsupported(token)) {
+    if (Unsupported(token, false)) {
       gRefused = true;
       if (!InprocVerbose()) {
         return false;
@@ -123,7 +127,7 @@ bool js::night::InprocHostInstall(night_inproc_out_t* out,
   int32_t rc =
       yurt_jit_mount_module_reserved(module, len, 0, reservation, &mod);
   if (rc < 0) {
-    if (Unsupported(rc)) {
+    if (Unsupported(rc, true)) {
       gRefused = true;
       if (!InprocVerbose()) {
         return false;

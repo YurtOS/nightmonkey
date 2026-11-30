@@ -110,22 +110,28 @@ static void CheckRefusals() {
     });
     assert(err.find("night: inprocess: yurt_jit_reserve") == 0);
   }
-  // A mount refusal is quiet too; an unrelated errno stays loud.
+  // A mount refusal is quiet too; EINVAL from the mount (possibly a bad
+  // module) and unrelated errnos stay loud and are not sticky.
   token = canary;
-  mountRc = -EOPNOTSUPP;
-  std::string err = CaptureStderr([&] {
-    assert(InprocHostReserve(4, &base));
-    assert(!InprocHostInstall(nullptr, base));
-    assert(InprocHostRefused());
-  });
-  assert(err.empty());
-  mountRc = -EIO;
-  err = CaptureStderr([&] {
-    assert(InprocHostReserve(4, &base));
-    assert(!InprocHostInstall(nullptr, base));
-    assert(!InprocHostRefused());
-  });
-  assert(err.find("yurt_jit_mount_module_reserved") != std::string::npos);
+  std::string err;
+  for (int e : {EOPNOTSUPP, ENOSYS, EPERM}) {
+    mountRc = -e;
+    err = CaptureStderr([&] {
+      assert(InprocHostReserve(4, &base));
+      assert(!InprocHostInstall(nullptr, base));
+      assert(InprocHostRefused());
+    });
+    assert(err.empty());
+  }
+  for (int e : {EIO, EINVAL}) {
+    mountRc = -e;
+    err = CaptureStderr([&] {
+      assert(InprocHostReserve(4, &base));
+      assert(!InprocHostInstall(nullptr, base));
+      assert(!InprocHostRefused());
+    });
+    assert(err.find("yurt_jit_mount_module_reserved") != std::string::npos);
+  }
   mountRc = 0;
 }
 

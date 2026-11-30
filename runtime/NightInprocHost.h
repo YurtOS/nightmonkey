@@ -37,8 +37,9 @@ namespace night {
 // (the kernel keeps the module mounted until the address space goes).
 //
 // A host that does not support the tier (reserve or mount fails with a
-// "not supported" class errno) is a refusal, not a failure: the process stays
-// interpreted without a message, InprocHostRefused() stays true for the rest
+// "not supported" class errno: EOPNOTSUPP, ENOSYS, EPERM, or EINVAL from the
+// reserve only; a mount EINVAL may be a bad module) is a refusal, not a
+// failure: the process stays interpreted without a message, InprocHostRefused() stays true for the rest
 // of the process, and no later build is attempted. NIGHT_INPROC_VERBOSE=1
 // prints the refusal; failures that indicate a bug stay loud either way.
 bool InprocHostReserve(uint32_t nblobs, uint32_t* tableBase);

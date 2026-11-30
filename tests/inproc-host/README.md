@@ -22,7 +22,8 @@ It covers early rejection of capped and zero-token reservations, successful
 mounting, failed mounts consuming their reservation, refusing an install
 without a live reservation, and closing the module token (without aborting,
 even when that fails) for a mount whose published range does not match.
-A host that refuses the tier (an unsupported errno) stays silent, once per
+A host that refuses the tier (EOPNOTSUPP, ENOSYS or EPERM from reserve or mount; EINVAL from reserve
+only) stays silent, once per
 process, unless `NIGHT_INPROC_VERBOSE=1`.
 The Rust assembler test uses real Wasmtime shared memory, a funcref table,
 and named helper imports; it publishes entries at a reserved base and executes
