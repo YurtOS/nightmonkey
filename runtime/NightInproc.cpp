@@ -11,6 +11,18 @@
 // after it (the environment install) ends the run with an error: the module
 // stays mounted, nothing is armed, and its data stays alive for it.
 // NIGHT_INPROCESS_STATS=1 in the environment prints a one-line summary.
+//
+// Warm-up: with a nonzero warm-up the build waits. CompileInProcess only
+// prepares the batch (registers the root, resolves the self-hosted builtins
+// while they are pristine, collects the regex programs) and puts a warm-up
+// word on every script of the tree (NightRegistration.h). The entry hooks
+// count the tree's calls; when they reach `warmup` per script of the tree
+// the batch is built and armed from inside that call, which itself runs
+// interpreted. A short-lived process never pays for the compile. Scripts
+// that already have interpreter frames keep them; a generator or async
+// script that was called before the build stays interpreted, because the
+// interpreter may hold one of its suspended generators, and only the tier
+// can resume the ones its own bodies made (NightGenerator.cpp).
 
 #include "mozilla/Assertions.h"
 
@@ -79,45 +91,59 @@ static bool InprocFail(JSContext* cx, const char* what) {
   return true;
 }
 
-bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
-                          const char* options) {
-  // Single batch: only the first registered tree compiles; everything else
-  // (eval, -f prologues, other realms) stays interpreted.
-  if (night::gNightActivated || night::gNightRegistration.numRoots != 0) {
-    return true;
-  }
+namespace {
 
-  if (!JS::NightRegisterRoot(cx, script, /* executedAtInit = */ false)) {
-    return false;
-  }
-
-  // Self-hosted builtins join the batch: resolve against the live global,
-  // delazify each tree, and add it to the registration digest so the walker
-  // can read it.
-  JS::RootedVector<JSScript*> shScripts(cx);
+// What CompileInProcess prepared, kept until the batch is built.
+struct PreparedBatch {
+  explicit PreparedBatch(JSContext* cx)
+      : shScripts(cx, GCVector<JSScript*, 0, SystemAllocPolicy>()) {}
+  // The self-hosted roots, resolved while the builtins are pristine.
+  PersistentRooted<GCVector<JSScript*, 0, SystemAllocPolicy>> shScripts;
   std::vector<const char*> shPaths;
-  if (!night::ResolveSelfHostedRoots(cx, &shScripts, shPaths)) {
-    return InprocFail(cx, "selfhosted resolution failed");
-  }
-
-  // Regex literal programs (user tree + self-hosted trees). May GC; done
-  // before the walk takes raw heap addresses.
-  std::set<std::pair<std::u16string, uint32_t>> regexSeen;
   std::vector<night::NightRegexProgram> regexPrograms;
-  if (!night::CollectRegexPrograms(cx, script, regexSeen, regexPrograms)) {
-    return InprocFail(cx, "regex collection failed");
-  }
-  for (size_t i = 0; i < shScripts.length(); i++) {
-    JS::Rooted<JSScript*> sh(cx, shScripts[i]);
-    if (!night::CollectRegexPrograms(cx, sh, regexSeen, regexPrograms)) {
-      return InprocFail(cx, "regex collection failed");
+  std::string options;
+  bool hasOptions = false;
+  // The registered user tree: NightAllScriptAt(0 .. treeLength-1).
+  size_t treeLength = 0;
+  // Deferred: the tree carries warm-up words until the build.
+  bool deferred = false;
+  uint64_t calls = 0;
+  uint64_t threshold = 0;
+  // The native stack at preparation (the wasm stack grows down): the build
+  // runs only within kWarmupStackMargin of it, so a call deep in a recursion
+  // does not start the compiler, which recurses on the same stack, there.
+  uintptr_t stackAnchor = 0;
+};
+
+PreparedBatch* gBatch = nullptr;
+
+constexpr uintptr_t kWarmupStackMargin = 512 * 1024;
+
+uintptr_t StackPosition() {
+  char here;
+  return reinterpret_cast<uintptr_t>(&here);
+}
+
+}  // namespace
+
+// Replace every warm-up word left on the tree with 0: the batch is built (or
+// failed), and no hook may count these scripts again.
+static void ClearWarmupWords(size_t treeLength) {
+  for (size_t i = 0; i < treeLength; i++) {
+    JSScript* s = night::NightAllScriptAt(i);
+    if (night::IsNightWarmupWord(s->externalTierWord())) {
+      s->setExternalTierWord(0);
     }
   }
+}
 
+// Build, install and arm the prepared batch. Same contract as
+// CompileInProcess: false is a real error; a degraded batch returns true.
+static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
   std::vector<uint32_t> shAddrs;
-  for (size_t i = 0; i < shScripts.length(); i++) {
+  for (size_t i = 0; i < b.shScripts.get().length(); i++) {
     shAddrs.push_back(
-        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(shScripts[i].get())));
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(b.shScripts.get()[i])));
   }
 
   // The walk reads the registration block's raw addresses, and the
@@ -138,14 +164,14 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
   }
 
   night_source_t* walkSource = night_snapshot_walk_source(walk);
-  for (size_t i = 0; i < shPaths.size(); i++) {
+  for (size_t i = 0; i < b.shPaths.size(); i++) {
     night_source_mark_selfhosted(
         walkSource,
         night_snapshot_walk_extra_root(walk, static_cast<uint32_t>(i)),
-        reinterpret_cast<const uint8_t*>(shPaths[i]),
-        static_cast<uint32_t>(strlen(shPaths[i])));
+        reinterpret_cast<const uint8_t*>(b.shPaths[i]),
+        static_cast<uint32_t>(strlen(b.shPaths[i])));
   }
-  for (const night::NightRegexProgram& rp : regexPrograms) {
+  for (const night::NightRegexProgram& rp : b.regexPrograms) {
     night_source_add_regex_program(
         walkSource, reinterpret_cast<const uint16_t*>(rp.pattern.data()),
         static_cast<uint32_t>(rp.pattern.size()), rp.flags,
@@ -172,7 +198,7 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
       [](uint32_t count, uint32_t* base) -> int32_t {
         return night::InprocHostReserve(count, base) ? 0 : -1;
       },
-      options && options[0] ? options : nullptr, InprocAlloc);
+      b.hasOptions ? b.options.c_str() : nullptr, InprocAlloc);
   if (!out) {
     night::InprocHostRelease();
     night_snapshot_walk_delete(walk);
@@ -272,6 +298,7 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
 
   uint32_t nscripts = night_inproc_num_scripts(out);
   uint32_t armed = 0;
+  uint32_t keptInterpreted = 0;
   for (uint32_t i = 0; i < nscripts; i++) {
     uint32_t sid = night_inproc_script_source_id(out, i);
     uint32_t addr = night_snapshot_walk_script_addr(walk, sid);
@@ -287,7 +314,20 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
     }
     auto* base =
         reinterpret_cast<js::BaseScript*>(static_cast<uintptr_t>(addr));
-    base->setExternalTierWord(tableBase + night_inproc_script_blob(out, i));
+    // A deferred build: a generator or async script the interpreter may hold
+    // a suspended generator of stays interpreted. Only a tree script whose
+    // warm-up word counted no call is known to have none.
+    if (b.deferred && (base->isGenerator() || base->isAsync())) {
+      uintptr_t word = base->externalTierWord();
+      if (!night::IsNightWarmupWord(word) ||
+          (word & night::kNightWarmupCountMask) != 0) {
+        keptInterpreted++;
+        continue;
+      }
+    }
+    uint32_t index = tableBase + night_inproc_script_blob(out, i);
+    MOZ_RELEASE_ASSERT(!night::IsNightWarmupWord(index));
+    base->setExternalTierWord(index);
     armed++;
   }
   night_snapshot_walk_delete(walk);
@@ -302,7 +342,136 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
             "blobs, table base %u, build %.0f ms, install %.0f "
             "ms\n",
             nscripts, armed, nblobs, tableBase, t1 - t0, t2 - t1);
+    if (b.deferred) {
+      fprintf(stderr,
+              "night: inprocess warm-up: built after %llu calls into %zu "
+              "scripts, %u generator/async scripts kept interpreted\n",
+              (unsigned long long)b.calls, b.treeLength, keptInterpreted);
+    }
   }
   night::gNightActivated = true;
+  return true;
+}
+
+// Every outcome of a build ends the warm-up: no word stays a warm-up word.
+static bool BuildBatch(JSContext* cx) {
+  PreparedBatch* b = gBatch;
+  MOZ_RELEASE_ASSERT(b);
+  night::gNightWarmupCall = nullptr;
+  bool ok = BuildBatchImpl(cx, *b);
+  ClearWarmupWords(b->treeLength);
+  gBatch = nullptr;
+  js_delete(b);
+  return ok;
+}
+
+// The entry hooks' warm-up counter (NightRegistration.h).
+static bool WarmupCall(JSContext* cx, JSScript* script) {
+  PreparedBatch* b = gBatch;
+  if (!b || !b->deferred) {
+    return true;
+  }
+  uintptr_t word = script->externalTierWord();
+  if ((word & night::kNightWarmupCountMask) != night::kNightWarmupCountMask) {
+    script->setExternalTierWord(word + 1);
+  }
+  if (++b->calls < b->threshold) {
+    return true;
+  }
+  uintptr_t sp = StackPosition();
+  if (sp < b->stackAnchor && b->stackAnchor - sp > kWarmupStackMargin) {
+    return true;
+  }
+  if (BuildBatch(cx)) {
+    return true;
+  }
+  // Nothing is armed after a failed build, so the run can go on interpreted
+  // (it fails under NIGHT_INPROC_STRICT, with an error to report).
+  if (InprocStrict()) {
+    if (!JS_IsExceptionPending(cx)) {
+      JS_ReportErrorASCII(cx, "night: inprocess: the deferred batch failed");
+    }
+    return false;
+  }
+  JS_ClearPendingException(cx);
+  fprintf(stderr, "night: inprocess: the deferred batch failed; staying interpreted\n");
+  return true;
+}
+
+bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
+                          const char* options, uint32_t warmup) {
+  // Single batch: only the first registered tree compiles; everything else
+  // (eval, -f prologues, other realms) stays interpreted.
+  if (night::gNightActivated || night::gNightRegistration.numRoots != 0) {
+    return true;
+  }
+
+  if (!JS::NightRegisterRoot(cx, script, /* executedAtInit = */ false)) {
+    return false;
+  }
+  // The user tree is what registration just recorded; the self-hosted trees
+  // are appended after it.
+  size_t treeLength = night::NightAllScriptsLength();
+
+  PreparedBatch* b = js_new<PreparedBatch>(cx);
+  if (!b) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+  gBatch = b;
+  b->treeLength = treeLength;
+  if (options && options[0]) {
+    b->options = options;
+    b->hasOptions = true;
+  }
+
+  // Self-hosted builtins join the batch: resolve against the live global,
+  // delazify each tree, and add it to the registration digest so the walker
+  // can read it.
+  {
+    JS::RootedVector<JSScript*> shScripts(cx);
+    if (!night::ResolveSelfHostedRoots(cx, &shScripts, b->shPaths)) {
+      gBatch = nullptr;
+      js_delete(b);
+      return InprocFail(cx, "selfhosted resolution failed");
+    }
+    for (size_t i = 0; i < shScripts.length(); i++) {
+      if (!b->shScripts.get().append(shScripts[i])) {
+        gBatch = nullptr;
+        js_delete(b);
+        JS_ReportOutOfMemory(cx);
+        return false;
+      }
+    }
+  }
+
+  // Regex literal programs (user tree + self-hosted trees). May GC; done
+  // before the walk takes raw heap addresses.
+  std::set<std::pair<std::u16string, uint32_t>> regexSeen;
+  bool collected =
+      night::CollectRegexPrograms(cx, script, regexSeen, b->regexPrograms);
+  for (size_t i = 0; collected && i < b->shScripts.get().length(); i++) {
+    JS::Rooted<JSScript*> sh(cx, b->shScripts.get()[i]);
+    collected =
+        night::CollectRegexPrograms(cx, sh, regexSeen, b->regexPrograms);
+  }
+  if (!collected) {
+    gBatch = nullptr;
+    js_delete(b);
+    return InprocFail(cx, "regex collection failed");
+  }
+
+  if (warmup == 0) {
+    return BuildBatch(cx);
+  }
+  b->deferred = true;
+  b->threshold = uint64_t(warmup) * treeLength;
+  b->stackAnchor = StackPosition();
+  for (size_t i = 0; i < treeLength; i++) {
+    JSScript* s = night::NightAllScriptAt(i);
+    MOZ_RELEASE_ASSERT(s->externalTierWord() == 0);
+    s->setExternalTierWord(night::kNightWarmupTag);
+  }
+  night::gNightWarmupCall = WarmupCall;
   return true;
 }

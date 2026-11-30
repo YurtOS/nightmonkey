@@ -132,12 +132,28 @@ static JS::ExternalEnterStatus Convert(EnterNightStatus status) {
   return JS::ExternalEnterStatus::NotEntered;
 }
 
+// A script carrying a warm-up word (NightRegistration.h) has no compiled
+// body yet: count the call, which may build the batch, and let the
+// interpreter run this one.
+static JS::ExternalEnterStatus WarmupCall(JSContext* cx, JSScript* script) {
+  if (gNightWarmupCall && !gNightWarmupCall(cx, script)) {
+    return JS::ExternalEnterStatus::Error;
+  }
+  return JS::ExternalEnterStatus::NotEntered;
+}
+
 static JS::ExternalEnterStatus EnterScript(JSContext* cx, RunState& state) {
+  if (IsNightWarmupWord(state.script()->externalTierWord())) {
+    return WarmupCall(cx, state.script());
+  }
   return Convert(MaybeEnterNight(cx, state));
 }
 
 static JS::ExternalEnterStatus EnterCall(JSContext* cx, const CallArgs& args,
                                          JSScript* script, bool constructing) {
+  if (IsNightWarmupWord(script->externalTierWord())) {
+    return WarmupCall(cx, script);
+  }
   return Convert(MaybeEnterNight(cx, args, script, constructing));
 }
 

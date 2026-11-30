@@ -418,9 +418,18 @@ bool IsNightResumable(AbstractGeneratorObject* gen) {
     return false;
   }
 #endif
+  // Only compiled code makes generators the tier resumes, and none runs
+  // before activation. A warm-up word (or a word cleared at a deferred
+  // build) belongs to a script whose generators the interpreter made.
+  if (!js::night::gNightActivated) {
+    return false;
+  }
   JSFunction& callee = gen->callee();
-  return callee.hasBaseScript() && callee.baseScript()->hasBytecode() &&
-         callee.nonLazyScript()->externalTierWord() != 0;
+  if (!callee.hasBaseScript() || !callee.baseScript()->hasBytecode()) {
+    return false;
+  }
+  uintptr_t word = callee.nonLazyScript()->externalTierWord();
+  return word != 0 && !js::night::IsNightWarmupWord(word);
 }
 
 // The interpreter Resume hook: re-enter a compiled generator body at its

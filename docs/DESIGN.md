@@ -76,6 +76,31 @@ into the shell); the host only provides table slots and installs a module.
 The helper indices, table indices, region addresses, and serialized tables must
 describe exactly the module that receives the blobs.
 
+The build can wait for the tree to get warm (`CompileInProcess`'s `warmup`,
+the shell's `--night-warmup N`; default 1000, the test wrapper passes 0).
+Step 1 then only prepares the batch: it registers the root (so the
+dynamic-code fuse covers exactly the tree), resolves the self-hosted roots
+while they are pristine, and puts a warm-up word (top bit set, a call count
+below it) on every script of the tree. A nonzero word is what makes the
+engine call the entry hooks, so they see every call of the tree; they count
+it and run it interpreted. Once the calls reach N per script of the tree,
+steps 2 to 5 run inside that call, if the native stack is within 512 KiB of
+where the batch was prepared, and every warm-up word becomes a table index
+or 0. A process that ends before that compiles nothing: compiling is per
+script of the tree (the analysis is a small part of it), so a large tree that
+mostly never runs, the shape of a short-lived process's start-up, is where
+an up-front build costs the most.
+
+A build in the middle of the run arms scripts that may already have
+interpreter frames; those frames finish in the interpreter. Generators are the
+exception to arming: a suspended generator's saved frame is the layout of
+the tier that suspended it, and the engine asks the tier to resume every
+generator of an armed script. So a generator or async script that was called
+before the build (a nonzero count, or no warm-up word at all) stays
+interpreted; one first called after the build is compiled. Loops do not count
+(the engine consults the word at calls only), and there is no on-stack
+replacement: the top level and any frame already running stay interpreted.
+
 ## 3. Compiler inputs and identities
 
 `compiler/src/source.rs` owns the compiler input. `SourceObject` variants
