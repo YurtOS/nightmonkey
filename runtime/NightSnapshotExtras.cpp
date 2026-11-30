@@ -214,13 +214,16 @@ bool js::night::ResolveSelfHostedRoots(
       missing++;
       continue;
     }
-    if (!night::NightAppendDigestTree(cx, sh)) {
+    if (!night::NightAppendDigestTree(cx, sh, /* rebuildDigest = */ false)) {
       return false;
     }
     if (!shScripts.append(sh)) {
       return false;
     }
     shPaths.push_back(path);
+  }
+  if (!night::NightRebuildDigest(cx)) {
+    return false;
   }
   // A renamed or nativized builtin silently drops out of the batch; make the
   // degradation loud enough to notice in a build log.

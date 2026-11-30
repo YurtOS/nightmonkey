@@ -93,9 +93,9 @@ interpreted.
 | `runtime/` | The night runtime: `NightRuntime.cpp` is the `night_runtime_*` C ABI generated code calls, in front of the engine halves it forwards to -- `NightOps.cpp` (bytecode ops), `NightInlineCaches.cpp` (property-cache populate and replay), `NightInlineHeap.cpp` (inline allocation, write barriers, and the baked-layout asserts), `NightGenerator.cpp`, `NightRegExp.cpp`. `NightEntry.cpp` is the other direction: entering compiled bodies. `NightHooks.cpp` is the engine's external compiler hook table (see `docs/INTEGRATION.md`). Plus the value stack and snapshot registration/activation/capture. Built against SpiderMonkey's private headers. |
 | `shell/` | `nightshell.cpp`: the NightMonkey wasm shell, SpiderMonkey's shell (`libjsshell`) with the hooks installed and the `--night-snapshot` / `--night-inprocess` flows. |
 | `guest/` | `night-guest`: the compiler and snapshot reader as one wasm staticlib for the in-process lane. |
-| `scripts/` | `fetch-engine-release.sh` and `update-engine-release.sh` (the engine release), `run-jit-tests.sh`, `run-jstests.sh`, and the harness shell wrapper template. |
+| `scripts/` | `fetch-engine-release.sh` and `update-engine-release.sh` (the engine release), `run-jit-tests.sh`, `run-jstests.sh`, `run-aot-differential.sh` (AOT against the interpreter, bit for bit), and the harness shell wrapper template. |
 | `engine/` | `ENGINE_RELEASE`: the YurtOS/yurt-firefox engine release NightMonkey builds against (tag and digests). |
-| `tests/` | The jit-test and jstests exclusion lists for the AOT lane, and `tests/jit-test/night/`, NightMonkey's own regression tests (run by `scripts/run-night-tests.sh`, also under the baseline and MIR-stress tiers in CI). |
+| `tests/` | The jit-test and jstests exclusion lists for the AOT lane, the AOT differential test's allow list and seed corpus (`aot-differential-allow.txt`, `differential/`), and `tests/jit-test/night/`, NightMonkey's own regression tests (run by `scripts/run-night-tests.sh`, also under the baseline and MIR-stress tiers in CI). |
 | `snapshot/` | Snapshot/live-heap reader crate (`night-snapshot`): parses the registration block and walks the script graph into a `Source`. |
 | `nightmonkey/` | The `nightmonkey` binary: snapshot in, AOT-compiled module out. The optional `wizen` Cargo feature also accepts programs and drives wizer as a library. |
 | `wasm-jit-runner/` | Wasmtime-based host for the in-process flow: reserves table slots and installs the guest-assembled module (the testing counterpart of Yurt's JIT mount ABI). |
@@ -218,38 +218,39 @@ changes. CMake passes it to the C++ runtime, whose per-version code keys
 on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
-Engine versions: `ff161` (Firefox 161, semantics 2: 160's opcode table,
+Engine versions: `ff161` (Firefox 161, semantics 2, the default; the
+shipping engine, built and tested by CI against `engine-v161.0-1`; 160's opcode table,
 semantics and value tags; the engine patch queue keeps the shape's
 permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
 inlining of simple field initializers into constructors off, which the
 constructor-layout lowering does not recognise yet (#53);
-`--no-default-features --features ff161`, `-DNIGHT_ENGINE_VERSION=ff161`; CI
-runs its Rust tests and Clippy, no engine release carries 161 yet, and its
-C++ runtime is built and run only by the YurtOS/yurt-firefox gate), `ff160` (Firefox 160, semantics 2: 159's opcode table and
+`-DNIGHT_ENGINE_VERSION=ff161`), `ff160` (Firefox 160, semantics 2: 159's opcode table and
 semantics with re-encoded value tags; `--no-default-features --features
 ff160`, `-DNIGHT_ENGINE_VERSION=ff160`; CI runs its Rust tests and Clippy, and
-no engine release carries 160 yet), `ff159` (Firefox 159, semantics 2, the default; the
-shipping engine, built and tested by CI against `engine-v159.0-1`) and
+no engine release carries 160 yet), `ff159` (Firefox 159, semantics 2;
+`--no-default-features --features ff159`, `-DNIGHT_ENGINE_VERSION=ff159`; CI
+runs its Rust tests and Clippy; the C++ runtime is no longer built against a
+159 engine) and
 `ff147` (Firefox 147, semantics 1; `cargo build --no-default-features
---features ff147`, `-DNIGHT_ENGINE_VERSION=ff147`). CI runs ff147's Rust
-tests and Clippy as the non-default version; it no longer builds its C++
-runtime against an engine, since `engine/ENGINE_RELEASE` names the 159
+--features ff147`, `-DNIGHT_ENGINE_VERSION=ff147`). CI runs the Rust
+tests and Clippy of ff147, ff159 and ff160 as the non-default versions; it no longer builds its C++
+runtime against an engine, since `engine/ENGINE_RELEASE` names the 161
 release. Besides the bytecode, the version selects what 159 changed
 outside `Opcodes.h`: the value tags of strings, symbols and private GC
 things and the GC-thing tag boundary, the `JSWhyMagic` numbering, the
 `TryNoteKind` numbering (no `ForOfIterClose`), and the engine
-declarations the C++ runtime uses. On ff159 compiled regular expressions
+declarations the C++ runtime uses. On ff159 and later compiled regular expressions
 are declined (159 changed the irregexp bytecode format the translator
 reads), so regexes run in the engine's interpreter.
 
-What is verified for `ff159`: it is the engine CI builds and tests against
-(`engine-v159.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
+What is verified for `ff161`: it is the engine CI builds and tests against
+(`engine-v161.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
 their tests and Clippy, and the jit-tests ran in both lanes against it
-(YurtOS/yurt-firefox#33's gate and release acceptance: AOT 13451 and
-interpreter 13641 verified executions, 0 failures). The versioned exclude lists
-(`tests/*-ff159.txt`) record what those runs showed does not apply to this
-build. Not yet verified: jstests on 159 (there is no
-`jstests-excludes-ff159.txt`) and the nightly and weekly lanes. To check the
+(release acceptance: AOT 13616 and interpreter 13810 verified executions, 0
+failures). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
+`-ff161.txt`, each adding to the previous) record what those runs showed does
+not apply to this build. Not yet verified: jstests on 161 (there is no
+`jstests-excludes-ff161.txt`) and the nightly and weekly lanes. To check the
 C++ runtime against another engine's headers without building it, see
 `scripts/overlay-engine-headers.py` and `scripts/syntax-check-runtime.py`.
 
@@ -355,6 +356,11 @@ The script path must be **absolute**: the guest resolves paths against the
 runner's preopen root (`--dir /`). `--cache-dir` caches the compiled shell.
 Everything after `--` goes to the JS shell. Omitting `--night-inprocess` runs
 the same binary as a plain interpreter -- the interpreter lane, the differential reference.
+By default the batch is built only once the tree's scripts have been called
+1000 times per script in total (`--night-warmup N`; docs/DESIGN.md section
+2), so a short program runs interpreted; `--night-warmup 0` compiles before
+the script runs, which is what `build/bin/inproc-shell.sh` passes unless
+`NIGHT_WARMUP` says otherwise.
 
 The jit-test suite in both lanes, from the patched tree's harness:
 
@@ -387,6 +393,57 @@ for a 147 build: tests only that engine fails (a compiled caller of
 The SpiderMonkey tree carries
 no test annotations for NightMonkey. NightMonkey's own regression tests
 (`tests/jit-test/`) run in both lanes with `scripts/run-night-tests.sh`.
+
+### AOT differential test
+
+Passing in both lanes is not enough: compiled code must produce the same
+observable results as the interpreter, bit for bit.
+`scripts/run-aot-differential.sh` runs every selected test twice, once
+interpreter-only (`NIGHT_INPROCESS_OFF=1`) and once AOT-compiled
+(`--night-inprocess`, strict), and compares stdout, stderr (an uncaught
+exception's type, message and location) and the exit status. Both runs load
+`tests/differential/observe.js` right before the test; it prints every `-0`
+or NaN that `print` or an assertion (`assertEq`, `reportCompare`,
+`assert.sameValue`) would hide as its exact IEEE-754 bits
+(`NIGHT-DIFF print[0] 8000000000000000`), so `-0` against `0`, or one NaN
+payload against another, is a difference too.
+
+```
+# The seed corpus (tests/differential/corpus) and tests/jit-test, about a minute:
+scripts/run-aot-differential.sh smoke build
+# The seed corpus and the jstests (the AOT lane's exclude lists); scope them
+# with a path, or a chunk, after --:
+scripts/run-aot-differential.sh jstests /path/to/firefox build -- -j8 non262/Math
+```
+
+Each mismatch is printed with its test name, both exit statuses, both
+exceptions and a unified diff (interpreter `-`, AOT `+`). A test whose
+`|reftest|` line marks it `random` (jstests.py does not fail those either), or
+whose interpreter output changes over two reruns (timings, randomness), is
+reported as nondeterministic, and one whose lane times out as incomparable;
+neither fails the run. `NIGHT_DIFF_OUT=<dir>`
+keeps the per-test records. In the jstests mode the jstests verdicts are
+those of the AOT lane with the observation hook loaded (its wrappers are not
+native functions and add a stack frame, which no jstest has been seen to
+notice), and an AOT lane over its time limit counts as a crash, not a
+timeout.
+
+To allow a difference, add a line to `tests/aot-differential-allow.txt`: the
+test as the report names it, `#`, and the reason with its evidence: the
+difference itself (`-` interpreter, `+` AOT, shortened), and the issue that
+holds it (`#123`) or the line of an exclude list that documents a
+designed-out capability (`tests/jstests-excludes.txt:26`). An entry without a
+reason is refused, and a unit test checks that every entry cites an issue or
+an exclude-list comment line. An entry hides every difference in that test, so remove it once the
+cause is fixed; the report notes an entry that no longer differs.
+
+CI runs the smoke set on pull requests that touch the engine or AOT paths
+(`ci.yml`'s tier job), with a self-test: a `wasm-jit-runner` built with the
+`inject-divergence` feature (never the shipped one) rewrites the constant
+`1234.5` to `-1234.5` in compiled code (`NIGHT_INJECT_DIVERGENCE`), and
+`scripts/aot-differential.py selftest` checks that the runner reports the
+`-0` that `print` cannot show. The weekly AOT jstests (`jstests-aot.yml`)
+run every jstest differentially.
 
 ## Build-system notes
 

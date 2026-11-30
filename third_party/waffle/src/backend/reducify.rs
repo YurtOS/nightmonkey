@@ -160,6 +160,8 @@ pub struct Reducifier<'a> {
     body: &'a FunctionBody,
     cfg: CFGInfo,
     blocks: PerEntity<Block, BlockState>,
+    /// The most blocks the elaborated body may have (`with_block_limit`).
+    max_blocks: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -175,10 +177,19 @@ impl<'a> Reducifier<'a> {
             body,
             cfg,
             blocks: PerEntity::default(),
+            max_blocks: usize::MAX,
         }
     }
 
-    pub fn run(&mut self) -> Cow<'a, FunctionBody> {
+    /// Bound the duplication (see the module docs): `run` fails once the
+    /// elaborated body would have more than `max_blocks` blocks, having
+    /// cloned at most that many.
+    pub fn with_block_limit(mut self, max_blocks: usize) -> Self {
+        self.max_blocks = max_blocks;
+        self
+    }
+
+    pub fn run(&mut self) -> anyhow::Result<Cow<'a, FunctionBody>> {
         // First, compute all of the loop header-sets.
         // - Start by computing RPO.
         // - Find backedges (edges (a, b) where rpo(b) <= rpo(a)).
@@ -199,7 +210,7 @@ impl<'a> Reducifier<'a> {
             }
         }
         if !has_irreducible {
-            return Cow::Borrowed(self.body);
+            return Ok(Cow::Borrowed(self.body));
         }
 
         for (rpo, &block) in cfg.rpo.entries() {
@@ -326,6 +337,13 @@ impl<'a> Reducifier<'a> {
             );
 
             // If this is a non-default context, replicate the block.
+            if ctx != 0 && new_body.blocks.len() >= self.max_blocks {
+                anyhow::bail!(
+                    "reducifying would grow the body from {} blocks past {}",
+                    self.body.blocks.len(),
+                    self.max_blocks
+                );
+            }
             let new_block = if ctx != 0 {
                 log::trace!("cloning block {} in new context", block);
                 let new_block = new_body.add_block();
@@ -449,7 +467,7 @@ impl<'a> Reducifier<'a> {
         new_body.validate().unwrap();
         new_body.verify_reducible().unwrap();
 
-        Cow::Owned(new_body)
+        Ok(Cow::Owned(new_body))
     }
 }
 
@@ -548,7 +566,7 @@ mod test {
         body.validate().unwrap();
 
         let mut reducifier = Reducifier::new(&body);
-        let new_body = reducifier.run();
+        let new_body = reducifier.run().unwrap();
 
         new_body.validate().unwrap();
 

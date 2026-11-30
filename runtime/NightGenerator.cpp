@@ -17,9 +17,11 @@ namespace night {
 
 // ---- Generator engine half for compiled (AOT) generator bodies. The AOT
 // owns both ends of the stack-storage layout ([locals..., operands...],
-// counts fixed at compile time): a script is AOT-compiled or interpreted
-// for the whole run, so a generator suspended by an AOT body is always
-// resumed by the AOT Resume hook (EnterNightResume), never the interpreter.
+// counts fixed at compile time): a generator script is AOT-compiled or
+// interpreted for the whole run (a deferred build arms only the generator
+// scripts nothing called yet, NightInproc.cpp), so a generator suspended by
+// an AOT body is always resumed by the AOT Resume hook (EnterNightResume),
+// never the interpreter, and the other way round.
 
 // `JSOp::Generator`: create this frame's generator object. `envBits` is the
 // frame's env head (boxed) when the body has one, else undefined (the

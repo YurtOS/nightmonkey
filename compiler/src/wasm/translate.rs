@@ -1695,7 +1695,7 @@ pub(crate) fn uses_new_target(script: &Script) -> bool {
 
 /// Whether the script pushes the arguments object (`JSOp::Arguments`), so the
 /// prologue must capture it before locals-init: actuals beyond `nargs` live
-/// where the locals region starts (`local_base = 16 + 8*nargs`) and are
+/// where the site word and the locals region start (`FrameLayout::site`) and are
 /// clobbered by the `undefined` seeding. Capturing once in the prologue also
 /// gives the required per-activation identity (the interpreter frame caches
 /// its args object the same way).

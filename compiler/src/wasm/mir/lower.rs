@@ -55,8 +55,8 @@ use crate::opsem::{
 };
 use crate::region_shape::BINDING_FUSE_PREDICTED;
 use crate::wasm::baseline::layout::{
-    FrameLayout, ResumeMode, ResumeWord, ARGC_FLAGS, ARGC_ONRAMP_BIT, ARGC_RESUME_BIT, ERR_DEOPT,
-    ONRAMP_BACKOFF,
+    FrameLayout, ResumeMode, ResumeWord, SiteWord, ARGC_FLAGS, ARGC_ONRAMP_BIT, ARGC_RESUME_BIT,
+    ERR_DEOPT, ONRAMP_BACKOFF,
 };
 use crate::wasm::mir::abi::{
     ALLOC_CELL_ADDR_PLACEHOLDER, BASESCRIPT_NIGHTFUNCINDEX_OFFSET, BASESHAPE_CLASP_OFFSET,
@@ -457,6 +457,10 @@ struct Lower<'a> {
     frame_layouts: Vec<FrameLayout>,
     /// The frame of the instruction being lowered.
     cur_frame: u32,
+    /// The bytecode op the instruction being lowered was built for, in its
+    /// frame's script, as `pc + 1` (0: none; `Func::inst_pc`): its frame's
+    /// site word at a call out (`SiteWord`).
+    cur_pc: u32,
     baseline_calls: Vec<Value>,
     /// The stress mode's period (`Options::mir_stress`); 0 = off.
     stress: u32,
@@ -697,6 +701,7 @@ pub fn lower<'a>(
         fixed: vec![Fixed::All],
         frame_layouts: vec![layout],
         cur_frame: 0,
+        cur_pc: 0,
         baseline_calls: vec![],
         stress: o.stress,
         guard_word: None,
@@ -768,6 +773,7 @@ impl<'a> Lower<'a> {
 
     fn inst(&mut self, inst: mir::Inst) -> R<()> {
         self.cur_frame = self.f.inst_frame[inst];
+        self.cur_pc = self.f.inst_pc[inst];
         let d = self.f.insts[inst].clone();
         self.epoch_same = None;
         let a = self.args(inst)?;

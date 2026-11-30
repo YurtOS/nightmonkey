@@ -11,6 +11,9 @@
 #      NIGHT_INPROCESS_OFF=1 omits --night-inprocess (the AOT-off lane).
 #      NIGHT_OPTIONS="--pipeline baseline ..." is passed as --night-options
 #      (an explicit --night-options argument takes precedence).
+#      NIGHT_WARMUP=N is passed as --night-warmup N; unset, the wrapper passes
+#      0, so the batch compiles before the test runs, as the test lanes need
+#      (an explicit --night-warmup argument takes precedence).
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -50,11 +53,18 @@ aot=()
 if [ "${NIGHT_INPROCESS_OFF:-0}" != 1 ]; then
   aot=(--night-inprocess)
   explicit=0
+  explicit_warmup=0
   for a in "${argv[@]+"${argv[@]}"}"; do
-    case $a in --night-options | --night-options=*) explicit=1 ;; esac
+    case $a in
+      --night-options | --night-options=*) explicit=1 ;;
+      --night-warmup | --night-warmup=*) explicit_warmup=1 ;;
+    esac
   done
   if [ -n "${NIGHT_OPTIONS:-}" ] && [ "$explicit" = 0 ]; then
     aot+=(--night-options "$NIGHT_OPTIONS")
+  fi
+  if [ "$explicit_warmup" = 0 ]; then
+    aot+=(--night-warmup "${NIGHT_WARMUP:-0}")
   fi
 fi
 

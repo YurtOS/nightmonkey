@@ -7,7 +7,11 @@
 # Both lanes skip tests/wasi-jstests-excludes.txt (tests the wasm32-wasi
 # shell cannot run at all). The AOT lane (default) also skips
 # tests/jstests-excludes.txt; NIGHT_INPROCESS_OFF=1 runs the tier-off
-# baseline lane. Each list may have a tests/<list>-<engine version>.txt
+# baseline lane. NIGHT_DIFFERENTIAL=1 runs the AOT lane through
+# scripts/aot-differential-shell.sh, which also runs each test in the
+# interpreter and records any difference under NIGHT_DIFF_OUT
+# (scripts/run-aot-differential.sh drives it); the verdicts stay the AOT
+# lane's, and each test gets time for its runs. Each list may have a tests/<list>-<engine version>.txt
 # companion for that engine.
 # The full suite takes hours; pass a path filter to narrow it.
 # Automation output is required to verify actual passing execution results.
@@ -68,6 +72,22 @@ if [ -e "$firefox/xul-info.txt" ]; then
   fi
 fi
 
+shell=$build/bin/inproc-shell.sh
+harness_args=()
+if [ "${NIGHT_DIFFERENTIAL:-0}" = 1 ]; then
+  if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ]; then
+    echo "run-jstests: NIGHT_DIFFERENTIAL=1 runs both lanes itself; unset NIGHT_INPROCESS_OFF" >&2
+    exit 2
+  fi
+  : "${NIGHT_DIFF_OUT:?NIGHT_DIFFERENTIAL=1 needs NIGHT_DIFF_OUT}"
+  shell=$here/scripts/aot-differential-shell.sh
+  export NIGHT_DIFF_BUILD=$build NIGHT_DIFF_TESTS_ROOT=$firefox/js/src/tests
+  # jstests.py's default is 150 s per test; each lane gets that
+  # (NIGHT_DIFF_TIMEOUT), and a test runs up to four lanes (a mismatch
+  # reruns the interpreter twice), so the harness waits a little longer.
+  harness_args=(--timeout=630)
+fi
+
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 python3 -u "$here/scripts/run-jstests-checked.py" "$firefox/js/src/tests/jstests.py" \
@@ -75,5 +95,6 @@ python3 -u "$here/scripts/run-jstests-checked.py" "$firefox/js/src/tests/jstests
   --xul-info="$xul_info" \
   "${excludes[@]}" \
   --wpt=disabled \
-  "$build/bin/inproc-shell.sh" "$@" 2>&1 | tee "$log"
+  ${harness_args[@]+"${harness_args[@]}"} \
+  "$shell" "$@" 2>&1 | tee "$log"
 python3 "$here/scripts/check-test-log.py" jstests "$log"

@@ -37,6 +37,7 @@ namespace night {
 
 NightRegistration gNightRegistration;
 bool gNightActivated = false;
+bool (*gNightWarmupCall)(JSContext* cx, JSScript* script) = nullptr;
 
 static NightLayoutDescriptor gNightLayoutDescriptor;
 
@@ -278,12 +279,21 @@ bool js::night::NightSealSnapshotAddresses(JSContext* cx) {
 }
 
 bool js::night::NightAppendDigestTree(JSContext* cx,
-                                      JS::Handle<JSScript*> script) {
+                                      JS::Handle<JSScript*> script,
+                                      bool rebuildDigest) {
   NightRegistration& reg = gNightRegistration;
   if (reg.numRoots == 0 || !gNightAllScripts || !gDigest) {
     return false;
   }
   if (!DelazifyTree(cx, script, gNightAllScripts->get())) {
+    return false;
+  }
+  return !rebuildDigest || NightRebuildDigest(cx);
+}
+
+bool js::night::NightRebuildDigest(JSContext* cx) {
+  NightRegistration& reg = gNightRegistration;
+  if (reg.numRoots == 0 || !gNightAllScripts || !gDigest) {
     return false;
   }
   if (!BuildDigest(cx, gNightAllScripts->get(), *gDigest)) {

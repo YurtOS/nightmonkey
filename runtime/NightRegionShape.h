@@ -37,6 +37,13 @@ namespace night {
   /* bytes, aligned to its size, so compiled code tests a frame's fit by  */   \
   /* whether its last byte shares the frame base's high bits.             */   \
   _(valueStackLog2, 21)                                                        \
+  /* A compiled frame's site word (FrameLayout::site, SiteWord in the     */   \
+  /* compiler; read by NightHooks.cpp's frame walk): bit 0 set, bit 1     */   \
+  /* call, then the pc, the callee frame's offset from vp in slots and    */   \
+  /* the call's argc, in these widths (50 bits: a double Value < 2^52).   */   \
+  _(siteWordPcBits, 21)                                                        \
+  _(siteWordOffsetBits, 15)                                                    \
+  _(siteWordArgcBits, 14)                                                      \
   /* Per-site property IC (gEnv.propicPtr): the inline get ways (a set   */    \
   /* site uses way 0 alone), then the add-transition row. A get receiver  */   \
   /* past the last way is served by the mega table.                       */   \

@@ -622,6 +622,27 @@ impl FunctionBody {
         Ok(())
     }
 
+    /// Whether the backend's Reducifier makes this body reducible with at
+    /// most `max_blocks` blocks in all (always, for a reducible body). For
+    /// an irreducible body this copies it, runs the max-SSA cut, and clones
+    /// blocks until the total would exceed `max_blocks`. The limit counts
+    /// blocks only: the values in the cloned blocks are not bounded by it.
+    /// An irreducible body that is not valid is an error, as the backend
+    /// would make it.
+    pub fn reducifies_within(&self, max_blocks: usize) -> Result<bool> {
+        if self.verify_reducible().is_ok() {
+            return Ok(true);
+        }
+        // The Reducifier panics on an invalid result; the backend
+        // validates first, and so does this. (Only here: `validate` is
+        // quadratic on long block chains.)
+        self.validate()?;
+        Ok(crate::backend::reducify::Reducifier::new(self)
+            .with_block_limit(max_blocks)
+            .run()
+            .is_ok())
+    }
+
     /// Compile this function to Wasm bytecode. See
     /// `Module::to_wasm_bytes()` for the Wasm-level compilation entry
     /// point. This is mostly useful for custom per-function

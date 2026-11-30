@@ -11,9 +11,10 @@
 //! `sroa`'s do. A merge of a virtual path and a real one materializes on
 //! the virtual edge.
 //!
-//! The ops inserted are infallible (a pass has no frame state to exit
-//! with): the allocation, stamp and inits (their err edges, an OOM, are
-//! unreachable as `sroa`'s rebuilds' are) and a typed view of the object
+//! The ops inserted are the allocation, stamp and inits, whose err edges
+//! (an out of memory) leave the function as `sroa`'s rebuilds' do
+//! (`mem::alloc_fail_exit`: a pass has no frame state to exit with), and
+//! a typed view of the object
 //! (its layout claim, asserted: the object was just made with it). The
 //! view stays typed until an op or a fence edge kills a component of it
 //! (the call it escaped into may reshape it); from there it is weakened to
@@ -661,6 +662,8 @@ fn pea_one(m: &Module, f: &mut Func, cfg: &Cfg, t: Inst, tried: &mut BTreeSet<In
     }
     let unreachable = f.add_block();
     f.add_inst(unreachable, Opcode::Unreachable, vec![], &[], vec![]);
+    // The allocation and inits may fail (out of memory).
+    let oom = crate::mir::mem::alloc_fail_exit(f);
     // Materialize at the end of block `b` (which has no terminator yet),
     // with fields `fv`: returns the block to continue in and (value, view).
     // With `typed`, the asserts that give the view follow; without (an
@@ -682,7 +685,7 @@ fn pea_one(m: &Module, f: &mut Func, cfg: &Cfg, t: Inst, tried: &mut BTreeSet<In
                         args: vec![EdgeArg::Out(0)],
                     },
                     Edge {
-                        block: unreachable,
+                        block: oom,
                         args: vec![],
                     },
                 ],
@@ -702,7 +705,7 @@ fn pea_one(m: &Module, f: &mut Func, cfg: &Cfg, t: Inst, tried: &mut BTreeSet<In
                             args: vec![],
                         },
                         Edge {
-                            block: unreachable,
+                            block: oom,
                             args: vec![],
                         },
                     ],

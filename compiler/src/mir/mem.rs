@@ -485,6 +485,45 @@ fn meet_fields(a: &[FieldState], b: &[FieldState]) -> Vec<FieldState> {
         .collect()
 }
 
+/// Where an allocation a pass moved goes when it fails (`sroa`'s and
+/// `pea`'s rebuilds and materializations; their err edges): a throw exit
+/// of the function's own frame at pc 0 with no state, so baseline takes
+/// pc 0's exception landing and the pending exception (an out of memory)
+/// leaves the function. No handler covers pc 0 (a try note starts after
+/// its `Try` op), so the function's handlers do not run: the pass has no
+/// frame state for the point it moved the allocation to, and running a
+/// handler from an older state could repeat what ran since. That is what
+/// an exception from a failed Ion bailout (a recovered object it could not
+/// allocate) does to the Ion frame.
+/// That includes an async function's implicit catch: an out of memory
+/// there leaves the function as an exception instead of rejecting its
+/// promise, again as the failed Ion bailout's does.
+pub(crate) fn alloc_fail_exit(f: &mut Func) -> Block {
+    use crate::mir::ops::ConstVal;
+    let pc = crate::ids::Pc::new(0);
+    let b = f.add_block();
+    let (formals, locals) = (f.frame.formals, f.frame.locals);
+    // The operand stack is empty at pc 0.
+    f.frame.depths.entry(pc).or_insert(0);
+    let ty = crate::mir::ops::const_val_type(ConstVal::Dead);
+    let (c, d) = f.add_inst(b, Opcode::ConstVal(ConstVal::Dead), vec![], &[ty], vec![]);
+    let n = f.frame.exit_arity(pc).unwrap();
+    let (e, _) = f.add_inst(
+        b,
+        Opcode::ExitThrow {
+            pc,
+            nargs: formals,
+            nlocals: locals,
+        },
+        vec![d[0]; n],
+        &[],
+        vec![],
+    );
+    f.inst_frame[c] = 0;
+    f.inst_frame[e] = 0;
+    b
+}
+
 /// Scalar replacement of literal objects that do not escape
 /// (MIR-MEMORY.md §5). An object `lit.new` made, all of whose uses are its
 /// inits and stamp, slot loads and slotted stores through it, guards its
@@ -551,13 +590,14 @@ pub fn sroa(m: &Module, f: &mut Func) -> usize {
         }
         n += plans.len();
         let mut inst_block = snap.inst_block;
-        let unreachable = f.add_block();
-        f.add_inst(unreachable, Opcode::Unreachable, vec![], &[], vec![]);
+        // The rebuilds' allocations may fail (out of memory): one exit
+        // for the round, made by the first rebuild.
+        let mut oom: Option<Block> = None;
         // Loads' replacements last, all at once: one object's field may
         // be another's load (chains resolve).
         let mut subst: BTreeMap<Value, Value> = BTreeMap::new();
         for p in &plans {
-            apply_plan(f, p, &mut inst_block, unreachable);
+            apply_plan(f, p, &mut inst_block, &mut oom);
             subst.extend(p.subst.iter().map(|(&a, &b)| (a, b)));
         }
         replace_values(f, &subst);
@@ -977,7 +1017,12 @@ fn plan_one(m: &Module, f: &Func, snap: &Snapshot, t: Inst) -> Option<Plan> {
 
 /// Rewrite one planned object away. `inst_block` follows the moves (an
 /// exit two objects rebuild before moves twice).
-fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, unreachable: Block) {
+fn apply_plan(
+    f: &mut Func,
+    p: &Plan,
+    inst_block: &mut BTreeMap<Inst, Block>,
+    oom: &mut Option<Block>,
+) {
     use crate::mir::types::TagSet;
     let Plan {
         t,
@@ -1004,6 +1049,7 @@ fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, un
         let pos = f.blocks[b].insts.iter().position(|&x| x == e).unwrap();
         let tail: Vec<Inst> = f.blocks[b].insts.split_off(pos);
         debug_assert_eq!(tail, vec![e]);
+        let oom = *oom.get_or_insert_with(|| alloc_fail_exit(f));
         let frame = f.inst_frame[e];
         let first = f.insts.len();
         let mut cur = b;
@@ -1020,7 +1066,7 @@ fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, un
                     args: vec![EdgeArg::Out(0)],
                 },
                 Edge {
-                    block: unreachable,
+                    block: oom,
                     args: vec![],
                 },
             ],
@@ -1040,7 +1086,7 @@ fn apply_plan(f: &mut Func, p: &Plan, inst_block: &mut BTreeMap<Inst, Block>, un
                         args: vec![],
                     },
                     Edge {
-                        block: unreachable,
+                        block: oom,
                         args: vec![],
                     },
                 ],

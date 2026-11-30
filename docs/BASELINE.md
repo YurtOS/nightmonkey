@@ -108,7 +108,8 @@ decided**, so every tier agrees on it by construction.
 | `sp+8` | this | |
 | `sp+16+8i` | actuals, `i < max(argc, nargs)` | the caller builds these; the body pads formals with `undefined` |
 | `vp` | `sp + 8·max(0, argc−nargs)` if the script needs actuals (arguments, rest, mapped args), else `sp` | today's rule |
-| `vp+L+8j` | locals `j < nlocals` | `L = 16 + 8·nargs` |
+| `vp+16+8·nargs` | site word | what the frame is calling out at (`SiteWord`, DESIGN.md §12); a double Value |
+| `vp+L+8j` | locals `j < nlocals` | `L = 24 + 8·nargs` |
 | `vp+E` | env chain | always present (`undefined` if the script has no env ops) |
 | `vp+E+8` | arguments object | always present |
 | `vp+E+16` | new.target | always present |

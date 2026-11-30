@@ -1388,9 +1388,19 @@ the numbers call for it.
   400): an inner loop gets a root only when its outermost enclosing loop
   spans at most `N` bytecode bytes. In this data the default behaved the
   same as no limit.
-- **No reducifier change is called for.** The one waffle change so far
+- **No reducifier change is called for** (at M3; superseded by the
+  bound below). The one waffle change so far
   is the alias fix M3 needed. MIR's coverage is still the M2 subset,
   so re-measure once M4 widens it.
+- **Later (#56):** with M4's coverage, Node's test-fs-readdir-types.js
+  under its CommonJS wrapper lowers to a ~3,000-block body whose
+  inner-loop onramp side-enters a small outer loop. Reducified, it grew
+  past the in-process compiler's memory and the allocation failure
+  aborted the process (a smaller variant: 2,435 blocks to 81,009). The
+  duplication is now bounded: a lowered body that would reducify into
+  more than 4x its blocks plus 256 declines to baseline alone
+  (`max_mir_reducified_blocks` in `wasm/mir/mod.rs`), and waffle's backend
+  refuses more than 16x plus 4,096 (third_party/waffle/NIGHTMONKEY.md).
 
 **M4. Objects and calls**
 - `guard.layout {types}`, and `load_field`/`store_field` with the local

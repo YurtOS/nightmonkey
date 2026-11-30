@@ -19,6 +19,7 @@
 #include <vector>    // std::vector
 
 #include "jsapi.h"   // JS_NewPlainObject, JS_DefineFunction
+#include "jsfriendapi.h"  // js::GetPropertyKeys, JSITER_*
 #include "runtime/NightEngineVersion.h"  // JSOP_SEMANTICS_VERSION
 #if JSOP_SEMANTICS_VERSION >= 2
 #  include "builtin/Math.h"    // js::math_sin_fdlibm_impl, js::ecmaPow
@@ -1171,6 +1172,117 @@ static bool GetOwnData(JSContext* cx, JS::HandleObject obj, const char* name,
     return false;
   }
   return GetOwnDataPropertyValue(cx, obj, id, v);
+}
+
+// The pristine-builtin snapshot (NightEnv.h). night_runtime_install_env reads
+// its originals off these holders: the global's standard names, the standard
+// prototypes and constructors, Math and Reflect. Every own data property of
+// each holder is recorded, so a capture added to install_env is covered
+// without a list here to keep in sync; a holder it starts reading must be
+// added below. Recording more than install_env reads only makes the check
+// stricter (a replaced Array.prototype.map also defers to the interpreter).
+struct PristineProp {
+  PristineProp(JSContext* cx, JSObject* h, jsid i, const JS::Value& v)
+      : holder(cx, h), id(cx, i), value(cx, v) {}
+  JS::PersistentRootedObject holder;
+  JS::PersistentRootedId id;
+  JS::PersistentRootedValue value;
+};
+static std::deque<PristineProp>* gPristine = nullptr;
+
+static bool PristineHolders(JSContext* cx, JS::RootedObjectVector& out) {
+  JS::RootedObject g(cx, JS::CurrentGlobalOrNull(cx));
+  if (!g) {
+    return false;
+  }
+  if (!out.append(g)) {
+    return false;
+  }
+  static const JSProtoKey kProtos[] = {JSProto_Array,  JSProto_Function,
+                                       JSProto_Object, JSProto_String,
+                                       JSProto_RegExp, JSProto_Map};
+  JS::RootedObject proto(cx);
+  JS::RootedValue ctor(cx);
+  for (JSProtoKey key : kProtos) {
+    if (!JS_GetClassPrototype(cx, key, &proto) || !proto ||
+        !out.append(proto)) {
+      return false;
+    }
+    if (GetOwnData(cx, proto, "constructor", &ctor) && ctor.isObject() &&
+        !out.append(&ctor.toObject())) {
+      return false;
+    }
+  }
+  JS::RootedValue v(cx);
+  for (const char* name : {"Math", "Reflect"}) {
+    if (GetOwnData(cx, g, name, &v) && v.isObject() &&
+        !out.append(&v.toObject())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+extern "C" bool night_runtime_capture_pristine_builtins(JSContext* cx) {
+  if (!gPristine) {
+    gPristine = new std::deque<PristineProp>();
+  }
+  gPristine->clear();
+  JS::RootedObjectVector holders(cx);
+  if (!PristineHolders(cx, holders)) {
+    JS_ClearPendingException(cx);
+    return false;
+  }
+  JS::RootedObject g(cx, JS::CurrentGlobalOrNull(cx));
+  JS::RootedIdVector ids(cx);
+  JS::RootedValue v(cx);
+  for (size_t h = 0; h < holders.length(); h++) {
+    JS::RootedObject obj(cx, holders[h]);
+    ids.clear();
+    if (obj == g) {
+      // The global holds the program's own bindings too, which change as it
+      // runs: only the standard names install_env reaches through it.
+      for (const char* name : {"Math", "Reflect", "parseInt", "Object",
+                               "String", "Array", "Function", "RegExp",
+                               "Map"}) {
+        JS::RootedString str(cx, JS_AtomizeAndPinString(cx, name));
+        JS::RootedId id(cx);
+        if (!str || !JS_StringToId(cx, str, &id) || !ids.append(id)) {
+          JS_ClearPendingException(cx);
+          return false;
+        }
+      }
+    } else if (!js::GetPropertyKeys(
+                   cx, obj, JSITER_OWNONLY | JSITER_HIDDEN | JSITER_SYMBOLS,
+                   &ids)) {
+      JS_ClearPendingException(cx);
+      return false;
+    }
+    for (size_t i = 0; i < ids.length(); i++) {
+      JS::RootedId id(cx, ids[i]);
+      if (GetOwnDataPropertyValue(cx, obj, id, &v)) {
+        gPristine->emplace_back(cx, obj, id, v);
+      }
+    }
+  }
+  return true;
+}
+
+extern "C" bool night_runtime_pristine_builtins_unchanged(JSContext* cx) {
+  if (!gPristine) {
+    return false;
+  }
+  JS::RootedValue v(cx);
+  for (PristineProp& p : *gPristine) {
+    if (!GetOwnDataPropertyValue(cx, p.holder, p.id, &v) ||
+        v.get().asRawBits() != p.value.get().asRawBits()) {
+      return false;
+    }
+  }
+  // The holders themselves: a replaced global Math or Reflect is a global
+  // name, recorded above; the standard prototypes cannot be replaced.
+  gPristine->clear();
+  return true;
 }
 
 // Resolve a dotted global path ("Array.prototype.forEach") to a JSFunction.
