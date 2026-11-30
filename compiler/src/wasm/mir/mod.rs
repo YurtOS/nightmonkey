@@ -237,10 +237,17 @@ pub fn translate_script(
         Ok(true) => {}
         Ok(false) => {
             return Ok(Err(format!(
-                "reducifying the body would take more than {max_blocks} blocks"
+                "reducifying the body would exceed its block limit ({max_blocks} blocks)"
             )))
         }
-        Err(e) => return Ok(Err(format!("BUG: lowered body is not valid SSA ({e})"))),
+        Err(e) => {
+            // waffle's error leads with a listing of the whole body: keep
+            // the errors, and only the start of them.
+            let e = e.to_string();
+            let errors = e.find("Error(s)").map_or(e.as_str(), |i| &e[i..]);
+            let errors: String = errors.chars().take(200).collect();
+            return Ok(Err(format!("BUG: lowered body is invalid ({errors})")));
+        }
     }
     // The baseline companion is built only once lowering has succeeded: a
     // declined script falls back to a standalone baseline body (built
