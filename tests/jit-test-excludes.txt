@@ -169,8 +169,9 @@ parser/bug-1263355-27.js
 # because it bailed on import()). Keep covered by the interpreter lane.
 modules/bug-1502669.js
 
-# Compiled frames carry no pc, so an error naming an argument expression
-# prints the value (`[]`) where the interpreter prints the name (`arr`)
+# The expression decompiler cannot read a compiled frame, so an error naming
+# an argument expression prints the value (`[]`) where the interpreter prints
+# the name (`arr`)
 # (base-reproduced with a variant run in a compiled function).
 heap-analysis/shortestPaths.js
 

@@ -324,8 +324,8 @@ data should use generated shared definitions rather than paired literals.
 old top after interpreter-to-AOT reentry.
 
 An entry frame contains callee, receiver, actual/formal slots, the site word
-(§12), locals, and operand storage. Missing actuals are padded with `undefined`. The complete frame
-must fit before entry. Bounds checks must compare integer slot counts before
+(§12), locals, and operand storage. Missing actuals are padded with
+`undefined`. The complete frame must fit before entry. Bounds checks must compare integer slot counts before
 forming an end pointer, because an already-out-of-range C++ pointer is undefined
 even if it is used only in a comparison.
 

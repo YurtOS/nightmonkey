@@ -247,7 +247,9 @@ static JSScript* InnermostFrame(JSContext* cx, js::Activation** activation) {
 
 // Whether a frame of `script` has its variable region past the actuals
 // beyond its formals (FrameLayout::rebase_vp; layout::reads_actuals): a
-// mapped arguments object, or an op reading the actuals.
+// mapped arguments object, or an op reading the actuals. Asked only for a
+// frame called with more actuals than formals; it scans the bytecode each
+// time (a capture is not a hot path).
 static bool FrameReadsActuals(JSScript* script) {
   if (script->needsArgsObj() && script->hasMappedArgsObj()) {
     return true;
@@ -317,9 +319,11 @@ static void ForEachFrame(JSContext* cx,
     return;
   }
   // Every live frame's slots are below the top the innermost call out
-  // published; a word past it would be a dead frame's.
+  // published; a word past it would be a dead frame's. The walk counts
+  // slots from the stack's base and compares counts before it forms a
+  // pointer (DESIGN.md section 9).
   JS::Value* base = state->stack.base();
-  JS::Value* limit = state->stack.top();
+  size_t live = size_t(state->stack.top() - base);
   // One run's frames, oldest first, reported newest first.
   js::Vector<JS::ExternalTierFrame, 32, js::SystemAllocPolicy> run;
   for (nightrt::AutoCallerFrame* g = state->callerTop; g; g = g->prev()) {
@@ -327,30 +331,34 @@ static void ForEachFrame(JSContext* cx,
       continue;
     }
     run.clear();
-    JS::Value* sp = g->frame();
-    uint32_t argc = g->argc();
-    // Each step moves up the stack: a run holds at most one frame per two
-    // slots of it.
-    while (sp >= base && sp + 2 <= limit) {
-      JSScript* script = FrameScript(sp[0]);
+    if (g->frame() < base) {
+      continue;
+    }
+    size_t sp = size_t(g->frame() - base);
+    size_t argc = g->argc();
+    // Each step moves up the stack (a callee's frame is at least two slots
+    // above its caller's `vp`), so the walk ends.
+    while (sp < live && live - sp >= 2) {
+      JSScript* script = FrameScript(base[sp]);
       if (!script) {
         break;
       }
       JSFunction* fun = script->function();
-      uint32_t nargs = fun ? fun->nargs() : 0;
-      JS::Value* vp = sp;
+      size_t nargs = fun ? fun->nargs() : 0;
+      size_t vp = sp;
       if (argc > nargs && FrameReadsActuals(script)) {
         vp += argc - nargs;
       }
-      JS::Value* slot = vp + 2 + nargs;
-      if (slot >= limit) {
+      size_t slot = vp + 2 + nargs;
+      if (slot >= live) {
         break;
       }
       SiteWordFields site;
-      if (!DecodeSiteWord(slot->asRawBits(), &site)) {
+      if (!DecodeSiteWord(base[slot].asRawBits(), &site)) {
         break;
       }
-      if (!run.append(JS::ExternalTierFrame{script, site.pc, g->activation()})) {
+      if (!run.append(
+              JS::ExternalTierFrame{script, site.pc, g->activation()})) {
         break;
       }
       if (!site.call || site.offset < 2) {

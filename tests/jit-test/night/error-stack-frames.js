@@ -71,3 +71,38 @@ assertEq(deep[0], "down:67:36");
 assertEq(deep[1], "down:67:53");
 assertEq(deep[50], "down:67:53");
 assertEq(deep[51], ":68:19");
+
+// Frames whose variable region is past extra actuals (the walk's vp rebase):
+// `arguments`, a rest parameter and apply forwarding, called with more
+// actuals than formals; and a direct construct.
+function usesArgs(a) { return arguments.length > 1 ? new Error("a") : null; }
+function callsArgs() { return usesArgs(1, 2, 3); }
+function usesRest(a, ...xs) { return xs.length ? new Error("r") : null; }
+function callsRest() { return usesRest(1, 2, 3); }
+function applied(a, b) { return new Error("p"); }
+function viaApply() { return applied.apply(null, arguments); }
+function callsApply() { return viaApply(1, 2, 3, 4); }
+function Ctor() { this.e = new Error("c"); }
+function callsCtor() { return new Ctor().e; }
+for (var i = 0; i < 3; i++) {
+  assertEq(frames(callsArgs()), "usesArgs:78:54 callsArgs:79:31 :88:19");
+  assertEq(frames(callsRest()), "usesRest:80:50 callsRest:81:31 :89:19");
+  assertEq(frames(callsApply()), "applied:82:33 viaApply:83:38 callsApply:84:32 :90:19");
+  assertEq(frames(callsCtor()), "Ctor:85:28 callsCtor:86:31 :91:19");
+}
+
+// An exception leaving a destructuring closes its iterator: return() runs
+// while the frame's last call (the one that threw) is gone.
+function thrower() { throw 1; }
+var closeStack = null;
+var iterable = {
+  [Symbol.iterator]() {
+    return { next() { return { value: undefined, done: false }; },
+             return() { closeStack = frames(new Error("x")); return {}; } };
+  }
+};
+function destructure(it) { try { var [a = thrower(1, 2, 3)] = it; } catch (e) {} }
+for (var i = 0; i < 3; i++) {
+  destructure(iterable);
+  assertEq(closeStack, "return:101:45 destructure:104:43 :106:14");
+}
