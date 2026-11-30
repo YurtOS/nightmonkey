@@ -30,7 +30,7 @@ namespace night {
 
 // Bump on any change to the registration block, the layout descriptor, or
 // the NIGHT_ENV_REGIONS wire.
-static constexpr uint32_t NightAotAbiVersion = 11;
+static constexpr uint32_t NightAotAbiVersion = 12;
 
 // Every field-offset / size / flag-bit constant the external reader
 // dereferences. Order is the wire order of `NightLayoutDescriptor::fields`;
@@ -137,7 +137,10 @@ static constexpr uint32_t NightAotAbiVersion = 11;
   _(scopeKindGlobal, uint32_t(js::ScopeKind::Global))                          \
   _(scopeKindNonSyntactic, uint32_t(js::ScopeKind::NonSyntactic))              \
   _(scopeKindNamedLambda, uint32_t(js::ScopeKind::NamedLambda))                \
-  _(scopeKindStrictNamedLambda, uint32_t(js::ScopeKind::StrictNamedLambda))
+  _(scopeKindStrictNamedLambda, uint32_t(js::ScopeKind::StrictNamedLambda))   \
+  /* The Firefox major version of the engine (NIGHT_ENGINE_FF): the reader   */ \
+  /* rejects a snapshot from an engine other than the one it was built for. */ \
+  _(engineFf, uint32_t(NIGHT_ENGINE_FF))
 
 enum class NightLayoutField : uint32_t {
 #define NIGHT_LAYOUT_ENUM(name, expr) name,
