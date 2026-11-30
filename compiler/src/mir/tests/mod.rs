@@ -890,6 +890,86 @@ b11:\n  exit pc=5 this=v1 args=[v2] locals=[] rval=v1 stack=[v5]\n}\n",
     );
 }
 
+/// The err targets (`err bN`) of every `lit.new` and `lit.init` in `text`.
+fn alloc_err_blocks(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.contains("lit.new") || l.contains("lit.init"))
+        .filter_map(|l| l.split("err ").nth(1))
+        .map(|t| t.split([' ', '(']).next().unwrap().to_string())
+        .collect()
+}
+
+/// The body of block `name` in `text`.
+fn block_text<'a>(text: &'a str, name: &str) -> &'a str {
+    let head = format!("{name}:");
+    let head_p = format!("{name}(");
+    text.split("\n\n")
+        .find(|b| {
+            let b = b.trim_start_matches('\n');
+            b.starts_with(&head) || b.starts_with(&head_p)
+        })
+        .unwrap_or("")
+}
+
+#[test]
+fn rebuilt_literal_failure_throws() {
+    // The literal of `literal_is_scalar_replaced`, rebuilt on its exit's
+    // path: the rebuild's allocation and init may fail (out of memory), and
+    // their err edges leave the function through a stateless throw exit at
+    // pc 0, not an `unreachable` (#57).
+    let text = optimized(
+        "module {\n  layout L3 = { x: val{int32} }\n}\n\
+func @s1 (formals=1, locals=0, depths={0:0, 5:1}) {\n  root entry b0\n\
+b0(v0: obj{Function(s1)}, v1: val, v2: val):\n  lit.new 2 -> ok b1(v5: val{object}), err b10\n\
+b1(v5: val{object}):\n  stamp.fresh v5 0x20004\n  v6 = const.i32 7\n  v7 = box v6\n  v8: val{int32} = weaken v7\n\
+  lit.init v5, v8 x, L3 -> ok b2, err b10\n\
+b2:\n  guard.unbox.i32 v2 -> ok b3(v9: i32), fail b11\n\
+b3(v9: i32):\n  guard.unbox.obj v5 -> ok b4(v10: obj), fail b9\n\
+b4(v10: obj):\n  guard.layout v10 L3 slots -> ok b5(v11: obj{L3 slots}), fail b9\n\
+b5(v11: obj{L3 slots}):\n  v12 = load_slot v11 x\n  return v12\n\
+b9:\n  exit pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
+b10:\n  exit.throw pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
+b11:\n  exit pc=5 this=v1 args=[v2] locals=[] rval=v1 stack=[v5]\n}\n",
+    );
+    let errs = alloc_err_blocks(&text);
+    assert!(!errs.is_empty(), "no rebuild left:\n{text}");
+    for b in errs {
+        let body = block_text(&text, &b);
+        assert!(
+            body.contains("exit.throw pc=0") && !body.contains("unreachable"),
+            "{b} is not a throw exit:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn materialized_literal_failure_throws() {
+    // `return {j}` after an exit that has the object live: `pea` keeps it
+    // virtual (the exit rebuilds it) and materializes it at the return.
+    // Every allocation and init it makes can fail, and goes to a throw
+    // exit, not an `unreachable` (#57).
+    let text = optimized(
+        "module {\n  layout L3 = { x: val{int32} }\n}\n\
+func @s1 (formals=1, locals=0, depths={0:0, 5:1}) {\n  root entry b0\n\
+b0(v0: obj{Function(s1)}, v1: val, v2: val):\n  lit.new 1 -> ok b1(v5: val{object}), err b10\n\
+b1(v5: val{object}):\n  stamp.fresh v5 0x20004\n  v6 = const.i32 7\n  v7 = box v6\n  v8: val{int32} = weaken v7\n\
+  lit.init v5, v8 x, L3 -> ok b2, err b10\n\
+b2:\n  guard.unbox.i32 v2 -> ok b3(v9: i32), fail b11\n\
+b3(v9: i32):\n  return v5\n\
+b10:\n  exit.throw pc=0 this=v1 args=[v2] locals=[] rval=v1 stack=[]\n\
+b11:\n  exit pc=5 this=v1 args=[v2] locals=[] rval=v1 stack=[v5]\n}\n",
+    );
+    let errs = alloc_err_blocks(&text);
+    assert!(errs.len() >= 2, "{text}");
+    for b in errs {
+        let body = block_text(&text, &b);
+        assert!(
+            body.contains("exit.throw pc=0") && !body.contains("unreachable"),
+            "{b} is not a throw exit:\n{text}"
+        );
+    }
+}
+
 #[test]
 fn owners_example_folds_to_a_constant() {
     // `let o = {x: 123}; return o.x + 2;` (the owner's example, with the
