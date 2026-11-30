@@ -10,6 +10,10 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string>
 
 #ifdef NDEBUG
 #error "The host contract test requires assertions enabled"
@@ -58,6 +62,79 @@ extern "C" int32_t yurt_jit_unmount_module(yurt_jit_module_t mod) {
 static bool canaryOpen() {
   return fcntl(canary, F_GETFD) != -1 && fcntl(modCanary, F_GETFD) != -1;
 }
+// Runs `body` in a child with stderr captured; returns what it wrote.
+template <class F>
+static std::string CaptureStderr(F body) {
+  int p[2];
+  assert(pipe(p) == 0);
+  pid_t pid = fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    dup2(p[1], STDERR_FILENO);
+    close(p[0]);
+    close(p[1]);
+    body();
+    _exit(0);
+  }
+  close(p[1]);
+  std::string out;
+  char buf[256];
+  ssize_t n;
+  while ((n = read(p[0], buf, sizeof buf)) > 0) out.append(buf, n);
+  close(p[0]);
+  int st;
+  assert(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+  return out;
+}
+
+static void CheckRefusals() {
+  using namespace js::night;
+  uint32_t base = 0;
+  unsetenv("NIGHT_INPROC_STRICT");
+  unsetenv("NIGHT_INPROC_VERBOSE");
+  // The host refuses the tier: silent by default, no retry, loud on request.
+  for (int e : {EOPNOTSUPP, ENOSYS, EINVAL, EPERM}) {
+    token = -e;
+    std::string err = CaptureStderr([&] {
+      assert(!InprocHostReserve(4, &base));
+      assert(InprocHostRefused());
+      int before = reserves;
+      assert(!InprocHostReserve(4, &base));
+      assert(!InprocHostReserve(4, &base));
+      assert(reserves == before);  // no retry
+    });
+    assert(err.empty());
+    err = CaptureStderr([&] {
+      setenv("NIGHT_INPROC_VERBOSE", "1", 1);
+      assert(!InprocHostReserve(4, &base));
+    });
+    assert(err.find("night: inprocess: yurt_jit_reserve") == 0);
+  }
+  // A mount refusal is quiet too; EINVAL from the mount (possibly a bad
+  // module) and unrelated errnos stay loud and are not sticky.
+  token = canary;
+  std::string err;
+  for (int e : {EOPNOTSUPP, ENOSYS, EPERM}) {
+    mountRc = -e;
+    err = CaptureStderr([&] {
+      assert(InprocHostReserve(4, &base));
+      assert(!InprocHostInstall(nullptr, base));
+      assert(InprocHostRefused());
+    });
+    assert(err.empty());
+  }
+  for (int e : {EIO, EINVAL}) {
+    mountRc = -e;
+    err = CaptureStderr([&] {
+      assert(InprocHostReserve(4, &base));
+      assert(!InprocHostInstall(nullptr, base));
+      assert(!InprocHostRefused());
+    });
+    assert(err.find("yurt_jit_mount_module_reserved") != std::string::npos);
+  }
+  mountRc = 0;
+}
+
 int main() {
   using namespace js::night;
   canary = dup(STDOUT_FILENO);
@@ -96,8 +173,9 @@ int main() {
   // A failed mount consumed the reservation: it is forgotten, not closed,
   // and nothing is unmounted (no module token was written).
   assert(InprocHostReserve(4, &base));
-  mountRc = -22;
+  mountRc = -5;  // EIO: a real failure, not a refusal
   assert(!InprocHostInstall(nullptr, base));
+  assert(!InprocHostRefused());
   assert(mounts == 2 && unmounts == 0 && canaryOpen());
   assert(!InprocHostInstall(nullptr, base));
   assert(mounts == 2);
@@ -150,6 +228,7 @@ int main() {
   unmountRc = -22;
   assert(!InprocHostInstall(nullptr, base));
   assert(mounts == 6 && unmounts == 4 && canaryOpen());
+  CheckRefusals();
   close(canary);
   close(modCanary);
   return 0;

@@ -55,7 +55,9 @@ into the shell); the host only provides table slots and installs a module.
 
 1. The wasm shell captures live scripts and heap objects into `Source`
    (`--night-inprocess`; `NIGHT_INPROC_STRICT=1` makes a failed batch an error
-   instead of leaving the scripts interpreted).
+   instead of leaving the scripts interpreted). A host that refuses the tier
+   as unsupported leaves the scripts interpreted silently, once per process;
+   `NIGHT_INPROC_VERBOSE=1` prints the refusal.
 2. `night_inproc_build` analyses and translates the batch with the tiers the
    `--night-options` string allows (`Options::parse_str`). Translation uses
    logical table indices until every function exists.

@@ -79,3 +79,5 @@ bool js::night::InprocHostInstall(night_inproc_out_t*, uint32_t) {
 #endif  // __wasm__
 
 void js::night::InprocHostRelease() {}
+
+bool js::night::InprocHostRefused() { return false; }
