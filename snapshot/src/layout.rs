@@ -25,6 +25,13 @@ impl Layout {
         for i in 0..num_fields {
             fields.push(mem.read_u32(descriptor_addr + 12 + 4 * i as u32)?);
         }
+        // The compiler bakes engine layout per engine version; a snapshot from
+        // another engine's shell would be compiled with the wrong constants.
+        let engine = fields[Field::engineFf as usize];
+        let built_for = night_compiler::opcodes::ENGINE_VERSION;
+        if format!("ff{engine}") != built_for {
+            bail!("the snapshot is from an ff{engine} engine, this tool is built for {built_for}");
+        }
         Ok(Layout { fields })
     }
 
@@ -77,6 +84,9 @@ mod tests {
             Err(e) => e.to_string(),
         };
         assert!(err.contains(&format!("ff{other}")), "{err}");
-        assert!(err.contains(night_compiler::opcodes::ENGINE_VERSION), "{err}");
+        assert!(
+            err.contains(night_compiler::opcodes::ENGINE_VERSION),
+            "{err}"
+        );
     }
 }

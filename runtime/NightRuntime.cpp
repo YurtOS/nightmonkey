@@ -1665,8 +1665,11 @@ JSContext* night_runtime_env_context() { return gNightEnvContext; }
 
 bool night_runtime_install_env(JSContext* cx,
                                const js::night::NightEnvDesc& env) {
+  // Also reached by a second call after a failed install: that left partial
+  // state (the GC slice callback, the atoms, the regions), so it is final.
   MOZ_RELEASE_ASSERT(!gNightEnvContext,
-                     "only one NightMonkey environment may be installed");
+                     "only one NightMonkey environment may be installed, and "
+                     "a failed install is final");
   gNightEnvContext = cx;
   // Everything the image published about its reserved regions, taken as
   // one table rather than a global per field. Helpers with no context
