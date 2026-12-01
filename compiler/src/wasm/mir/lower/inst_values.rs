@@ -46,9 +46,7 @@ impl<'a> Lower<'a> {
             }
             Opcode::BoxDouble => {
                 let bits = self.un(Operator::I64ReinterpretF64, a[0], Type::I64);
-                let nan = self.bin(Operator::F64Ne, a[0], a[0], Type::I32);
-                let canon = self.i64c(CANONICAL_NAN_BITS);
-                let v = self.select(Type::I64, canon, bits, nan);
+                let v = self.double_bits(bits);
                 self.def(inst, v);
             }
             Opcode::Unbox(k) => {

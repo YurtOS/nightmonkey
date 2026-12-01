@@ -30,11 +30,20 @@ impl<'a> Lower<'a> {
         let negz = self.i64c(1 << 63);
         let not_negz = self.bin(Operator::I64Ne, bits, negz, Type::I32);
         let is_int = self.bin(Operator::I32And, exact, not_negz, Type::I32);
-        let nan = self.bin(Operator::F64Ne, x, x, Type::I32);
-        let canon = self.i64c(CANONICAL_NAN_BITS);
-        let dbl = self.select(Type::I64, canon, bits, nan);
+        let dbl = self.double_bits(bits);
         let int = self.box_tagged(TAG_INT32, i);
         self.select(Type::I64, int, dbl, is_int)
+    }
+
+    /// The boxed Value of a double whose bits are `bits`: the bits as they
+    /// are, as the engine boxes a double, unless the high word reaches
+    /// `TAG_CLEAR` (only a NaN can), which would read as a tag: then the
+    /// canonical NaN. Any other NaN keeps its sign and payload (#55).
+    pub(super) fn double_bits(&mut self, bits: Value) -> Value {
+        let tag_floor = self.i64c(u64::from(TAG_CLEAR) << 32);
+        let aliases_tag = self.bin(Operator::I64GeU, bits, tag_floor, Type::I32);
+        let canon = self.i64c(CANONICAL_NAN_BITS);
+        self.select(Type::I64, canon, bits, aliases_tag)
     }
 
     /// A value of type `t` (lowered as `v`) as a boxed Value.
