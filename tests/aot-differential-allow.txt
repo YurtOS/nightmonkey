@@ -32,9 +32,3 @@ non262/regress/regress-334807-01.js  # tests/jstests-excludes.txt:26: -"STATUS: 
 non262/regress/regress-334807-02.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
 non262/regress/regress-334807-03.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
 non262/regress/regress-334807-04.js  # tests/jstests-excludes.txt:26: -"STATUS: TypeError: arguments.join is not a function" +"STATUS: TypeError: undefined is not a function"
-
-# NaNs computed at run time are boxed canonical (0x7ff8...) by the tiers and
-# keep the hardware sign in the interpreter (0xfff8... on x86-64): #55.
-tests/differential/corpus/nan-and-typed.js  # #55: -"NIGHT-DIFF print[8] fff8000000000000" +"... 7ff8000000000000"
-tests/jit-test/night/mir-math-native.js  # #55: -"NIGHT-DIFF assertEq fff8000000000000" +"... 7ff8000000000000"
-tests/jit-test/night/mir-math-typed.js  # #55: -"NIGHT-DIFF assertEq fff8000000000000" +"... 7ff8000000000000"
