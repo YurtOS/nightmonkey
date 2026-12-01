@@ -78,15 +78,14 @@ impl<'a> Lower<'a> {
                     k if k <= nargs + nlocals => self.frame_voff[fid] + l.local(k - 1 - nargs),
                     _ => self.frame_voff[fid] + l.rval(),
                 };
-                // The Value it is. A double goes in as a double (NaN made
-                // canonical, as any boxed double must be), not re-tagged
-                // as an int32: `box_number` is not needed for validity.
+                // The Value it is. A double goes in as a double (a NaN that
+                // would read as a tag made canonical, `double_bits`), not
+                // re-tagged as an int32: `box_number` is not needed for
+                // validity.
                 let v = match at(0) {
                     MType::F64(_) => {
                         let bits = self.un(Operator::I64ReinterpretF64, a[0], Type::I64);
-                        let nan = self.bin(Operator::F64Ne, a[0], a[0], Type::I32);
-                        let canon = self.i64c(CANONICAL_NAN_BITS);
-                        self.select(Type::I64, canon, bits, nan)
+                        self.double_bits(bits)
                     }
                     t => self.boxed(&t, a[0])?,
                 };

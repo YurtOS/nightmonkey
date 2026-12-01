@@ -125,8 +125,10 @@ impl<'a> Gen<'a> {
     }
 
     /// Box an f64 as the engine's `NumberValue` does: an int32 when it is
-    /// one exactly (not -0), else a double, with NaN canonicalized (a
-    /// non-canonical NaN could alias a boxed tag).
+    /// one exactly (not -0), else a double as it is. Only a NaN whose high
+    /// word reaches `TAG_CLEAR`, which would read as a boxed tag, is
+    /// canonicalized: the engine keeps any other NaN, sign and payload
+    /// included, so compiled code does too (#55).
     /// Rewrite the Value at `base + off` as `box_number` boxes it.
     pub(super) fn canon_slot(&mut self, base: Value, off: u32) {
         let v = self.load_i64(base, off);
@@ -147,9 +149,10 @@ impl<'a> Gen<'a> {
         let negz = self.i64c(1 << 63);
         let not_negz = self.binop(Operator::I64Ne, bits, negz, Type::I32);
         let is_int = self.binop(Operator::I32And, exact, not_negz, Type::I32);
-        let nan = self.binop(Operator::F64Ne, x, x, Type::I32);
+        let tag_floor = self.i64c(u64::from(TAG_CLEAR) << 32);
+        let aliases_tag = self.binop(Operator::I64GeU, bits, tag_floor, Type::I32);
         let canon = self.i64c(CANONICAL_NAN_BITS);
-        let dbl = self.select(Type::I64, canon, bits, nan);
+        let dbl = self.select(Type::I64, canon, bits, aliases_tag);
         let int = self.boxed_int32(i);
         self.select(Type::I64, int, dbl, is_int)
     }
