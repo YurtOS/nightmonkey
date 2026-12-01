@@ -214,8 +214,10 @@ extern bool gNightActivated;
 // carries a script word with the top bit set instead of a table index: the
 // low bits count its calls. A nonzero word is what makes the engine call the
 // entry hooks, so the hooks see every call of the tree and count it; they
-// never enter compiled code for such a word. When the batch is built every
-// warm-up word is replaced, by a table index or by 0.
+// never enter compiled code for such a word. The batch's self-hosted
+// builtins carry one too, flagged kNightWarmupSelfHosted (bit 30 on wasm32),
+// so the count is the bits below that. When the batch is built every warm-up
+// word is replaced, by a table index or by 0.
 constexpr uintptr_t kNightWarmupTag = uintptr_t(1)
                                       << (sizeof(uintptr_t) * 8 - 1);
 // Below the tag: set on a self-hosted script of the batch, whose calls count
