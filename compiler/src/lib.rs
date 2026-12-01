@@ -101,6 +101,8 @@ pub unsafe extern "C" fn night_inproc_build(
     reserve: extern "C" fn(u32, &mut u32) -> i32,
     options: *const core::ffi::c_char,
     alloc: extern "C" fn(usize) -> u32,
+    skip_ids: *const u32,
+    n_skip: u32,
 ) -> *mut wasm::inprocess::InprocOut {
     let opts = if options.is_null() {
         Options::default()
@@ -149,12 +151,23 @@ pub unsafe extern "C" fn night_inproc_build(
         });
     }
     let root_id = source::SourceObjectId::new(root_id);
+    // Scripts the caller leaves interpreted (the deferred build's cold
+    // scripts): analysed with the rest of the batch, never translated.
+    let skip: rustc_hash::FxHashSet<u32> = if skip_ids.is_null() || n_skip == 0 {
+        Default::default()
+    } else {
+        core::slice::from_raw_parts(skip_ids, usize::try_from(n_skip).unwrap())
+            .iter()
+            .copied()
+            .collect()
+    };
     let build = move || {
         wasm::inprocess::build_inprocess_batch(
             analysis_source,
             root_id,
             &opts,
             &specs,
+            &skip,
             &mut |count| {
                 let mut base = 0;
                 if reserve(count, &mut base) != 0 {

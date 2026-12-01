@@ -357,10 +357,11 @@ runner's preopen root (`--dir /`). `--cache-dir` caches the compiled shell.
 Everything after `--` goes to the JS shell. Omitting `--night-inprocess` runs
 the same binary as a plain interpreter -- the interpreter lane, the differential reference.
 By default the batch is built only once the tree's scripts have been called
-1000 times per script in total (`--night-warmup N`; docs/DESIGN.md section
-2), so a short program runs interpreted; `--night-warmup 0` compiles before
-the script runs, which is what `build/bin/inproc-shell.sh` passes unless
-`NIGHT_WARMUP` says otherwise.
+1000 times per script in total (`--night-warmup N`; docs/DESIGN.md section 2),
+so a short program runs interpreted. Such a deferred build leaves out the
+self-hosted builtins nothing called during the warm-up; `--night-warmup 0`
+compiles before the script runs, which is what `build/bin/inproc-shell.sh`
+passes unless `NIGHT_WARMUP` says otherwise.
 
 The jit-test suite in both lanes, from the patched tree's harness:
 

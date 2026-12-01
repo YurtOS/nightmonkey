@@ -23,7 +23,10 @@
 // that already have interpreter frames keep them; a generator or async
 // script that was called before the build stays interpreted, because the
 // interpreter may hold one of its suspended generators, and only the tier
-// can resume the ones its own bodies made (NightGenerator.cpp).
+// can resume the ones its own bodies made (NightGenerator.cpp). The
+// self-hosted builtins of the batch carry warm-up words too (flagged
+// kNightWarmupSelfHosted, not counted toward the tree's warm-up); one the
+// warm-up never called is cold, and the build leaves it interpreted.
 
 #include "mozilla/Assertions.h"
 
@@ -115,10 +118,15 @@ struct PreparedBatch {
   bool hasOptions = false;
   // The registered user tree: NightAllScriptAt(0 .. treeLength-1).
   size_t treeLength = 0;
+  // The scripts carrying warm-up words, the tree plus the self-hosted trees:
+  // NightAllScriptAt(0 .. batchLength-1). 0 for an eager build (no words).
+  size_t batchLength = 0;
   // Deferred: the tree carries warm-up words until the build.
   bool deferred = false;
   uint64_t calls = 0;
   uint64_t threshold = 0;
+  // Scripts the build left interpreted as cold.
+  size_t coldScripts = 0;
   // The native stack at preparation (the wasm stack grows down): the build
   // runs only within kWarmupStackMargin of it, so a call deep in a recursion
   // does not start the compiler, which recurses on the same stack, there.
@@ -126,6 +134,17 @@ struct PreparedBatch {
 };
 
 PreparedBatch* gBatch = nullptr;
+
+// Whether a script still carrying warm-up word `word` at the build is left
+// out of the batch as cold: a self-hosted builtin nothing called during the
+// warm-up. Every script of the tree compiles, called or not (except the
+// generator rule in BuildBatchImpl): the batch is the only one, so tree code
+// that gets hot after it is compiled now or never.
+bool IsCold(uintptr_t word) {
+  return js::night::IsNightWarmupWord(word) &&
+         (word & js::night::kNightWarmupSelfHosted) &&
+         (word & js::night::kNightWarmupCountMask) == 0;
+}
 
 constexpr uintptr_t kWarmupStackMargin = 512 * 1024;
 
@@ -136,10 +155,10 @@ uintptr_t StackPosition() {
 
 }  // namespace
 
-// Replace every warm-up word left on the tree with 0: the batch is built (or
+// Replace every warm-up word left on the batch with 0: the batch is built (or
 // failed), and no hook may count these scripts again.
-static void ClearWarmupWords(size_t treeLength) {
-  for (size_t i = 0; i < treeLength; i++) {
+static void ClearWarmupWords(size_t batchLength) {
+  for (size_t i = 0; i < batchLength; i++) {
     JSScript* s = night::NightAllScriptAt(i);
     if (night::IsNightWarmupWord(s->externalTierWord())) {
       s->setExternalTierWord(0);
@@ -230,6 +249,25 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
     funcptrs[i] = night::kNightHelpers[i].funcptr;
   }
 
+  // Cold scripts: analysed with the batch, left interpreted.
+  std::vector<uint32_t> skipIds;
+  if (b.deferred) {
+    uint32_t nwalked = night_snapshot_walk_num_scripts(walk);
+    for (uint32_t i = 0; i < nwalked; i++) {
+      uint32_t sid = night_snapshot_walk_script_id_at(walk, i);
+      uint32_t addr = night_snapshot_walk_script_addr(walk, sid);
+      if (!addr) {
+        continue;
+      }
+      auto* base =
+          reinterpret_cast<js::BaseScript*>(static_cast<uintptr_t>(addr));
+      if (IsCold(base->externalTierWord())) {
+        skipIds.push_back(sid);
+      }
+    }
+  }
+  b.coldScripts = skipIds.size();
+
   double t0 = NowMs();
   night_inproc_out_t* out = night_inproc_build(
       walkSource, night_snapshot_walk_root(walk), names, sigs, funcptrs,
@@ -237,7 +275,9 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
       [](uint32_t count, uint32_t* base) -> int32_t {
         return night::InprocHostReserve(count, base) ? 0 : -1;
       },
-      b.hasOptions ? b.options.c_str() : nullptr, InprocAlloc);
+      b.hasOptions ? b.options.c_str() : nullptr, InprocAlloc,
+      skipIds.empty() ? nullptr : skipIds.data(),
+      static_cast<uint32_t>(skipIds.size()));
   if (!out) {
     night::InprocHostRelease();
     night_snapshot_walk_delete(walk);
@@ -384,8 +424,10 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
     if (b.deferred) {
       fprintf(stderr,
               "night: inprocess warm-up: built after %llu calls into %zu "
-              "scripts, %u generator/async scripts kept interpreted\n",
-              (unsigned long long)b.calls, b.treeLength, keptInterpreted);
+              "scripts, %u generator/async scripts kept interpreted, %zu "
+              "cold scripts left interpreted\n",
+              (unsigned long long)b.calls, b.treeLength, keptInterpreted,
+              b.coldScripts);
     }
   }
   night::gNightActivated = true;
@@ -398,7 +440,7 @@ static bool BuildBatch(JSContext* cx) {
   MOZ_RELEASE_ASSERT(b);
   night::gNightWarmupCall = nullptr;
   bool ok = BuildBatchImpl(cx, *b);
-  ClearWarmupWords(b->treeLength);
+  ClearWarmupWords(b->batchLength);
   gBatch = nullptr;
   js_delete(b);
   return ok;
@@ -413,6 +455,10 @@ static bool WarmupCall(JSContext* cx, JSScript* script) {
   uintptr_t word = script->externalTierWord();
   if ((word & night::kNightWarmupCountMask) != night::kNightWarmupCountMask) {
     script->setExternalTierWord(word + 1);
+  }
+  // A self-hosted script's calls make it hot, not the tree warm.
+  if (word & night::kNightWarmupSelfHosted) {
+    return true;
   }
   if (++b->calls < b->threshold) {
     return true;
@@ -518,6 +564,19 @@ bool js::CompileInProcess(JSContext* cx, JS::Handle<JSScript*> script,
     JSScript* s = night::NightAllScriptAt(i);
     MOZ_RELEASE_ASSERT(s->externalTierWord() == 0);
     s->setExternalTierWord(night::kNightWarmupTag);
+  }
+  // The self-hosted trees count their own calls, so a cold builtin can be
+  // left out of the batch. (A script of both lists keeps its tree word.)
+  b->batchLength = night::NightAllScriptsLength();
+  for (size_t i = treeLength; i < b->batchLength; i++) {
+    JSScript* s = night::NightAllScriptAt(i);
+    uintptr_t word = s->externalTierWord();
+    if (word == 0) {
+      s->setExternalTierWord(night::kNightWarmupTag |
+                             night::kNightWarmupSelfHosted);
+    } else {
+      MOZ_RELEASE_ASSERT(night::IsNightWarmupWord(word));
+    }
   }
   night::gNightWarmupCall = WarmupCall;
   return true;

@@ -2067,6 +2067,10 @@ pub struct TranslateCtx<'a> {
     pub array_any_claim: Option<ValueRange>,
     /// Global names whose binding is fused to a constant.
     pub fused_gnames: &'a HashMap<NameId, FusedGname>,
+    /// Source ids of the scripts this batch leaves interpreted (the caller's
+    /// `skip`): no body of theirs exists, so nothing may inline them, since
+    /// an inlined frame's exit finishes in the callee's own body.
+    pub not_translated: &'a HashSet<u32>,
 }
 
 /// One layout's prediction for a property name: the stamp key a receiver
@@ -2943,7 +2947,13 @@ mod tests {
             array_elem_in: empty_array_elem(),
             array_any_claim: None,
             fused_gnames: empty_fused_gnames(),
+            not_translated: empty_not_translated(),
         }
+    }
+
+    fn empty_not_translated() -> &'static HashSet<u32> {
+        static EMPTY: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+        EMPTY.get_or_init(HashSet::default)
     }
 
     /// Translate one script with no analysis input with the baseline tier,

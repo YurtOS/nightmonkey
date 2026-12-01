@@ -56,6 +56,8 @@ pub struct LiveWalk {
     root: u32,
     extra_roots: Vec<u32>,
     script_addr: FxHashMap<u32, u32>,
+    /// The keys of `script_addr`, ascending: the walked scripts by index.
+    script_ids: Vec<u32>,
 }
 
 /// Walk the live heap from the registration block at `reg_addr` (the address
@@ -82,7 +84,10 @@ pub extern "C" fn night_snapshot_walk_live(
         let n_reg = reg.roots.len();
         reg.roots.extend_from_slice(extras);
         let out = walk(&mem, &reg)?;
+        let mut script_ids: Vec<u32> = out.script_addr.keys().copied().collect();
+        script_ids.sort_unstable();
         Ok(LiveWalk {
+            script_ids,
             source: out.source,
             root: out.root_ids[0].id(),
             extra_roots: out.root_ids[n_reg..].iter().map(|id| id.id()).collect(),
@@ -126,6 +131,23 @@ pub extern "C" fn night_snapshot_walk_extra_root(w: &LiveWalk, i: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn night_snapshot_walk_script_addr(w: &LiveWalk, source_id: u32) -> u32 {
     w.script_addr.get(&source_id).copied().unwrap_or(0)
+}
+
+/// How many scripts the walk found.
+#[no_mangle]
+pub extern "C" fn night_snapshot_walk_num_scripts(w: &LiveWalk) -> u32 {
+    u32::try_from(w.script_ids.len()).unwrap()
+}
+
+/// The source id of walked script `i` (ascending ids), or 0 if `i` is out
+/// of range.
+#[no_mangle]
+pub extern "C" fn night_snapshot_walk_script_id_at(w: &LiveWalk, i: u32) -> u32 {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| w.script_ids.get(i))
+        .copied()
+        .unwrap_or(0)
 }
 
 #[no_mangle]
