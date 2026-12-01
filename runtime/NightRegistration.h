@@ -218,7 +218,10 @@ extern bool gNightActivated;
 // warm-up word is replaced, by a table index or by 0.
 constexpr uintptr_t kNightWarmupTag = uintptr_t(1)
                                       << (sizeof(uintptr_t) * 8 - 1);
-constexpr uintptr_t kNightWarmupCountMask = kNightWarmupTag - 1;
+// Below the tag: set on a self-hosted script of the batch, whose calls count
+// toward its own hotness but not toward the tree's warm-up.
+constexpr uintptr_t kNightWarmupSelfHosted = kNightWarmupTag >> 1;
+constexpr uintptr_t kNightWarmupCountMask = kNightWarmupSelfHosted - 1;
 inline bool IsNightWarmupWord(uintptr_t word) {
   return (word & kNightWarmupTag) != 0;
 }

@@ -214,7 +214,13 @@ night_inproc_out_t* night_inproc_build(night_source_t* analysis_source,
                                        const uint32_t* helper_funcptrs,
                                        uint32_t n_helpers, night_reserve_fn reserve,
                                        const char* options,
-                                       night_alloc_fn alloc);
+                                       night_alloc_fn alloc,
+                                       // Source ids of scripts to leave
+                                       // interpreted: analysed with the
+                                       // batch, never translated (may be
+                                       // null when n_skip is 0).
+                                       const uint32_t* skip_ids,
+                                       uint32_t n_skip);
 uint32_t night_inproc_table_base(night_inproc_out_t* out);
 uint32_t night_inproc_num_blobs(night_inproc_out_t* out);
 const uint8_t* night_inproc_blob_ptr(night_inproc_out_t* out, uint32_t i);

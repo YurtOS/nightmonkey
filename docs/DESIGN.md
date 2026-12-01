@@ -94,6 +94,18 @@ script of the tree (the analysis is a small part of it), so a large tree that
 mostly never runs, the shape of a short-lived process's start-up, is where
 an up-front build costs the most.
 
+The self-hosted builtins of the batch carry warm-up words too, with a second
+flag bit: their calls count toward their own hotness, not toward the tree's
+warm-up. At the build, a builtin nothing called during the warm-up is cold:
+the walk and the analysis still see it, but it is not translated and stays
+interpreted. Every script of the tree compiles, called or not: the batch is
+the only one per process (one environment, section 1), so tree code that
+gets hot after the build is compiled then or never. A builtin first called
+after the build stays interpreted for the rest of the process. Compiling
+code that gets hot later as a second batch needs a second environment and a
+second module mount per process; hotness from loop back-edges needs an
+engine hook (calls are all the hooks see).
+
 A build in the middle of the run arms scripts that may already have
 interpreter frames; those frames finish in the interpreter. Generators are the
 exception to arming: a suspended generator's saved frame is the layout of

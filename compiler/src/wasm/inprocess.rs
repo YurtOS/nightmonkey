@@ -220,6 +220,7 @@ pub fn build_inprocess_batch(
     root_id: SourceObjectId,
     opts: &Options,
     helper_specs: &[HelperImportSpec],
+    skip: &rustc_hash::FxHashSet<u32>,
     reserve: &mut dyn FnMut(u32) -> Result<u32, String>,
     alloc: &mut dyn FnMut(u32) -> Result<u32, String>,
 ) -> Result<InprocOut, String> {
@@ -439,7 +440,7 @@ pub fn build_inprocess_batch(
         &env,
         names,
         mem,
-        &mut |_| false,
+        &mut |id| skip.contains(&id.id()),
         &mut |id, index| {
             if let Some((_, sh_name)) = source.selfhosted.iter().find(|(sid, _)| *sid == id) {
                 log::trace!(
@@ -760,6 +761,7 @@ mod tests {
                 ..Options::default()
             },
             &specs,
+            &Default::default(),
             &mut |count| {
                 assert_eq!(reserved, 0, "reserve called more than once");
                 reserved = count;

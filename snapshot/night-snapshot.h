@@ -39,6 +39,12 @@ night_source_object_t night_snapshot_walk_extra_root(
 uint32_t night_snapshot_walk_script_addr(night_snapshot_walk_t* walk,
                                          uint32_t source_id);
 
+// The walked scripts by index, 0 .. num_scripts - 1, in ascending source id
+// order (0 if `i` is out of range).
+uint32_t night_snapshot_walk_num_scripts(night_snapshot_walk_t* walk);
+uint32_t night_snapshot_walk_script_id_at(night_snapshot_walk_t* walk,
+                                          uint32_t i);
+
 void night_snapshot_walk_delete(night_snapshot_walk_t* walk);
 
 #ifdef __cplusplus
