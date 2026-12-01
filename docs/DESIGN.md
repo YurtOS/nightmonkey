@@ -98,8 +98,10 @@ The self-hosted builtins of the batch carry warm-up words too, with a second
 flag bit: their calls count toward their own hotness, not toward the tree's
 warm-up. At the build, a builtin nothing called during the warm-up is cold:
 the walk and the analysis still see it, but it is not translated and stays
-interpreted. Every script of the tree compiles, called or not: the batch is
-the only one per process (one environment, section 1), so tree code that
+interpreted, and MIR inlines no cold script (an exit from an inlined frame
+finishes in the callee's own body). Every script of the tree compiles, called
+or not (generators and async functions started before the build still stay
+interpreted, below): the batch is the only one per process (one environment, section 1), so tree code that
 gets hot after the build is compiled then or never. A builtin first called
 after the build stays interpreted for the rest of the process. Compiling
 code that gets hot later as a second batch needs a second environment and a

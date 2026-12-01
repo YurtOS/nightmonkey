@@ -1,7 +1,8 @@
 // A deferred build (--night-warmup N > 0) compiles the self-hosted builtins
 // the warm-up called and leaves the others interpreted: a builtin nothing
 // called before the build has not paid for its compile. The tree's own
-// scripts all compile, those not called yet included: the batch is the only
+// scripts all compile, those not called yet included (a generator started
+// before the build is the exception, warmup-late-generators.js): the batch is the only
 // one, so code that gets hot after it is compiled now or never.
 // scripts/test-inproc-warmup.py checks which scripts compiled; every lane
 // runs the same assertions.

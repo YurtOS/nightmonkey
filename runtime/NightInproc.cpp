@@ -118,8 +118,8 @@ struct PreparedBatch {
   bool hasOptions = false;
   // The registered user tree: NightAllScriptAt(0 .. treeLength-1).
   size_t treeLength = 0;
-  // The tree plus the self-hosted trees: NightAllScriptAt(0 ..
-  // batchLength-1).
+  // The scripts carrying warm-up words, the tree plus the self-hosted trees:
+  // NightAllScriptAt(0 .. batchLength-1). 0 for an eager build (no words).
   size_t batchLength = 0;
   // Deferred: the tree carries warm-up words until the build.
   bool deferred = false;
@@ -137,8 +137,9 @@ PreparedBatch* gBatch = nullptr;
 
 // Whether a script still carrying warm-up word `word` at the build is left
 // out of the batch as cold: a self-hosted builtin nothing called during the
-// warm-up. Every script of the tree compiles, called or not: the batch is
-// the only one, so tree code that gets hot after it is compiled now or never.
+// warm-up. Every script of the tree compiles, called or not (except the
+// generator rule in BuildBatchImpl): the batch is the only one, so tree code
+// that gets hot after it is compiled now or never.
 bool IsCold(uintptr_t word) {
   return js::night::IsNightWarmupWord(word) &&
          (word & js::night::kNightWarmupSelfHosted) &&

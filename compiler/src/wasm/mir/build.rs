@@ -350,7 +350,7 @@ impl<'a> Shape<'a> {
         this_obj: Option<ThisObj>,
         ictx: InlineCtx,
     ) -> Option<super::inline::Callee> {
-        if k == self.sid {
+        if k == self.sid || self.ctx.not_translated.contains(&k.get()) {
             return None;
         }
         let names = self.names?;

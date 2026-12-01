@@ -1898,6 +1898,18 @@ pub fn translate_all(
         .objects()
         .filter_map(|(id, obj)| matches!(obj, SourceObject::Script(_)).then_some(id))
         .collect();
+    // The caller's skip decides before anything is built: MIR must not
+    // inline a script that gets no body (TranslateCtx::not_translated).
+    let mut work = Vec::with_capacity(script_ids.len());
+    let mut not_translated: HashSet<u32> = HashSet::default();
+    for id in script_ids {
+        if skip(id) {
+            n_skipped += 1;
+            not_translated.insert(id.id());
+        } else {
+            work.push(id);
+        }
+    }
     let tx_ctx = translate::TranslateCtx {
         helpers,
         source,
@@ -1923,6 +1935,7 @@ pub fn translate_all(
         array_elem_in: &env.array_elem_tx,
         array_any_claim: env.array_any_claim,
         fused_gnames: &env.fused_gnames_tx,
+        not_translated: &not_translated,
     };
     let mut tier_census = tier::TierCensus::default();
     // `--dump-tiers`: each script's function name, for reading censuses.
@@ -1959,14 +1972,6 @@ pub fn translate_all(
         SourceObject::Script(script) => script,
         _ => unreachable!(),
     };
-    let mut work = Vec::with_capacity(script_ids.len());
-    for id in script_ids {
-        if skip(id) {
-            n_skipped += 1;
-        } else {
-            work.push(id);
-        }
-    }
     // MIR's front half (build, optimize, verify) reads only the analysis,
     // so it runs in parallel a chunk at a time, ahead of the serial loop
     // that lowers into the module and grows the atom table. It reads the
