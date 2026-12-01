@@ -1825,6 +1825,20 @@ fn translate_for_pipeline(
     let tier = match &outcome {
         translate::Outcome::Compiled { .. } => first,
         translate::Outcome::Skipped(reason) => {
+            // A script MIR may inline must get a body of its own: an exit
+            // from its inlined frame finishes there, through its table
+            // index (#71). The baseline's op declines (ForceInterpreter, an
+            // unsupported op: direct eval, a DynamicImport phase) fail the
+            // MIR inline build of that op too, and its size limit is far
+            // above `INLINE_MAX_BYTECODE`. Any other decline of an
+            // inline-eligible script would break that: catch it here.
+            debug_assert!(
+                reason == baseline::FORCE_INTERPRETER
+                    || reason.starts_with(baseline::UNSUPPORTED_OP)
+                    || !mir::inline_eligible(ctx, script),
+                "an inline-eligible script was left interpreted ({reason}): \
+                 a caller that inlined it would dispatch through no table slot"
+            );
             declines.push(Decline {
                 allowed: tier::decline_is_allowed(first, reason),
                 ..Decline::new(first, reason.clone())
