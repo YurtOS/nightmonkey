@@ -85,6 +85,40 @@ def main():
     assert "a builtin changed during the warm-up; staying interpreted" in result.stderr, result.stderr
     print("PASS builtins replaced during the warm-up: no build")
 
+    # Hot selection: the deferred build compiles the self-hosted builtins the
+    # warm-up called and the whole tree, called or not; a builtin the
+    # warm-up never called stays interpreted.
+    hot = tests / "warmup-hot-only.js"
+    result = run(wrapper, env, 10, hot, "--night-options", "--dump-tiers")
+    compiled = set(re.findall(r"^night: script sid#\d+ (.+)$", result.stderr, re.M))
+    for name in ("hot", "sq", "later", "[self-hosted] Array.prototype.map"):
+        assert name in compiled, (name, result.stderr)
+    for name in ("[self-hosted] Array.prototype.filter",
+                 "[self-hosted] String.prototype.substr"):
+        assert name not in compiled, (name, result.stderr)
+    m = re.search(r"(\d+) cold scripts left interpreted", result.stderr)
+    assert m and int(m.group(1)) > 0, result.stderr
+    cold = int(m.group(1))
+    m = re.search(r"batch: (\d+) scripts compiled \((\d+) armed\)", result.stderr)
+    assert m and m.group(1) == m.group(2), result.stderr
+    print(f"PASS hot selection: {m.group(1)} compiled, {cold} cold builtins left interpreted")
+    # The same fixture built up front compiles every builtin of the batch.
+    result = run(wrapper, env, 0, hot, "--night-options", "--dump-tiers")
+    compiled = set(re.findall(r"^night: script sid#\d+ (.+)$", result.stderr, re.M))
+    assert "[self-hosted] String.prototype.substr" in compiled, result.stderr
+    print("PASS hot selection, warm-up 0: every builtin compiled")
+
+    # Error.stack across a partially compiled batch keeps every position: a
+    # generator started before the build and a cold builtin stay
+    # interpreted between compiled frames (the fixture asserts the stacks).
+    partial = tests / "warmup-partial-stack.js"
+    result = run(wrapper, env, 10, partial, "--night-options", "--dump-tiers")
+    compiled = set(re.findall(r"^night: script sid#\d+ (.+)$", result.stderr, re.M))
+    assert "[self-hosted] Array.prototype.forEach" not in compiled, result.stderr
+    assert "mkErr" in compiled and "viaGen" in compiled, result.stderr
+    assert re.search(r", 1 generator/async scripts kept interpreted", result.stderr), result.stderr
+    print("PASS partial batch: Error.stack positions match the interpreter")
+
 
 if __name__ == "__main__":
     main()
