@@ -461,8 +461,11 @@ impl<'a> Lower<'a> {
     /// the fresh slot (no pre-barrier: nothing was there), swap in the new
     /// shape, taking `ok_clean`. The shape swap skips the engine's add check
     /// (`NightAddPropCheck`), which does nothing while the receiver's word
-    /// holds neither SLOTS nor CLOSED. `LitInit`'s receiver is a literal the
-    /// compiler just allocated, so it is skipped there. `RtOp::InitProp`'s
+    /// holds neither SLOTS nor CLOSED. `LitInit` skips the check: its literal
+    /// is stamped with SLOTS at allocation, but every row field has a fixed
+    /// slot and the adds replay in the row's order, so the add is predicted
+    /// and the engine check would retire nothing (the inline arm already
+    /// bails on a dynamic slot, offset 0). `RtOp::InitProp`'s
     /// receiver can be a constructor's `this` under construction (the
     /// engine's field-initializer call), whose word holds those claims:
     /// `check_claims` sends such a receiver to the helper, whose engine add
