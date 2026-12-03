@@ -2,15 +2,16 @@
  * vim: set ts=8 sts=2 et sw=2 tw=80: */
 
 // The Yurt in-process host (NightInprocHost.h), over the token form of Yurt's
-// JIT mount ABI (yurtos-kernel docs/abi/jit-mount.md; guest SDK 0.0.44
-// yurt_jit.h): reservations and modules are tokens (rows of the caller's
-// module table, never 0), not file descriptors, so nothing here is closed.
-// Reserve a table range sized by the exact translated blob count, bind its
-// base, assemble the blobs into one module (night_inproc_module) and mount it into the reservation, which publishes
-// export __jit_entry_<i> at base + i. Reservations and reserved mounts are
-// Wasmtime-only today; elsewhere yurt_jit_reserve fails (EOPNOTSUPP) and the
-// shell stays interpreted. A mount belongs to the calling thread's store, so
-// compiled code must only be called from the thread that mounted it.
+// JIT mount ABI (the guest SDK header yurt_jit.h): reservations and modules
+// are tokens (rows of the caller's module table, never 0), not file
+// descriptors, so nothing here is closed. Reserve a table range sized by the
+// exact translated blob count, bind its base, assemble the blobs into one
+// module (night_inproc_module) and mount it into the reservation, which
+// publishes export __jit_entry_<i> at base + i. Reservations and reserved
+// mounts are Wasmtime-only today; elsewhere yurt_jit_reserve fails
+// (EOPNOTSUPP) and the shell stays interpreted. A mount belongs to the calling
+// thread's store, so compiled code must only be called from the thread that
+// mounted it.
 // NIGHT_INPROCESS_DUMP=<path> in the environment writes the module there.
 
 #include "runtime/NightInprocHost.h"
