@@ -518,4 +518,4 @@ Richards) of native Ion.
 
 ## License
 
-NightMonkey is licensed under the Apache License, Version 2.0; see [`LICENSE`](LICENSE).
+NightMonkey is licensed under the Apache License, Version 2.0 with the LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`); see [`LICENSE`](LICENSE).
