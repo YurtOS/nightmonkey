@@ -49,3 +49,20 @@ function runR(n) {
   return t;
 }
 for (var k = 0; k < 6; k++) assertEq(runR(500), 3 * 500 + 124750 + 500);
+
+// A derived class: its fields are initialized after `super()` returns. This
+// case read correctly before the fix too; it pins the shape.
+class Base {
+  constructor(a) { this.a = a; }
+}
+class D extends Base {
+  x = 0;
+  constructor(a, z) { super(a); this.z = z; }
+  sum() { return this.a + this.x + this.z; }
+}
+function runD(n) {
+  var t = 0;
+  for (var i = 0; i < n; i++) t += new D(i, 2 * i).sum();
+  return t;
+}
+for (var k = 0; k < 6; k++) assertEq(runD(500), 124750 * 3);

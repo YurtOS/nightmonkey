@@ -46,7 +46,7 @@ impl<'a> Lower<'a> {
                     }
                     RtOp::InitProp(name, attrs) => {
                         let site = if attrs == crate::wasm::mir::abi::INIT_ATTR_ENUMERATE {
-                            self.init_prop_inline(inst, a[0], a[1])?
+                            self.init_prop_inline(inst, a[0], a[1], true)?
                         } else {
                             u32::MAX
                         };

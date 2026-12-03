@@ -459,13 +459,32 @@ impl<'a> Lower<'a> {
     /// replay the site's add transition from its IC row (the helper fills
     /// it) while the literal has the row's old shape: store the value in
     /// the fresh slot (no pre-barrier: nothing was there), swap in the new
-    /// shape, taking `ok_clean`. Literals carry no class word, so no stamp
-    /// bit needs keeping. Returns the site's cache index, with `cur` on
-    /// the miss.
-    pub(super) fn init_prop_inline(&mut self, inst: mir::Inst, objv: Value, val: Value) -> R<u32> {
+    /// shape, taking `ok_clean`. The shape swap skips the engine's add check
+    /// (`NightAddPropCheck`), which does nothing while the receiver's word
+    /// holds neither SLOTS nor CLOSED. `LitInit`'s receiver is a literal the
+    /// compiler just allocated, so it is skipped there. `RtOp::InitProp`'s
+    /// receiver can be a constructor's `this` under construction (the
+    /// engine's field-initializer call), whose word holds those claims:
+    /// `check_claims` sends such a receiver to the helper, whose engine add
+    /// retires them. Returns the site's cache index, with `cur` on the miss.
+    pub(super) fn init_prop_inline(
+        &mut self,
+        inst: mir::Inst,
+        objv: Value,
+        val: Value,
+        check_claims: bool,
+    ) -> R<u32> {
         let cache = self.atoms.next_prop_cache();
         let slow = self.body.add_block();
         let obj = self.un(Operator::I32WrapI64, objv, Type::I32);
+        if check_claims {
+            let word = self.load_i32(obj, OBJ_CLASS_IDX_OFFSET);
+            let claims = self.i32c(CLASS_WORD_SLOTS | CLASS_WORD_CLOSED);
+            let held = self.bin(Operator::I32And, word, claims, Type::I32);
+            let zero = self.i32c(0);
+            let none = self.bin(Operator::I32Eq, held, zero, Type::I32);
+            self.check(none, slow);
+        }
         let shape = self.load_i32(obj, SHAPE_OFFSET);
         let row = self.ic_addr(cache * INLINE_IC_STRIDE + IC_TRANS_ROW_OFF);
         let old = self.load_i32(row, IC_TRANS_OLDSHAPE);

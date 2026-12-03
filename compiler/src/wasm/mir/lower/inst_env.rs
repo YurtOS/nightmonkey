@@ -116,7 +116,7 @@ impl<'a> Lower<'a> {
             Opcode::LitInit(name, _) => {
                 // As `js.rt.initprop`: the site's add transition replayed
                 // inline, else the helper (which fills the row).
-                let site = self.init_prop_inline(inst, a[0], a[1])?;
+                let site = self.init_prop_inline(inst, a[0], a[1], false)?;
                 let at = self.atom(name);
                 let av = self.i32c(crate::wasm::mir::abi::INIT_ATTR_ENUMERATE);
                 let sv = self.i32c(site);
