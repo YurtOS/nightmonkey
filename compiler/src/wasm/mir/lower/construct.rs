@@ -464,12 +464,13 @@ impl<'a> Lower<'a> {
     /// holds neither SLOTS nor CLOSED. `LitInit` skips the check: its literal
     /// is stamped with SLOTS at allocation, but every row field has a fixed
     /// slot and the adds replay in the row's order, so the add is predicted
-    /// and the engine check would retire nothing (the inline arm already
+    /// and the engine check would clear nothing (the inline arm already
     /// bails on a dynamic slot, offset 0). `RtOp::InitProp`'s
     /// receiver can be a constructor's `this` under construction (the
     /// engine's field-initializer call), whose word holds those claims:
     /// `check_claims` sends such a receiver to the helper, whose engine add
-    /// retires them. Returns the site's cache index, with `cur` on the miss.
+    /// check clears a claim the add contradicts. Returns the site's cache
+    /// index, with `cur` on the miss.
     pub(super) fn init_prop_inline(
         &mut self,
         inst: mir::Inst,
