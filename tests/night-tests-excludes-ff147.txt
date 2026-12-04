@@ -5,3 +5,7 @@
 # a native; 147 has no such hook, so loadRelativeToScript / indirect eval / new
 # Function called from compiled code still report no caller there. See #28.
 night/caller-script.js
+#
+# 147 predates the inline_simple_field_initializers pref that
+# night/mir-ctor-init-prop.js sets (the same rejection as 159's).
+night/mir-ctor-init-prop.js
