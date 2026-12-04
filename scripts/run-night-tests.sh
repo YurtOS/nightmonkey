@@ -73,6 +73,12 @@ while IFS= read -r -d '' t; do
         echo "FAIL ${t#$here/}: --dump-mir printed no function"
         ok=0
       fi
+      # A body the compiler rejects is printed under this line and then runs
+      # in baseline; it is no evidence of what MIR compiled.
+      if grep -Fq -- "night: invalid MIR" <<< "$mir"; then
+        echo "FAIL ${t#$here/}: the compiler rejected a body as invalid MIR"
+        ok=0
+      fi
       for text in ${has[@]+"${has[@]}"}; do
         if ! grep -Fq -- "$text" <<< "$mir"; then
           echo "FAIL ${t#$here/}: the compiled module lacks $text"

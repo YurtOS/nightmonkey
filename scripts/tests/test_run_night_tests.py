@@ -123,6 +123,14 @@ class NightTestHarnessTests(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("printed no function", bad.stdout)
 
+    def test_rejected_mir_is_not_evidence(self):
+        self.directive_shell("func @s1 {\n  init_field\n}\nnight: invalid MIR for sid#2:\nfunc @s2 {}")
+        bad = self.run_directives(
+            "// |night-test| mir-has=init_field\n"
+            "// |night-test| mir-lacks=js.rt.initprop\n")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("rejected a body as invalid MIR", bad.stdout)
+
     def test_failed_dump_run_fails_the_file(self):
         self.directive_shell("func @s1 {}")
         wrapper = self.root / "build/bin/inproc-shell.sh"
