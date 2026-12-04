@@ -3,8 +3,8 @@
 // constructor then stores to `this`. The initializer adds its fields to the
 // object under construction before the constructor's own stores, so the
 // predicted layout (the constructor's stores alone) is not what the object
-// holds. The add must reach the engine's add check, which retires the claims
-// the early class word made; an inline add that skipped it left the object
+// holds. The add must reach the engine's add check, which clears a claim the add
+// contradicts; an inline add that skipped it left the object
 // stamped as the shorter layout, and a typed read of `z` returned the first
 // field's slot.
 
