@@ -218,7 +218,7 @@ changes. CMake passes it to the C++ runtime, whose per-version code keys
 on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
-Engine versions: `ff161` (Firefox 161, semantics 2, the default; the
+Engine versions: `ff161` (Firefox 161, semantics 3, the default; the
 shipping engine, built and tested by CI against `engine-v161.0-1`; 160's opcode table,
 semantics and value tags; the engine patch queue keeps the shape's
 permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
