@@ -65,6 +65,13 @@ impl<'s, 'a> Run<'s, 'a> {
                 };
                 let v = self.pop();
                 let o = self.top();
+                // A constructor's own defines (the engine's inlined simple
+                // field initializers): the layout's next field, as a store
+                // would add it. A define ignores a setter on the prototype
+                // chain and the layout's adds are raw, so none is called.
+                if attrs == INIT_ATTR_ENUMERATE && self.ctor_set(pc + op.len(), a, o, v) {
+                    return Ok(true);
+                }
                 let (x, y) = (self.boxed(o), self.boxed(v));
                 match self.lit_rows.get(&x) {
                     Some(&lid) if attrs == INIT_ATTR_ENUMERATE => {
