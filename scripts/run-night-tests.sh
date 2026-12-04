@@ -43,13 +43,36 @@ while IFS= read -r -d '' t; do
     skipped=$((skipped + 1))
     continue
   fi
-  if out=$("$build/bin/inproc-shell.sh" "$t" 2>&1); then
-    pass=$((pass + 1))
+  # Directives on leading `// |night-test| key=value` lines: setpref=NAME=VALUE
+  # is passed to the shell as --setpref; mir-lacks=TEXT fails the file when
+  # the AOT lane's --dump-mir output contains TEXT.
+  args=()
+  lacks=()
+  while IFS= read -r line; do
+    case $line in
+      "// |night-test| setpref="*) args+=("--setpref=${line#*setpref=}") ;;
+      "// |night-test| mir-lacks="*) lacks+=("${line#*mir-lacks=}") ;;
+      "// |night-test|"*) echo "unknown night-test directive in ${t#$here/}: $line" >&2; exit 2 ;;
+      *) break ;;
+    esac
+  done < "$t"
+  if out=$("$build/bin/inproc-shell.sh" ${args[@]+"${args[@]}"} "$t" 2>&1); then
+    ok=1
+    if [ "${#lacks[@]}" -gt 0 ] && [ "${NIGHT_INPROCESS_OFF:-0}" != 1 ]; then
+      mir=$(NIGHT_OPTIONS="--dump-mir" "$build/bin/inproc-shell.sh" ${args[@]+"${args[@]}"} "$t" 2>&1) || true
+      for text in "${lacks[@]}"; do
+        if grep -Fq -- "$text" <<< "$mir"; then
+          echo "FAIL ${t#$here/}: the compiled module still contains $text"
+          ok=0
+        fi
+      done
+    fi
   else
-    fail=$((fail + 1))
+    ok=0
     echo "FAIL ${t#$here/}"
     printf '%s\n' "$out"
   fi
+  if [ "$ok" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
 done < "$tests"
 if [ "$skipped" -gt 0 ]; then
   echo "night tests: $pass passed, $fail failed, $skipped skipped for engine $version"
