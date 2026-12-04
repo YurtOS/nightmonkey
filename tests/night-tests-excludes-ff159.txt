@@ -1,0 +1,6 @@
+# Night tests (tests/jit-test, paths relative to it) that a build for engine ff159
+# cannot pass; scripts/run-night-tests.sh skips them for that build.
+#
+# A 159 shell rejects --setpref=experimental.inline_simple_field_initializers
+# ("Invalid pref name"; 160 accepts it, #53), which night/mir-ctor-init-prop.js sets.
+night/mir-ctor-init-prop.js

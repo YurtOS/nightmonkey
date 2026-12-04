@@ -80,6 +80,66 @@ class NightTestHarnessTests(unittest.TestCase):
                 self.assertNotEqual(other.returncode, 0)
                 self.assertIn("night tests: 1 passed, 1 failed", other.stdout)
 
+    def directive_shell(self, dump):
+        # A wrapper that answers NIGHT_OPTIONS=--dump-mir with `dump`, as the
+        # AOT lane's dump does, and otherwise passes (the JS is not run).
+        wrapper = self.root / "build/bin/inproc-shell.sh"
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && printf \'%s\\n\' "$NIGHT_DUMP"\n'
+            'exit 0\n')
+        wrapper.chmod(0o755)
+        self.env = {"NIGHT_DUMP": dump, "PATH": "/usr/bin:/bin"}
+
+    def run_directives(self, header):
+        (self.root / "tests/jit-test/d.js").write_text(header + "exit 0\n")
+        return subprocess.run(
+            ["bash", str(self.root / "scripts/run-night-tests.sh")],
+            capture_output=True, text=True, check=False, env=self.env,
+        )
+
+    def test_mir_directives(self):
+        self.directive_shell("func @s1 {\n  init_field\n}")
+        ok = self.run_directives(
+            "// |night-test| setpref=a.b=true\n"
+            "// |night-test| mir-has=init_field\n"
+            "// |night-test| mir-lacks=js.rt.initprop\n")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("night tests: 1 passed, 0 failed", ok.stdout)
+        # Each of these must fail, for its own reason.
+        for header, why in (
+            ("// |night-test| mir-lacks=init_field\n", "still contains init_field"),
+            ("// |night-test| mir-has=absent_op\n", "lacks absent_op"),
+        ):
+            with self.subTest(header=header):
+                bad = self.run_directives(header)
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertIn(why, bad.stdout)
+
+    def test_empty_dump_cannot_satisfy_mir_lacks(self):
+        self.directive_shell("")
+        bad = self.run_directives("// |night-test| mir-lacks=js.rt.initprop\n")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("printed no function", bad.stdout)
+
+    def test_failed_dump_run_fails_the_file(self):
+        self.directive_shell("func @s1 {}")
+        wrapper = self.root / "build/bin/inproc-shell.sh"
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && { echo func @s1; exit 3; }\n'
+            "exit 0\n")
+        bad = self.run_directives("// |night-test| mir-lacks=js.rt.initprop\n")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("--dump-mir run failed", bad.stdout)
+
+    def test_unknown_directive_is_a_setup_failure(self):
+        self.directive_shell("func @s1 {}")
+        bad = self.run_directives("// |night-test| mir-lack=x\n")
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("unknown night-test directive", bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
