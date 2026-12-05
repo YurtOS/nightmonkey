@@ -1,10 +1,10 @@
 # The YurtOS/yurt-firefox engine release CI builds against
 # (engine-release.yml). Written by scripts/update-engine-release.sh;
 # checked by scripts/check-engine-release.sh.
-tag=engine-v161.0-3
-manifest=c783a4ef559ecfe1d8107044a223963e1eddc2fa0ea9f2e2ea5a5754a76f163e
-wasm32-wasi=37667970261f9f1c54d205c03adaabd357c911d4e34d6c1bbae539fe97808ab0
-testsrc=c633b5a8df3ae9b24321c8a4dfaedc9f247670d6d12c3427919a704c857dedcb
+tag=engine-v161.0-5
+manifest=2cb0a83c2317d80a086ec998ad851e0573eddef95243e95e69a65d29380bd7dd
+wasm32-wasi=13a9596b825f89aa5dc56063e1d74912662eb393e0ef05ffbf8e3a80c8c120ad
+testsrc=6e6516d639f253da85d1b764b8baaae7149fd1421230b2bec50becae214d870e
 jstests=ac0c597989fedafd895c3feda405101e2a36199f9119766a8c504cd899a1b3b1
 toolchain-clang=4c68f3bcfb69c8ce14da7a89ac2a590fce46e98059397070e266d143d7e2f367
 toolchain-sysroot=9abeedfa59552f68d95c2385b08e9fda74fec477c95cf723fed051065f343d80
