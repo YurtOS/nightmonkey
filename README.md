@@ -219,11 +219,13 @@ on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
 Engine versions: `ff161` (Firefox 161, semantics 3, the default; the
-shipping engine, built and tested by CI against `engine-v161.0-1`; 160's opcode table,
-semantics and value tags; the engine patch queue keeps the shape's
-permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
-inlining of simple field initializers into constructors off, which the
-constructor-layout lowering does not recognise yet (#53);
+shipping engine, built and tested by CI against the release pinned in
+`engine/ENGINE_RELEASE`; 160's opcode table and value tags; the engine patch
+queue keeps the shape's permuted-slots bit in bit 22 there, since 161 took
+bit 21, and leaves 161's inlining of simple field initializers into
+constructors on: the constructor-layout lowering takes its public-name
+`InitProp` defines, while private-name `InitHiddenElem` defines stay generic
+(#53);
 `-DNIGHT_ENGINE_VERSION=ff161`), `ff160` (Firefox 160, semantics 2: 159's opcode table and
 semantics with re-encoded value tags; `--no-default-features --features
 ff160`, `-DNIGHT_ENGINE_VERSION=ff160`; CI runs its Rust tests and Clippy, and

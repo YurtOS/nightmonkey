@@ -90,9 +90,10 @@ fn main() {
         expected = {
             "ff147": ("6d263a46984a467aa1eb3a31b0f27edd25caccdfd853e4479788e914f4922499", 1),
             "ff159": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
-            # 160 and 161 have 159's Opcodes.h.
+            # 160 has 159's Opcodes.h.
             "ff160": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
-            "ff161": ("ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b", 2),
+            # 161's differs only in JSOP_SEMANTICS_VERSION 3.
+            "ff161": ("e309f0ff84a0c36c5b0f65504c611384a894f0c1e50e4958f9cd4d658601efb4", 3),
         }
         for version, (digest, semantics) in expected.items():
             with self.subTest(version=version):
