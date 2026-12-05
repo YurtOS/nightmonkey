@@ -6,10 +6,10 @@
 pub const ENGINE_VERSION: &str = "ff161";
 /// SHA-256 of the Opcodes.h this table was generated from.
 pub const OPCODES_H_SHA256: &str =
-    "ace0a53d231375492c36142be7c64043de38a17b1752ad2dc32644715ea84c0b";
+    "e309f0ff84a0c36c5b0f65504c611384a894f0c1e50e4958f9cd4d658601efb4";
 /// The header's JSOP_SEMANTICS_VERSION: the bytecode semantics the
 /// lowerings for this version were written against.
-pub const JSOP_SEMANTICS_VERSION: u32 = 2;
+pub const JSOP_SEMANTICS_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]

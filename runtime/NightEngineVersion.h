@@ -10,10 +10,13 @@
 // the runtime keys on it.
 //
 //   1: Firefox 147 (ff147).
-//   2: Firefox 159 (ff159), 160 (ff160; the same opcode table and
-//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart)
-//      and 161 (ff161; 160 with the shape's permuted-slots bit moved,
-//      runtime/NightInlineHeap.cpp).
+//   2: Firefox 159 (ff159) and 160 (ff160; the same opcode table and
+//      semantics, different Value tags: NIGHT_ENGINE_FF tells them apart).
+//   3: Firefox 161 (ff161): 160's opcode table and Value tags, with the
+//      shape's permuted-slots bit moved (runtime/NightInlineHeap.cpp), and
+//      the emitter's inlined simple field initializers (InitProp and
+//      InitHiddenElem in a base constructor). Every `>= 2` gate holds.
+//      Details of 2:
 //      159: JSWhyMagic renumbered and JS_GENERATOR_CLOSING
 //      removed; a resumed generator gets [value, resume kind] and handles
 //      throw and return resumptions in bytecode (no CheckResumeKind or
@@ -81,13 +84,15 @@ namespace night {
 // The magic payloads the compiler emits (translate.rs MAGIC_*), and the
 // resume sentinel EnterNightResume stages as `this` (MAGIC_RESUME_THIS):
 // a magic no call passes as `this`.
+static_assert(JSOP_SEMANTICS_VERSION >= 1 && JSOP_SEMANTICS_VERSION <= 3,
+              "unsupported JSOP_SEMANTICS_VERSION: add the engine version (README, Engine versions)");
 #if JSOP_SEMANTICS_VERSION == 1
 static_assert(JS_ELEMENTS_HOLE == 0 && JS_NO_ITER_VALUE == 1 &&
                   JS_GENERATOR_CLOSING == 2 && JS_IS_CONSTRUCTING == 5 &&
                   JS_UNINITIALIZED_LEXICAL == 10,
               "translate.rs MAGIC_* (ff147)");
 inline constexpr JSWhyMagic kNightResumeThisMagic = JS_GENERATOR_CLOSING;
-#elif JSOP_SEMANTICS_VERSION == 2
+#else  // 2 and 3
 static_assert(JS_UNINITIALIZED_LEXICAL == 0 && JS_ELEMENTS_HOLE == 1 &&
                   JS_NO_ITER_VALUE == 2 && JS_IS_CONSTRUCTING == 5 &&
                   JS_ION_BAILOUT == 8,
@@ -95,8 +100,6 @@ static_assert(JS_UNINITIALIZED_LEXICAL == 0 && JS_ELEMENTS_HOLE == 1 &&
 // Only Ion creates JS_ION_BAILOUT, and the wasm32 engine has no Ion; the
 // runtime returns JS_GENERIC_MAGIC as a failure value, so not that.
 inline constexpr JSWhyMagic kNightResumeThisMagic = JS_ION_BAILOUT;
-#else
-#  error "unsupported JSOP_SEMANTICS_VERSION: add the engine version (README, Engine versions)"
 #endif
 
 }  // namespace night

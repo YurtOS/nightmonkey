@@ -218,12 +218,14 @@ changes. CMake passes it to the C++ runtime, whose per-version code keys
 on it; `runtime/NightEngineVersion.h` checks it against the engine's and
 checks the value tags and magic payloads the compiler emits.
 
-Engine versions: `ff161` (Firefox 161, semantics 2, the default; the
-shipping engine, built and tested by CI against `engine-v161.0-1`; 160's opcode table,
-semantics and value tags; the engine patch queue keeps the shape's
-permuted-slots bit in bit 22 there, since 161 took bit 21, and keeps 161's
-inlining of simple field initializers into constructors off, which the
-constructor-layout lowering does not recognise yet (#53);
+Engine versions: `ff161` (Firefox 161, semantics 3, the default; the
+shipping engine, built and tested by CI against the release pinned in
+`engine/ENGINE_RELEASE`; 160's opcode table and value tags; the engine patch
+queue keeps the shape's permuted-slots bit in bit 22 there, since 161 took
+bit 21, and leaves 161's inlining of simple field initializers into
+constructors on: the constructor-layout lowering takes its public-name
+`InitProp` defines, while private-name `InitHiddenElem` defines stay generic
+(#53);
 `-DNIGHT_ENGINE_VERSION=ff161`), `ff160` (Firefox 160, semantics 2: 159's opcode table and
 semantics with re-encoded value tags; `--no-default-features --features
 ff160`, `-DNIGHT_ENGINE_VERSION=ff160`; CI runs its Rust tests and Clippy, and
@@ -244,10 +246,11 @@ are declined (159 changed the irregexp bytecode format the translator
 reads), so regexes run in the engine's interpreter.
 
 What is verified for `ff161`: it is the engine CI builds and tests against
-(`engine-v161.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
-their tests and Clippy, and the jit-tests ran in both lanes against it
-(release acceptance: AOT 13616 and interpreter 13810 verified executions, 0
-failures). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
+(the release pinned in `engine/ENGINE_RELEASE`, published by
+YurtOS/yurt-firefox), the Rust crates pass their tests and Clippy, and the
+jit-tests ran in both lanes against it (release acceptance: AOT 13616 and
+interpreter 13810 verified executions, 0 failures; measured on the semantics-2
+engine, not yet re-run for semantics 3). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
 `-ff161.txt`, each adding to the previous) record what those runs showed does
 not apply to this build. Not yet verified: jstests on 161 (there is no
 `jstests-excludes-ff161.txt`) and the nightly and weekly lanes. To check the
