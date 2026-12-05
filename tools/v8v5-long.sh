@@ -49,7 +49,7 @@ if (typeof print === "undefined") var print = night_out;
 if (typeof assertEq !== "function") var assertEq = function (a, b) {
   if (a !== b) throw new Error("assertEq: " + a + " !== " + b);
 };
-// Millisecond phase times, sub-millisecond where the host has performance.now.
+// Phase times in ms to 0.1 ms (performance.now where the host has it).
 var night_now = typeof performance !== "undefined" && typeof performance.now === "function"
   ? function () { return performance.now(); } : Date.now;
 EOF
@@ -84,7 +84,7 @@ EOF
   for (var k = 0; k < 20; k++) s += jsonRegex();
   var t3 = night_now();
   night_out("$1 ok " + s);
-  var ms = function (d) { return Math.round(d); };
+  var ms = function (d) { return d.toFixed(1); };
   night_err("inscript richards=" + ms(t1 - t0) + " deltablue=" + ms(t2 - t1) + " jsonregex=" + ms(t3 - t2));
 })();
 EOF
