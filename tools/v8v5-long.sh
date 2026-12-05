@@ -25,11 +25,13 @@ v8=$src/js/src/jit-test/tests/v8-v5
 for f in check-richards.js check-deltablue.js; do
   [[ -f $v8/$f ]] || { echo "v8v5-long: no $v8/$f" >&2; exit 1; }
 done
-# Each source ends by running its benchmark once; the programs call them.
-grep -qx 'runRichards();' "$v8/check-richards.js" ||
-  { echo "v8v5-long: check-richards.js no longer ends with runRichards();" >&2; exit 1; }
-grep -qx 'deltaBlue();' "$v8/check-deltablue.js" ||
-  { echo "v8v5-long: check-deltablue.js no longer ends with deltaBlue();" >&2; exit 1; }
+# Each source ends by running its benchmark once; the programs leave that
+# last line out and call the benchmark themselves.
+for pair in check-richards.js:'runRichards();' check-deltablue.js:'deltaBlue();'; do
+  f=${pair%%:*} call=${pair#*:}
+  [[ $(tail -n 1 "$v8/$f") == "$call" ]] ||
+    { echo "v8v5-long: $f no longer ends with $call" >&2; exit 1; }
+done
 mkdir -p "$out"
 
 emit() { # <name> <warm: 0|1>
@@ -43,10 +45,16 @@ var night_shell = typeof print === "function" && typeof printErr === "function";
 var night_out = night_shell ? print : function (s) { console.log(s); };
 var night_err = night_shell ? printErr : function (s) { console.error(s); };
 if (typeof print === "undefined") var print = night_out;
-function assertEq(a, b) { if (a !== b) throw new Error("assertEq: " + a + " !== " + b); }
+// The shell's own assertEq is kept; Node gets a stand-in.
+if (typeof assertEq !== "function") var assertEq = function (a, b) {
+  if (a !== b) throw new Error("assertEq: " + a + " !== " + b);
+};
+// Millisecond phase times, sub-millisecond where the host has performance.now.
+var night_now = typeof performance !== "undefined" && typeof performance.now === "function"
+  ? function () { return performance.now(); } : Date.now;
 EOF
-    grep -vx 'runRichards();' "$v8/check-richards.js"
-    grep -vx 'deltaBlue();' "$v8/check-deltablue.js"
+    sed '$d' "$v8/check-richards.js"
+    sed '$d' "$v8/check-deltablue.js"
     cat <<'EOF'
 function jsonRegex() {
   var n = 0;
@@ -67,16 +75,17 @@ EOF
 EOF
     fi
     cat <<EOF
-  var t0 = Date.now();
+  var t0 = night_now();
   for (var i = 0; i < 200; i++) runRichards();
-  var t1 = Date.now();
+  var t1 = night_now();
   for (var j = 0; j < 50; j++) deltaBlue();
-  var t2 = Date.now();
+  var t2 = night_now();
   var s = 0;
   for (var k = 0; k < 20; k++) s += jsonRegex();
-  var t3 = Date.now();
+  var t3 = night_now();
   night_out("$1 ok " + s);
-  night_err("inscript richards=" + (t1 - t0) + " deltablue=" + (t2 - t1) + " jsonregex=" + (t3 - t2));
+  var ms = function (d) { return Math.round(d); };
+  night_err("inscript richards=" + ms(t1 - t0) + " deltablue=" + ms(t2 - t1) + " jsonregex=" + ms(t3 - t2));
 })();
 EOF
   } > "$out/$1.js.tmp"
