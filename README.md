@@ -246,10 +246,11 @@ are declined (159 changed the irregexp bytecode format the translator
 reads), so regexes run in the engine's interpreter.
 
 What is verified for `ff161`: it is the engine CI builds and tests against
-(`engine-v161.0-1`, published by YurtOS/yurt-firefox), the Rust crates pass
-their tests and Clippy, and the jit-tests ran in both lanes against it
-(release acceptance: AOT 13616 and interpreter 13810 verified executions, 0
-failures). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
+(the release pinned in `engine/ENGINE_RELEASE`, published by
+YurtOS/yurt-firefox), the Rust crates pass their tests and Clippy, and the
+jit-tests ran in both lanes against it (release acceptance: AOT 13616 and
+interpreter 13810 verified executions, 0 failures; measured on the semantics-2
+engine, not yet re-run for semantics 3). The versioned exclude lists (`tests/*-ff159.txt`, `-ff160.txt`,
 `-ff161.txt`, each adding to the previous) record what those runs showed does
 not apply to this build. Not yet verified: jstests on 161 (there is no
 `jstests-excludes-ff161.txt`) and the nightly and weekly lanes. To check the
