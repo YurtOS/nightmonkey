@@ -13,7 +13,7 @@
 #include <stdlib.h>  // malloc, free
 #include <string.h>  // memcpy
 
-#include <algorithm>  // std::equal
+#include <algorithm>  // std::equal, std::lexicographical_compare, std::sort
 
 #include "runtime/NightEnv.h"           // NightEnvDesc, NightEnvDescHeaderWords
 #include "runtime/NightRegistration.h"  // NightAotAbiVersion
@@ -204,21 +204,142 @@ class NightLayoutBlock {
   bool accepted_ = false;
 };
 
-// Stub: copies the bytes and accepts every table (today's install does).
+// The wire (compiler/src/wasm/mod.rs, serialize_layout_table): `u32 flags,
+// u32 rowCount`, then per row `u32 nfields`, `nfields` x `u32 atomId`,
+// `u32 bound`, `nfields` x `u32 claim`. The checks, in this order, each with
+// its own reason; every count is checked before arithmetic that uses it:
+//   1. an 8-byte header;
+//   2. rowCount < LayoutKey::LIMIT (0x7FFF), before anything is sized by it;
+//   3. per row, in wire order: the nfields word is present; nfields <= 16
+//      (before the row's extent 4 * (2 * nfields + 1) is formed, which wraps
+//      on wasm32 for large nfields); the rest of the row is present; every
+//      atom id < atomCount;
+//   4. no bytes remain;
+//   5. 8 * rowCount == cells.len (one [bound, own bound] cell per row);
+//   6. cells.base is 8-aligned;
+//   7. each bound is 16 + 8 * the longest row it is a prefix of (itself
+//      included), recomputed by sorting the rows and one stack pass.
+// Only then is the block allocated and the words copied (8). The only other
+// allocation is the temporary row index, sized by the checked rowCount.
 template <typename OnCompare>
 const char* NightParseLayoutTable(NightRange layout, NightRange cells,
                                   uint32_t atomCount, NightLayoutBlock* out,
                                   OnCompare&& onCompare) {
-  (void)cells;
-  (void)atomCount;
-  (void)onCompare;
-  uint32_t nwords = (layout.len + 3) / 4;
-  auto* words = static_cast<uint32_t*>(malloc(nwords ? nwords * 4 : 4));
+  const uint8_t* in = LinMem<const uint8_t>(layout.base);
+  auto word = [in](uint32_t off) {
+    uint32_t v;
+    memcpy(&v, in + off, sizeof(v));
+    return v;
+  };
+  // A checked row's atom ids, copied out (the input need not be aligned).
+  auto fieldsOf = [&](uint32_t off, uint32_t (&f)[16]) {
+    uint32_t n = word(off);
+    memcpy(f, in + off + 4, 4 * size_t(n));
+    return n;
+  };
+
+  if (layout.len < 8) {
+    return "layout table has no header";
+  }
+  uint32_t rowCount = word(4);
+  if (rowCount >= 0x7FFF) {
+    return "row count out of range";
+  }
+  // Row offsets, then the bound pass's stack of (offset, longest extension).
+  struct Index {
+    uint32_t* p;
+    ~Index() { free(p); }
+  } index{static_cast<uint32_t*>(malloc(3 * 4 * size_t(rowCount) + 4))};
+  if (!index.p) {
+    return "out of memory";
+  }
+
+  uint32_t pos = 8;
+  for (uint32_t i = 0; i < rowCount; i++) {
+    uint32_t remaining = layout.len - pos;
+    if (remaining < 4) {
+      return "partial row";
+    }
+    uint32_t nfields = word(pos);
+    if (nfields > 16) {
+      return "row has more than 16 fields";
+    }
+    uint32_t rest = 4 * (2 * nfields + 1);
+    if (remaining - 4 < rest) {
+      return "partial row";
+    }
+    for (uint32_t j = 0; j < nfields; j++) {
+      if (word(pos + 4 + 4 * j) >= atomCount) {
+        return "atom id out of range";
+      }
+    }
+    index.p[i] = pos;
+    pos += 4 + rest;
+  }
+  if (pos != layout.len) {
+    return "trailing bytes";
+  }
+  if (uint64_t(8) * rowCount != cells.len) {
+    return "cells length does not match the row count";
+  }
+  if (cells.base % 8 != 0) {
+    return "cells not aligned";
+  }
+
+  // Sorted by fields, a row's extensions follow it directly (a prefix sorts
+  // before its extensions). The stack holds the open prefixes of the current
+  // row; a popped row's longest extension passes to the new top, so each row
+  // is pushed and popped once even when many rows are identical.
+  uint32_t* order = index.p;
+  std::sort(order, order + rowCount, [&](uint32_t a, uint32_t b) {
+    onCompare();
+    uint32_t fa[16], fb[16];
+    uint32_t na = fieldsOf(a, fa);
+    uint32_t nb = fieldsOf(b, fb);
+    return std::lexicographical_compare(fa, fa + na, fb, fb + nb);
+  });
+  uint32_t* stackOff = index.p + rowCount;
+  uint32_t* stackMax = index.p + 2 * size_t(rowCount);
+  uint32_t depth = 0;
+  auto popBoundOk = [&]() {
+    depth--;
+    uint32_t off = stackOff[depth];
+    uint32_t max = stackMax[depth];
+    if (depth) {
+      stackMax[depth - 1] = std::max(stackMax[depth - 1], max);
+    }
+    return word(off + 4 + 4 * word(off)) == 16 + 8 * max;
+  };
+  for (uint32_t i = 0; i < rowCount; i++) {
+    uint32_t cur[16];
+    uint32_t ncur = fieldsOf(order[i], cur);
+    while (depth) {
+      onCompare();
+      uint32_t top[16];
+      uint32_t ntop = fieldsOf(stackOff[depth - 1], top);
+      if (LayoutRowIsPrefix(top, ntop, cur, ncur)) {
+        break;
+      }
+      if (!popBoundOk()) {
+        return "wrong bound";
+      }
+    }
+    stackOff[depth] = order[i];
+    stackMax[depth] = ncur;
+    depth++;
+  }
+  while (depth) {
+    if (!popBoundOk()) {
+      return "wrong bound";
+    }
+  }
+
+  auto* words = static_cast<uint32_t*>(malloc(layout.len));
   if (!words) {
     return "out of memory";
   }
-  memcpy(words, LinMem<const uint8_t>(layout.base), layout.len);
-  out->adopt(NightLayoutParseKey(), words, nwords);
+  memcpy(words, in, layout.len);
+  out->adopt(NightLayoutParseKey(), words, layout.len / 4);
   return nullptr;
 }
 
