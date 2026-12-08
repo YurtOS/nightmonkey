@@ -355,33 +355,76 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
   return nullptr;
 }
 
-// Stub: no write is checked yet.
+// Pure; the last step of NightAcceptLayout. The two writes H controls, the
+// cells first, then the string-literal destination: each must end at or
+// below 2^32 (install forms its addresses in 32 bits, so a range that
+// crosses it would be checked as one interval and written as another), and
+// overlap none of the five input tables, extraProtected and the block. An
+// empty range is no write.
 inline const char* NightCheckWrites(const NightEnvDesc& env,
                                     NightRange extraProtected, NightRange cells,
                                     NightRange extraWrite, NightRange block) {
-  (void)env;
-  (void)extraProtected;
-  (void)cells;
-  (void)extraWrite;
-  (void)block;
-  return nullptr;
+  const NightRange tables[] = {
+      {env.atomPtr, env.atomLen},   {env.gbindPtr, env.gbindLen},
+      {env.layoutPtr, env.layoutLen}, {env.fusePtr, env.fuseLen},
+      {env.regexPtr, env.regexLen}};
+  auto check = [&](NightRange w, const char* wraps, const char* table,
+                   const char* desc, const char* blk) -> const char* {
+    if (!w.len) {
+      return nullptr;
+    }
+    if (w.end() > (uint64_t(1) << 32)) {
+      return wraps;
+    }
+    for (NightRange t : tables) {
+      if (NightRangesOverlap(w, t)) {
+        return table;
+      }
+    }
+    if (NightRangesOverlap(w, extraProtected)) {
+      return desc;
+    }
+    return NightRangesOverlap(w, block) ? blk : nullptr;
+  };
+  if (const char* why = check(cells, "cells range wraps",
+                              "cells overlap an input table",
+                              "cells overlap the descriptor",
+                              "cells overlap the layout block")) {
+    return why;
+  }
+  return check(extraWrite, "string-literal range wraps",
+               "string-literal destination overlaps an input table",
+               "string-literal destination overlaps the descriptor",
+               "string-literal destination overlaps the layout block");
 }
 
-// Stub: resets *out, counts the atoms, parses, accepts. No input range check.
+// The one pre-install sequence, for both entry paths: the input ranges, the
+// atom count, the parse, then the writes. extraProtected: a further range no
+// write may touch (in-process: the descriptor). extraWrite: the
+// string-literal destination, when there is one. Pure: writes nothing but
+// *out, which it resets first and marks accepted only when every check
+// passed.
 inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
                                      NightRange extraProtected,
                                      NightRange extraWrite,
                                      NightLayoutBlock* out) {
-  (void)memBytes;
   *out = NightLayoutBlock();
+  NightRange layout{env.layoutPtr, env.layoutLen};
+  if (!NightInputRangeOk(layout, memBytes)) {
+    return "layout input out of range";
+  }
+  if (!NightInputRangeOk({env.atomPtr, env.atomLen}, memBytes)) {
+    return "atom input out of range";
+  }
   uint32_t atomCount = NightCountAtoms(env.atomPtr, env.atomLen);
   NightRange cells{env.layoutCellsPtr, env.layoutCellsLen};
-  if (const char* why = NightParseLayoutTable({env.layoutPtr, env.layoutLen},
-                                              cells, atomCount, out)) {
+  if (const char* why = NightParseLayoutTable(layout, cells, atomCount, out)) {
     return why;
   }
-  if (const char* why = NightCheckWrites(env, extraProtected, cells, extraWrite,
-                                         out->range())) {
+  // Install writes no cell when layoutCellsPtr is 0.
+  if (const char* why = NightCheckWrites(
+          env, extraProtected, env.layoutCellsPtr ? cells : NightRange{},
+          extraWrite, out->range())) {
     *out = NightLayoutBlock();
     return why;
   }
