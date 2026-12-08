@@ -132,6 +132,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 scripts/test-inproc-warmup.py build
 
+      - name: Layout table unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/test-layout-table.py build
+
       - name: Local regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 65
