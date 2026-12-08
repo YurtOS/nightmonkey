@@ -11,10 +11,12 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "runtime/NightLayoutTable.h"
@@ -535,6 +537,332 @@ void parse_work_bound() {
   }
 }
 
+// --- NightCheckWrites and NightAcceptLayout --------------------------------------
+
+// Input tables placed in the test's own memory, 8-aligned, in placement order.
+struct Arena {
+  alignas(8) uint8_t buf[2048];
+  uint32_t used = 0;
+  NightRange put(const Bytes& t) {
+    used = (used + 7) & ~7u;
+    if (used + t.len() > sizeof(buf)) {
+      printf("arena overflow\n");
+      abort();
+    }
+    memcpy(buf + used, t.b.data(), t.len());
+    NightRange r{Addr(buf + used), t.len()};
+    used += t.len();
+    return r;
+  }
+};
+
+Bytes GoodAtoms() {
+  Bytes t;
+  t.u32(3).atom("a").atom("b").atom("c");
+  return t;
+}
+// Rows [0, 1] and [2]: 2 rows, 16 bytes of cells.
+Bytes GoodLayout() { return Table{{{{0, 1}}, {{2}}}}.bytes(); }
+// A real two-binding global-binding table: count, then per binding the name
+// (u32 length, u16 chars) and a u32 prediction.
+Bytes TwoBindings() {
+  Bytes t;
+  t.u32(2).atom("alpha").u32(0).atom("beta").u32(0);
+  return t;
+}
+
+uint32_t AlignUp8(uint32_t a) { return (a + 7) & ~7u; }
+
+// One NightEnvDesc over an arena. The table placed last is the layout, or
+// the atoms with atomsLast, so a memBytes at its end covers every input.
+struct Fixture {
+  Arena a;
+  NightEnvDesc env;
+  NightRange atoms, gbind, layout, cells;
+  explicit Fixture(bool atomsLast = false, Bytes layoutBytes = GoodLayout(),
+                   Bytes atomBytes = GoodAtoms()) {
+    gbind = a.put(TwoBindings());
+    Bytes fuse;
+    fuse.u32(0).u32(0);
+    Bytes regex;
+    regex.u32(0).u32(0);
+    NightRange f = a.put(fuse);
+    NightRange r = a.put(regex);
+    Bytes cellBytes;
+    cellBytes.u32(0).u32(0).u32(0).u32(0);
+    cells = a.put(cellBytes);
+    if (atomsLast) {
+      layout = a.put(layoutBytes);
+      atoms = a.put(atomBytes);
+    } else {
+      atoms = a.put(atomBytes);
+      layout = a.put(layoutBytes);
+    }
+    env.atomPtr = atoms.base;
+    env.atomLen = atoms.len;
+    env.gbindPtr = gbind.base;
+    env.gbindLen = gbind.len;
+    env.layoutPtr = layout.base;
+    env.layoutLen = layout.len;
+    env.fusePtr = f.base;
+    env.fuseLen = f.len;
+    env.regexPtr = r.base;
+    env.regexLen = r.len;
+    env.layoutCellsPtr = cells.base;
+    env.layoutCellsLen = cells.len;
+  }
+  const char* accept(NightLayoutBlock* out, uint64_t mem = k4GiB,
+                     NightRange extraProtected = {}, NightRange extraWrite = {}) {
+    return NightAcceptLayout(env, mem, extraProtected, extraWrite, out);
+  }
+};
+
+// After a failed call the block is neither accepted nor holding words.
+void ExpectRejectedBlock(const NightLayoutBlock& b, const char* got,
+                         const char* want, int line) {
+  if (b.accepted()) {
+    if (!gCaseFailed) {
+      printf("FAIL %s: block still accepted after a failed call (line %d)\n",
+             gCaseName, line);
+    }
+    gCaseFailed = true;
+    return;
+  }
+  ExpectReason(got, want, line);
+  CHECK(b.range().len == 0);
+}
+#define EXPECT_REJECTED_BLOCK(b, got, want) \
+  ExpectRejectedBlock((b), (got), (want), __LINE__)
+
+void accept_layout_input_range() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b, f.layout.end() - 1), "layout input out of range");
+  EXPECT_ACCEPTED(f.accept(&b, f.layout.end()));
+}
+void accept_atom_input_range() {
+  Fixture f(true);
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b, f.atoms.end() - 1), "atom input out of range");
+  EXPECT_ACCEPTED(f.accept(&b, f.atoms.end()));
+}
+void accept_order_layout_range_before_parse() {
+  Bytes layout = GoodLayout();
+  layout.u32(0);  // trailing bytes
+  Fixture f(false, layout);
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b, f.layout.end() - 1), "layout input out of range");
+}
+void accept_order_atom_range_before_parse() {
+  Bytes layout = GoodLayout();
+  layout.u32(0);  // trailing bytes
+  Fixture f(true, layout);
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b, f.atoms.end() - 1), "atom input out of range");
+}
+void accept_atom_after_oversized_rejected() {
+  // The header counts 3 atoms; the second's length is 0x8000'0001, so only
+  // atom 0 decodes, and the row naming atom 1 is out of range.
+  Bytes atoms;
+  atoms.u32(3).atom("a").u32(0x8000'0001).u32(0).u32(0);
+  Fixture f(false, Table{{{{1}}}}.bytes(), atoms);
+  f.env.layoutCellsLen = 8;
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b), "atom id out of range");
+}
+
+void writes_wrap() {
+  NightEnvDesc env;
+  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFF0, 16}, {}, {}) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {}, {}),
+                "cells range wraps");
+  CHECK(NightCheckWrites(env, {}, {}, {0xFFFF'FFF0, 16}, {}) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0xFFFF'FFF8, 16}, {}),
+                "string-literal range wraps");
+}
+void writes_each_table() {
+  uint32_t NightEnvDesc::* ptrs[] = {
+      &NightEnvDesc::atomPtr, &NightEnvDesc::gbindPtr, &NightEnvDesc::layoutPtr,
+      &NightEnvDesc::fusePtr, &NightEnvDesc::regexPtr};
+  uint32_t NightEnvDesc::* lens[] = {
+      &NightEnvDesc::atomLen, &NightEnvDesc::gbindLen, &NightEnvDesc::layoutLen,
+      &NightEnvDesc::fuseLen, &NightEnvDesc::regexLen};
+  for (int i = 0; i < 5; i++) {
+    NightEnvDesc env;
+    env.*ptrs[i] = 0x1000;
+    env.*lens[i] = 0x100;
+    // Sharing one byte, the table's last.
+    EXPECT_REASON(NightCheckWrites(env, {}, {0x10FF, 8}, {}, {}),
+                  "cells overlap an input table");
+    EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x10FF, 8}, {}),
+                  "string-literal destination overlaps an input table");
+    CHECK(NightCheckWrites(env, {}, {0x1100, 8}, {0x0FF8, 8}, {}) == nullptr);
+  }
+}
+// The isolated proof of the gbind protection: only gbind is set, no
+// descriptor or block range is passed, and the cells lie inside the binding
+// data past the count word.
+void writes_gbind_isolated() {
+  Arena a;
+  NightRange g = a.put(TwoBindings());
+  NightEnvDesc env;
+  env.gbindPtr = g.base;
+  env.gbindLen = g.len;
+  NightRange cells{AlignUp8(g.base + 4), 8};
+  CHECK(cells.end() <= g.end());
+  EXPECT_REASON(NightCheckWrites(env, {}, cells, {}, {}),
+                "cells overlap an input table");
+}
+void writes_descriptor() {
+  NightEnvDesc env;
+  env.atomPtr = 0x8000;
+  env.atomLen = 0x10;
+  NightRange desc{0x2000, 0x100};
+  EXPECT_REASON(NightCheckWrites(env, desc, {0x2010, 8}, {}, {}),
+                "cells overlap the descriptor");
+  EXPECT_REASON(NightCheckWrites(env, desc, {}, {0x2010, 8}, {}),
+                "string-literal destination overlaps the descriptor");
+}
+void writes_block_cells() {
+  NightEnvDesc env;
+  NightRange block{0x3000, 0x40};
+  const char* want = "cells overlap the layout block";
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x3010, 8}, {}, block), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x2FF9, 8}, {}, block), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x303F, 8}, {}, block), want);
+  CHECK(NightCheckWrites(env, {}, {0x2FF8, 8}, {}, block) == nullptr);
+  CHECK(NightCheckWrites(env, {}, {0x3040, 8}, {}, block) == nullptr);
+}
+void writes_block_extra() {
+  NightEnvDesc env;
+  NightRange block{0x3000, 0x40};
+  const char* want = "string-literal destination overlaps the layout block";
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x3010, 8}, block), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x2FF9, 8}, block), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x303F, 8}, block), want);
+  CHECK(NightCheckWrites(env, {}, {}, {0x2FF8, 8}, block) == nullptr);
+  CHECK(NightCheckWrites(env, {}, {}, {0x3040, 8}, block) == nullptr);
+}
+void writes_order_cells_first() {
+  NightEnvDesc env;
+  env.fusePtr = 0x1000;
+  env.fuseLen = 0x10;
+  NightRange block{0x3000, 0x40};
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x1008, 8}, {0xFFFF'FFF8, 16}, block),
+                "cells overlap an input table");
+  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {0x3000, 8}, block),
+                "cells range wraps");
+}
+void writes_empty_ranges_never_reject() {
+  NightEnvDesc env;
+  env.regexPtr = 0x1004;  // a zero-length table inside the cells
+  NightRange block{0x3000, 0x40};
+  CHECK(NightCheckWrites(env, {}, {0x1000, 16}, {}, block) == nullptr);
+  CHECK(NightCheckWrites(env, {0x3000, 0x40}, {0x3010, 0}, {0x3010, 0}, block) ==
+        nullptr);
+  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFFF, 0}, {0xFFFF'FFFF, 0}, block) ==
+        nullptr);
+  // The two writes are not compared with each other.
+  CHECK(NightCheckWrites(env, {}, {0x5000, 16}, {0x5008, 8}, block) == nullptr);
+}
+void writes_live_block() {
+  Bytes t = GoodLayout();
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(
+      NightParseLayoutTable({t.base(), t.len()}, {kCells, 16}, kAtoms, &b));
+  NightRange r = b.range();
+  CHECK(r.len == t.len() && r.base >= 8);
+  NightEnvDesc env;
+  EXPECT_REASON(NightCheckWrites(env, {}, {r.base, 8}, {}, r),
+                "cells overlap the layout block");
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {r.base + r.len - 1, 8}, r),
+                "string-literal destination overlaps the layout block");
+  CHECK(NightCheckWrites(env, {}, {r.base - 8, 8}, {r.base + r.len, 8}, r) ==
+        nullptr);
+}
+
+void accept_cells_on_gbind_rejected() {
+  Fixture f;
+  f.env.layoutCellsPtr = AlignUp8(f.gbind.base + 4);
+  CHECK(f.env.layoutCellsPtr + f.env.layoutCellsLen <= f.gbind.end());
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b), "cells overlap an input table");
+}
+void accept_cells_on_layout_rejected() {
+  Fixture f;
+  f.env.layoutCellsPtr = AlignUp8(f.layout.base);
+  CHECK(f.env.layoutCellsPtr + f.env.layoutCellsLen <= f.layout.end());
+  NightLayoutBlock b;
+  EXPECT_REASON(f.accept(&b), "cells overlap an input table");
+}
+void accept_null_cells_with_rows() {
+  // Install writes no cell then, so there is no write range to check.
+  Fixture f;
+  f.env.layoutCellsPtr = 0;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  CHECK(b.accepted());
+}
+
+void accept_marks_block_accepted() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  CHECK(b.accepted());
+  CHECK(b.rowCount() == 2);
+  CHECK(b.range().len == f.layout.len);
+}
+void accept_reuse_parser_failure() {
+  Fixture good;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(good.accept(&b));
+  Bytes layout = GoodLayout();
+  layout.u32(0);
+  Fixture bad(false, layout);
+  EXPECT_REJECTED_BLOCK(b, bad.accept(&b), "trailing bytes");
+}
+void accept_reuse_first_check_failure() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  EXPECT_REJECTED_BLOCK(b, f.accept(&b, f.layout.end() - 1),
+                        "layout input out of range");
+}
+void accept_reuse_last_check_failure() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  f.env.layoutCellsPtr = AlignUp8(f.layout.base);
+  EXPECT_REJECTED_BLOCK(b, f.accept(&b), "cells overlap an input table");
+}
+void block_move_construct() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  NightRange r = b.range();
+  NightLayoutBlock c(std::move(b));
+  CHECK(c.accepted());
+  CHECK(c.range().base == r.base && c.range().len == r.len);
+  CHECK(!b.accepted());
+  CHECK(b.range().base == 0 && b.range().len == 0);
+}
+// The target's old block is freed by the move assignment; a test cannot see
+// that (checked by reading operator=).
+void block_move_assign() {
+  Fixture f;
+  NightLayoutBlock b;
+  NightLayoutBlock t;
+  EXPECT_ACCEPTED(f.accept(&b));
+  EXPECT_ACCEPTED(f.accept(&t));
+  NightRange r = b.range();
+  CHECK(t.range().base != r.base);
+  t = std::move(b);
+  CHECK(t.accepted());
+  CHECK(t.range().base == r.base && t.range().len == r.len);
+  CHECK(!b.accepted());
+  CHECK(b.range().len == 0);
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -591,6 +919,29 @@ const Case kCases[] = {
     CASE(parse_rejects_order_row_before_trailing),
     CASE(parse_rejects_order_atom_before_cells),
     CASE(parse_work_bound),
+    CASE(accept_layout_input_range),
+    CASE(accept_atom_input_range),
+    CASE(accept_order_layout_range_before_parse),
+    CASE(accept_order_atom_range_before_parse),
+    CASE(accept_atom_after_oversized_rejected),
+    CASE(writes_wrap),
+    CASE(writes_each_table),
+    CASE(writes_gbind_isolated),
+    CASE(writes_descriptor),
+    CASE(writes_block_cells),
+    CASE(writes_block_extra),
+    CASE(writes_order_cells_first),
+    CASE(writes_empty_ranges_never_reject),
+    CASE(writes_live_block),
+    CASE(accept_cells_on_gbind_rejected),
+    CASE(accept_cells_on_layout_rejected),
+    CASE(accept_null_cells_with_rows),
+    CASE(accept_marks_block_accepted),
+    CASE(accept_reuse_parser_failure),
+    CASE(accept_reuse_first_check_failure),
+    CASE(accept_reuse_last_check_failure),
+    CASE(block_move_construct),
+    CASE(block_move_assign),
 };
 #undef CASE
 

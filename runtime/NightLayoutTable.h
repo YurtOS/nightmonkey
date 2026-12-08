@@ -109,6 +109,13 @@ inline uint32_t NightCountAtoms(uint32_t base, uint32_t len) {
 
 class NightLayoutBlock;
 
+// The one pre-install sequence; it alone marks a block accepted. See the
+// definition.
+inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
+                                     NightRange extraProtected,
+                                     NightRange extraWrite,
+                                     NightLayoutBlock* out);
+
 // The comparison counter's default: nothing.
 struct NightNoOp {
   void operator()() const {}
@@ -199,6 +206,11 @@ class NightLayoutBlock {
   }
 
  private:
+  friend const char* NightAcceptLayout(const NightEnvDesc&, uint64_t,
+                                       NightRange, NightRange,
+                                       NightLayoutBlock*);
+  void setAccepted() { accepted_ = true; }
+
   uint32_t* words_ = nullptr;
   uint32_t nwords_ = 0;
   bool accepted_ = false;
@@ -340,6 +352,40 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
   }
   memcpy(words, in, layout.len);
   out->adopt(NightLayoutParseKey(), words, layout.len / 4);
+  return nullptr;
+}
+
+// Stub: no write is checked yet.
+inline const char* NightCheckWrites(const NightEnvDesc& env,
+                                    NightRange extraProtected, NightRange cells,
+                                    NightRange extraWrite, NightRange block) {
+  (void)env;
+  (void)extraProtected;
+  (void)cells;
+  (void)extraWrite;
+  (void)block;
+  return nullptr;
+}
+
+// Stub: resets *out, counts the atoms, parses, accepts. No input range check.
+inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
+                                     NightRange extraProtected,
+                                     NightRange extraWrite,
+                                     NightLayoutBlock* out) {
+  (void)memBytes;
+  *out = NightLayoutBlock();
+  uint32_t atomCount = NightCountAtoms(env.atomPtr, env.atomLen);
+  NightRange cells{env.layoutCellsPtr, env.layoutCellsLen};
+  if (const char* why = NightParseLayoutTable({env.layoutPtr, env.layoutLen},
+                                              cells, atomCount, out)) {
+    return why;
+  }
+  if (const char* why = NightCheckWrites(env, extraProtected, cells, extraWrite,
+                                         out->range())) {
+    *out = NightLayoutBlock();
+    return why;
+  }
+  out->setAccepted();
   return nullptr;
 }
 
