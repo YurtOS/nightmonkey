@@ -503,8 +503,8 @@ test case.
     accepted block (source not accepted and empty, target accepted with the same range);
     move **assignment** onto a target that already owns a different block (a test cannot
     observe that the old block was freed: that is verified by reading the move-assignment
-    operator, and said so in the PR; the observable part is: the target's old
-    block is freed, the target is accepted with the source's range, the source is not)).
+    operator, and said so in the PR; the observable part is that the target is accepted
+    with the source's range and the source is not).
   - Red output, exactly: the two input-range cases `expected "layout input out of range",
     got accepted` (and the atom one); the two order cases `expected "... out of range",
     got "trailing bytes"` (the stub parses first); the atom-id case is **green** (the
