@@ -1625,7 +1625,10 @@ static JSContext* gNightEnvContext = nullptr;
 JSContext* night_runtime_env_context() { return gNightEnvContext; }
 
 bool night_runtime_install_env(JSContext* cx,
-                               const js::night::NightEnvDesc& env) {
+                               const js::night::NightEnvDesc& env,
+                               js::night::NightLayoutBlock&& tableIn) {
+  MOZ_RELEASE_ASSERT(tableIn.accepted(), "layout table not accepted");
+  js::night::NightLayoutBlock table = std::move(tableIn);
   // Also reached by a second call after a failed install: that left partial
   // state (the GC slice callback, the atoms, the regions), so it is final.
   MOZ_RELEASE_ASSERT(!gNightEnvContext,
@@ -1723,39 +1726,30 @@ bool night_runtime_install_env(JSContext* cx,
   // Likely this-layout table: u32 count, then per layout u32 nfields +
   // nfields x u32 atomId (predicted slot == position).
   {
-    ByteReader br(env.layoutPtr, env.layoutLen);
-    if (env.layoutLen >= 8) {
-      // Flags: bit 8, the field claims may keep TYPES (the any-type
-      // meaning of the MIR and baseline tiers).
-      RtLayouts(cx).anyTypes = (br.u32() & 0x100) != 0;
-      uint32_t count = br.u32();
-      for (uint32_t i = 0; i < count && br.p + 4 <= br.end; i++) {
-        uint32_t nf = br.u32();
-        std::vector<uint32_t> fields;
-        for (uint32_t j = 0; j < nf && br.p + 4 <= br.end; j++) {
-          fields.push_back(br.u32());
-        }
-        // The per-layout add-check bound (byte-offset form): fill the
-        // static bound table (read by the compiled unknown-receiver add
-        // arms) and keep the slot-index form for the engine hook's fast
-        // path.
-        uint32_t bound = br.p + 4 <= br.end ? br.u32() : 0;
-        if (RtEnv(cx).layoutCellsPtr) {
-          *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i) = bound;
-          // The row's second word: the layout's OWN byte bound, for the
-          // add checks' clear-vs-advance-ineligible split.
-          *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i + 4) =
-              16 + 8 * uint32_t(fields.size());
-        }
-        RtLayouts(cx).extLen.push_back(bound >= 16 ? (bound - 16) / 8
-                                              : uint32_t(fields.size()));
-        std::vector<uint32_t> claims;
-        for (uint32_t j = 0; j < nf && br.p + 4 <= br.end; j++) {
-          claims.push_back(br.u32());
-        }
-        RtLayouts(cx).claims.push_back(std::move(claims));
-        RtLayouts(cx).rows.push_back(std::move(fields));
+    // The accepted table (NightAcceptLayout): every row is complete and
+    // every bound is 16 + 8 * its clump's longest row.
+    // Flags: bit 8, the field claims may keep TYPES (the any-type
+    // meaning of the MIR and baseline tiers).
+    RtLayouts(cx).anyTypes = (table.flags() & 0x100) != 0;
+    js::night::NightLayoutBlock::Cursor rows = table.cursor();
+    for (uint32_t i = 0; i < table.rowCount(); i++) {
+      js::night::NightLayoutBlock::Row row = rows.next();
+      std::vector<uint32_t> fields(row.fields, row.fields + row.nfields);
+      // The per-layout add-check bound (byte-offset form): fill the
+      // static bound table (read by the compiled unknown-receiver add
+      // arms) and keep the slot-index form for the engine hook's fast
+      // path.
+      uint32_t bound = row.bound;
+      if (RtEnv(cx).layoutCellsPtr) {
+        *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i) = bound;
+        // The row's second word: the layout's OWN byte bound, for the
+        // add checks' clear-vs-advance-ineligible split.
+        *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i + 4) =
+            16 + 8 * uint32_t(fields.size());
       }
+      RtLayouts(cx).extLen.push_back((bound - 16) / 8);
+      RtLayouts(cx).claims.emplace_back(row.claims, row.claims + row.nfields);
+      RtLayouts(cx).rows.push_back(std::move(fields));
     }
   }
   JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));

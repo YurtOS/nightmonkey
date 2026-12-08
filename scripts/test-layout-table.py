@@ -11,7 +11,7 @@ import sys
 
 # The number of cases in tests/runtime/layout_table_test.cpp. A build that
 # silently drops cases fails here.
-EXPECTED = 72
+EXPECTED = 84
 
 
 def main():

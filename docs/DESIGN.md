@@ -21,7 +21,11 @@ environment per process.
 Most AOT runtime state is process-global. Installing a second environment, or
 activating NightMonkey in a second context, is a release assertion failure
 (`night_runtime_install_env`, `JS::NightActivate`); so is installing again after
-a failed install, which leaves partial state. The rest are embedding
+a failed install, which leaves partial state. Before install, both flows hand
+the serialized layout table to `NightAcceptLayout` (`runtime/NightLayoutTable.h`),
+which checks it and the writes install makes; a rejected table is a clean
+in-process failure before the module is mounted, and fatal at snapshot
+activation. The rest are embedding
 assumptions, not enforced API properties. The module-wide BigInt optimization
 also assumes values cannot enter from source or an embedder outside the
 captured program. Until enforced or removed, these are part of the trusted
@@ -45,8 +49,10 @@ Two deployment modes use the same analysis and translator.
 4. The host `nightmonkey` tool reads the registration block and snapshot,
    constructs `Source`, runs analysis, appends compiled functions, lays out AOT
    data, and patches function indices and object stamps.
-5. On resume, `JS::NightActivate` installs the environment and enables AOT
-   dispatch.
+5. On resume, `JS::NightActivate` checks the layout table
+   (`NightAcceptLayout`; a rejected table aborts with
+   `night: layout table rejected: <reason>`), installs the environment and
+   enables AOT dispatch.
 
 ### In-process flow
 

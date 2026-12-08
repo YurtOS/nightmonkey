@@ -17,6 +17,7 @@
 #include "runtime/Night.h"
 #include "runtime/NightContext.h"
 #include "runtime/NightEnv.h"
+#include "runtime/NightLayoutTable.h"  // NightAcceptLayout
 #include "runtime/NightStack.h"
 #include "vm/ArrayObject.h"
 #include "vm/JSContext.h"
@@ -420,7 +421,15 @@ JS_PUBLIC_API bool JS::NightActivate(JSContext* cx) {
   static_assert(sizeof(env) == sizeof(gNightRegistration.regionTable),
                 "regionTable mirrors NightEnvDesc");
   memcpy(&env, gNightRegistration.regionTable, sizeof(env));
-  if (!night_runtime_install_env(cx, env)) {
+  // The image's tables are checked before install reads or writes anything;
+  // a rejected table is a broken image, so the activation is fatal.
+  js::night::NightLayoutBlock table;
+  if (const char* why = js::night::NightAcceptLayout(
+          env, js::night::NightLinearMemoryBytes(), {}, {}, &table)) {
+    fprintf(stderr, "night: layout table rejected: %s\n", why);
+    abort();
+  }
+  if (!night_runtime_install_env(cx, env, std::move(table))) {
     return false;
   }
   // Interpreted scripts (declined bodies, generators, eval) write globals

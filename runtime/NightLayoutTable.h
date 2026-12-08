@@ -434,13 +434,14 @@ inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
 }
 
 // The in-process pre-mount work on the env_desc buffer (see NightEnv.h for
-// its wire): the header checks, the region words into *env, the
-// string-literal copy. nullptr = ok.
+// its wire), in this order: the header checks; the raw layout and atom
+// offsets and lengths against the buffer, before rebasing; the region words
+// into *env; NightAcceptLayout, with the buffer as a range no write may
+// touch and the string-literal destination as a second write; the
+// string-literal extent; the copy, last. nullptr = ok.
 inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
                                       uint64_t memBytes, NightEnvDesc* env,
                                       NightLayoutBlock* table) {
-  (void)memBytes;
-  (void)table;
   auto word = [&](uint32_t i) {
     uint32_t w;
     memcpy(&w, desc + 4 * i, sizeof(w));
@@ -460,32 +461,54 @@ inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
       (NightEnvDescHeaderWords + NightEnvRegionCount) * sizeof(uint32_t)) {
     return "environment descriptor truncated";
   }
-  uint32_t descBase = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(desc));
-
-  // String-literal payload: copy into its reserved region before any
-  // compiled code runs (bodies read literals at absolute addresses).
-  uint32_t strlitOff = word(2);
-  uint32_t strlitLen = word(3);
-  uint32_t strlitAddr = word(4);
-  if (strlitAddr && strlitLen) {
-    if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
-      return "environment descriptor string table truncated";
-    }
-    memcpy(LinMem<void>(strlitAddr), desc + strlitOff, strlitLen);
+  auto inside = [&](NightEnvRegion ptr, NightEnvRegion len) {
+    uint32_t off = word(NightEnvDescHeaderWords + uint32_t(ptr));
+    uint32_t n = word(NightEnvDescHeaderWords + uint32_t(len));
+    return off <= descLen && n <= descLen - off;
+  };
+  if (!inside(NightEnvRegion::layoutPtr, NightEnvRegion::layoutLen)) {
+    return "layout table outside the descriptor";
   }
-
+  if (!inside(NightEnvRegion::atomPtr, NightEnvRegion::atomLen)) {
+    return "atom table outside the descriptor";
+  }
+  uint32_t descBase = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(desc));
 #define NIGHT_INPROC_REGION_WORD(name, kind)                                 \
   env->name = NightEnvRegionValue(                                           \
       NightEnvRegionKind::kind,                                              \
       word(NightEnvDescHeaderWords + uint32_t(NightEnvRegion::name)), descBase);
   NIGHT_ENV_REGIONS(NIGHT_INPROC_REGION_WORD)
 #undef NIGHT_INPROC_REGION_WORD
+
+  // String-literal payload: copied into its reserved region before any
+  // compiled code runs (bodies read literals at absolute addresses), and
+  // only after every check. No copy happens unless both words are nonzero.
+  uint32_t strlitOff = word(2);
+  uint32_t strlitLen = word(3);
+  uint32_t strlitAddr = word(4);
+  NightRange strlit = strlitAddr && strlitLen ? NightRange{strlitAddr, strlitLen}
+                                              : NightRange{};
+  if (const char* why =
+          NightAcceptLayout(*env, memBytes, {descBase, descLen}, strlit, table)) {
+    return why;
+  }
+  if (strlit.len) {
+    if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
+      return "environment descriptor string table truncated";
+    }
+    memcpy(LinMem<void>(strlitAddr), desc + strlitOff, strlitLen);
+  }
   return nullptr;
 }
 
 // Wasm pages to bytes, widened before the multiply: 65,536 pages is 2^32.
 constexpr uint64_t NightPagesToBytes(uint32_t pages) {
   return uint64_t(pages) * 65536;
+}
+
+// The current size of linear memory, the memBytes both entry paths pass.
+inline uint64_t NightLinearMemoryBytes() {
+  return NightPagesToBytes(uint32_t(__builtin_wasm_memory_size(0)));
 }
 
 }  // namespace js::night

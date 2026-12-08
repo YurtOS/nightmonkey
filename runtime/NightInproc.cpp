@@ -308,7 +308,8 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
   night::NightEnvDesc env;
   night::NightLayoutBlock table;
   if (const char* why =
-          night::NightInprocPrepare(desc, descLen, 0, &env, &table)) {
+          night::NightInprocPrepare(desc, descLen, night::NightLinearMemoryBytes(),
+                                    &env, &table)) {
     return failBeforeInstall(why);
   }
 
@@ -324,7 +325,7 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
   // retained for its environment descriptor and script map only. The
   // compiler's blob/module buffers are released only now that both the
   // install and the environment install have succeeded.
-  if (!night_runtime_install_env(cx, env)) {
+  if (!night_runtime_install_env(cx, env, std::move(table))) {
     night_snapshot_walk_delete(walk);
     // `out` is deliberately not freed: the install may already have published
     // pointers into its descriptor (the environment, regex patterns) before it
