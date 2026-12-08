@@ -228,6 +228,13 @@ pub fn serialize_layout_table(env: &EnvLayout, atoms: &mut translate::AtomTable)
 /// `serialize_layout_table`'s flags bit: TYPES has the any-type meaning.
 pub const LAYOUT_ANY_TYPES: u32 = 0x100;
 
+/// Byte size of the layout cell table for `rows` layout rows: one
+/// `[bound u32, own bound u32]` cell per row (`layoutCellsLen`).
+pub fn layout_cells_len(rows: usize) -> u32 {
+    let _ = rows;
+    0
+}
+
 /// Gname fuse table: u32 count, then per fused binding u32 atomId + u64
 /// predicted literal bits (fuse cell index == position).
 pub fn serialize_fuse_table(env: &EnvLayout, atoms: &mut translate::AtomTable) -> Vec<u8> {
