@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>   // fprintf
 #include <stdlib.h>  // malloc, free
 #include <string.h>  // memcpy
 
@@ -429,6 +430,56 @@ inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
     return why;
   }
   out->setAccepted();
+  return nullptr;
+}
+
+// The in-process pre-mount work on the env_desc buffer (see NightEnv.h for
+// its wire): the header checks, the region words into *env, the
+// string-literal copy. nullptr = ok.
+inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
+                                      uint64_t memBytes, NightEnvDesc* env,
+                                      NightLayoutBlock* table) {
+  (void)memBytes;
+  (void)table;
+  auto word = [&](uint32_t i) {
+    uint32_t w;
+    memcpy(&w, desc + 4 * i, sizeof(w));
+    return w;
+  };
+  if (descLen < NightEnvDescHeaderWords * sizeof(uint32_t)) {
+    return "environment descriptor too short";
+  }
+  if (word(0) != NightAotAbiVersion || word(1) != NightEnvRegionCount) {
+    fprintf(stderr,
+            "night: inprocess: environment descriptor is ABI v%u with %u "
+            "regions, engine expects v%u with %u\n",
+            word(0), word(1), NightAotAbiVersion, NightEnvRegionCount);
+    return "environment descriptor ABI mismatch";
+  }
+  if (descLen <
+      (NightEnvDescHeaderWords + NightEnvRegionCount) * sizeof(uint32_t)) {
+    return "environment descriptor truncated";
+  }
+  uint32_t descBase = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(desc));
+
+  // String-literal payload: copy into its reserved region before any
+  // compiled code runs (bodies read literals at absolute addresses).
+  uint32_t strlitOff = word(2);
+  uint32_t strlitLen = word(3);
+  uint32_t strlitAddr = word(4);
+  if (strlitAddr && strlitLen) {
+    if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
+      return "environment descriptor string table truncated";
+    }
+    memcpy(LinMem<void>(strlitAddr), desc + strlitOff, strlitLen);
+  }
+
+#define NIGHT_INPROC_REGION_WORD(name, kind)                                 \
+  env->name = NightEnvRegionValue(                                           \
+      NightEnvRegionKind::kind,                                              \
+      word(NightEnvDescHeaderWords + uint32_t(NightEnvRegion::name)), descBase);
+  NIGHT_ENV_REGIONS(NIGHT_INPROC_REGION_WORD)
+#undef NIGHT_INPROC_REGION_WORD
   return nullptr;
 }
 

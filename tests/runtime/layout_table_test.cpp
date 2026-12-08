@@ -863,6 +863,231 @@ void block_move_assign() {
   CHECK(b.range().len == 0);
 }
 
+// --- NightInprocPrepare ------------------------------------------------------------
+
+constexpr uint32_t kHeaderBytes = 4 * NightEnvDescHeaderWords;
+constexpr uint32_t kRegionBytes =
+    4 * (NightEnvDescHeaderWords + NightEnvRegionCount);
+
+Bytes Fill(uint8_t v, size_t n) {
+  Bytes t;
+  t.b.assign(n, v);
+  return t;
+}
+
+// An in-process env_desc as wasm/inprocess.rs builds it: the header, one
+// word per region (Table words are byte offsets into this buffer), then the
+// tables packed bytewise. The cells and the string-literal destination are
+// separate, 8-aligned, in the test's memory.
+struct Desc {
+  enum { Atoms, Gbind, Layout, Fuse, Regex, Strlit, Parts };
+  std::vector<uint8_t> b;
+  uint32_t off[Parts] = {};
+  uint32_t len[Parts] = {};
+  alignas(8) uint8_t cells[16] = {};
+  alignas(8) uint8_t dest[8] = {};
+  explicit Desc(Bytes layout = GoodLayout()) {
+    b.reserve(4096);  // the address stays put
+    b.resize(kRegionBytes);
+    const Bytes parts[Parts] = {GoodAtoms(), TwoBindings(), layout,
+                                Fill(0, 8),  Fill(0, 8),    Fill(0xA5, 8)};
+    for (int i = 0; i < Parts; i++) {
+      off[i] = uint32_t(b.size());
+      len[i] = parts[i].len();
+      b.insert(b.end(), parts[i].b.begin(), parts[i].b.end());
+    }
+    set(0, NightAotAbiVersion);
+    set(1, NightEnvRegionCount);
+    set(2, off[Strlit]);
+    set(3, len[Strlit]);
+    set(4, Addr(dest));
+    region(NightEnvRegion::atomPtr, off[Atoms]);
+    region(NightEnvRegion::atomLen, len[Atoms]);
+    region(NightEnvRegion::gbindPtr, off[Gbind]);
+    region(NightEnvRegion::gbindLen, len[Gbind]);
+    region(NightEnvRegion::layoutPtr, off[Layout]);
+    region(NightEnvRegion::layoutLen, len[Layout]);
+    region(NightEnvRegion::fusePtr, off[Fuse]);
+    region(NightEnvRegion::fuseLen, len[Fuse]);
+    region(NightEnvRegion::regexPtr, off[Regex]);
+    region(NightEnvRegion::regexLen, len[Regex]);
+    region(NightEnvRegion::layoutCellsPtr, Addr(cells));
+    region(NightEnvRegion::layoutCellsLen, sizeof(cells));
+  }
+  Desc(const Desc&) = delete;
+  void set(uint32_t word, uint32_t v) { memcpy(b.data() + 4 * word, &v, 4); }
+  void region(NightEnvRegion r, uint32_t v) {
+    set(NightEnvDescHeaderWords + uint32_t(r), v);
+  }
+  uint32_t base() const { return Addr(b.data()); }
+  uint32_t size() const { return uint32_t(b.size()); }
+  const char* prepare(NightEnvDesc* env, NightLayoutBlock* t) {
+    return NightInprocPrepare(b.data(), size(), k4GiB, env, t);
+  }
+};
+
+bool AllBytes(const uint8_t* p, size_t n, uint8_t v) {
+  for (size_t i = 0; i < n; i++) {
+    if (p[i] != v) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void inproc_good_block_accepted() {
+  Desc d;
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_ACCEPTED(d.prepare(&env, &t));
+  CHECK(env.atomPtr == d.base() + d.off[Desc::Atoms]);
+  CHECK(env.layoutPtr == d.base() + d.off[Desc::Layout]);
+  CHECK(env.layoutLen == d.len[Desc::Layout]);
+  CHECK(env.layoutCellsPtr == Addr(d.cells));
+  CHECK(env.layoutCellsLen == 16);
+  CHECK(AllBytes(d.dest, 8, 0xA5));
+  CHECK(t.accepted());
+  CHECK(t.rowCount() == 2);
+}
+void inproc_malformed_table() {
+  Bytes layout = GoodLayout();
+  layout.b.resize(layout.b.size() - 4);
+  Desc d(layout);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "partial row");
+  CHECK(AllBytes(d.dest, 8, 0));
+}
+void inproc_strlit_on_table() {
+  // The destination is the layout table's row-count word; the copy would
+  // change it (the payload is 0xA5 bytes).
+  Desc d;
+  d.set(4, d.base() + d.off[Desc::Layout] + 4);
+  std::vector<uint8_t> before = d.b;
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t),
+                "string-literal destination overlaps an input table");
+  CHECK(d.b == before);
+}
+void inproc_strlit_on_descriptor() {
+  // The destination is the descriptor's layoutCellsPtr word; the whole span
+  // ends before the first table byte, so the descriptor reason is the one.
+  Desc d;
+  uint32_t at = 4 * (NightEnvDescHeaderWords +
+                     uint32_t(NightEnvRegion::layoutCellsPtr));
+  CHECK(at + d.len[Desc::Strlit] <= kRegionBytes);
+  d.set(4, d.base() + at);
+  std::vector<uint8_t> before = d.b;
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t),
+                "string-literal destination overlaps the descriptor");
+  if (d.b != before) {
+    if (!gCaseFailed) {
+      printf("FAIL %s: descriptor bytes changed\n", gCaseName);
+    }
+    gCaseFailed = true;
+  }
+}
+void inproc_cells_on_gbind() {
+  Desc d;
+  uint32_t a = AlignUp8(d.base() + d.off[Desc::Gbind] + 4);
+  CHECK(a + 16 <= d.base() + d.off[Desc::Gbind] + d.len[Desc::Gbind]);
+  d.region(NightEnvRegion::layoutCellsPtr, a);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "cells overlap an input table");
+}
+void inproc_cells_on_region_words() {
+  Desc d;
+  uint32_t a = AlignUp8(d.base() + kHeaderBytes);
+  CHECK(a + 16 <= d.base() + kRegionBytes);
+  d.region(NightEnvRegion::layoutCellsPtr, a);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "cells overlap the descriptor");
+}
+void inproc_layout_offset_wraps() {
+  // descBase + off wraps to the address of a valid table outside the
+  // descriptor: only a check on the raw word sees it.
+  Bytes elsewhere = GoodLayout();
+  Desc d;
+  d.region(NightEnvRegion::layoutPtr, elsewhere.base() - d.base());
+  CHECK(d.base() + (elsewhere.base() - d.base()) == elsewhere.base());
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "layout table outside the descriptor");
+}
+void inproc_layout_len_past_desc() {
+  Desc d;
+  d.region(NightEnvRegion::layoutLen, d.size() - d.off[Desc::Layout] + 1);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "layout table outside the descriptor");
+}
+void inproc_atom_offset_past_desc() {
+  Desc d;
+  d.region(NightEnvRegion::atomPtr, d.size() + 1);
+  d.region(NightEnvRegion::atomLen, 0);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "atom table outside the descriptor");
+}
+void inproc_atom_len_past_desc() {
+  Desc d;
+  d.region(NightEnvRegion::atomLen, d.size() - d.off[Desc::Atoms] + 1);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REASON(d.prepare(&env, &t), "atom table outside the descriptor");
+}
+void inproc_strlit_empty_is_no_write() {
+  {
+    Desc d;
+    d.set(3, 0);
+    d.set(4, d.base() + kHeaderBytes);  // inside the descriptor
+    std::vector<uint8_t> before = d.b;
+    NightEnvDesc env;
+    NightLayoutBlock t;
+    EXPECT_ACCEPTED(d.prepare(&env, &t));
+    CHECK(d.b == before);
+  }
+  {
+    Desc d;
+    d.set(4, 0);
+    NightEnvDesc env;
+    NightLayoutBlock t;
+    EXPECT_ACCEPTED(d.prepare(&env, &t));
+    CHECK(AllBytes(d.dest, 8, 0));
+  }
+}
+void inproc_header_regressions() {
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  {
+    Desc d;
+    EXPECT_REASON(
+        NightInprocPrepare(d.b.data(), kHeaderBytes - 1, k4GiB, &env, &t),
+        "environment descriptor too short");
+  }
+  {
+    Desc d;
+    d.set(0, NightAotAbiVersion - 1);
+    EXPECT_REASON(d.prepare(&env, &t), "environment descriptor ABI mismatch");
+  }
+  {
+    Desc d;
+    d.set(1, NightEnvRegionCount + 1);
+    EXPECT_REASON(d.prepare(&env, &t), "environment descriptor ABI mismatch");
+  }
+  {
+    Desc d;
+    EXPECT_REASON(
+        NightInprocPrepare(d.b.data(), kRegionBytes - 4, k4GiB, &env, &t),
+        "environment descriptor truncated");
+  }
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -942,6 +1167,18 @@ const Case kCases[] = {
     CASE(accept_reuse_last_check_failure),
     CASE(block_move_construct),
     CASE(block_move_assign),
+    CASE(inproc_good_block_accepted),
+    CASE(inproc_malformed_table),
+    CASE(inproc_strlit_on_table),
+    CASE(inproc_strlit_on_descriptor),
+    CASE(inproc_cells_on_gbind),
+    CASE(inproc_cells_on_region_words),
+    CASE(inproc_layout_offset_wraps),
+    CASE(inproc_layout_len_past_desc),
+    CASE(inproc_atom_offset_past_desc),
+    CASE(inproc_atom_len_past_desc),
+    CASE(inproc_strlit_empty_is_no_write),
+    CASE(inproc_header_regressions),
 };
 #undef CASE
 
