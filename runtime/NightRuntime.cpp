@@ -21,6 +21,7 @@
 #include "jsapi.h"   // JS_NewPlainObject, JS_DefineFunction
 #include "jsfriendapi.h"  // js::GetPropertyKeys, JSITER_*
 #include "runtime/NightEngineVersion.h"  // JSOP_SEMANTICS_VERSION
+#include "runtime/NightLayoutTable.h"   // ByteReader, LinMem, NightWalkAtoms
 #if JSOP_SEMANTICS_VERSION >= 2
 #  include "builtin/Math.h"    // js::math_sin_fdlibm_impl, js::ecmaPow
 #  include "builtin/Number.h"  // js::ToNumeric
@@ -118,16 +119,6 @@
 // Defined in vm/Interpreter.cpp (reactor build): resolve a global name exactly
 // as the interpreter's CASE(GetGName), against the global lexical environment.
 
-// Reinterpret a linear-memory byte offset as a typed host pointer. The reactor
-// identity-maps its linear memory, so the u32 offset IS the host address; this
-// centralizes the dozens of offset-to-typed-pointer casts. Taking `uintptr_t`
-// matches the original static_cast for any integer offset width (u32 offsets
-// widen; already-wide offsets pass through).
-template <typename T>
-static inline T* LinMem(uintptr_t addr) {
-  return reinterpret_cast<T*>(addr);
-}
-
 // The generic call helpers' record of the compiled frame making the call
 // (see night_runtime_call's `callerSp`): 159 only, where the engine can be
 // asked who called a native (ExternalCompilerHooks::innermostFrame).
@@ -145,24 +136,6 @@ class CallerFrameGuard {
   CallerFrameGuard(JSContext*, uint32_t) {}
 };
 #endif
-
-// Little-endian cursor over a merge-embedded byte table. `u32()` reads without
-// its own bounds check -- callers gate on `remaining()` exactly as the
-// hand-written parsers did; the raw `p`/`end` stay accessible for
-// variable-length byte fields.
-struct ByteReader {
-  const uint8_t* p;
-  const uint8_t* end;
-  ByteReader(uint32_t base, uint32_t len)
-      : p(LinMem<const uint8_t>(base)), end(p + len) {}
-  size_t remaining() const { return size_t(end - p); }
-  uint32_t u32() {
-    uint32_t v;
-    memcpy(&v, p, sizeof(v));
-    p += sizeof(v);
-    return v;
-  }
-};
 
 // memset a linear-memory region (u32 offset + byte length) to zero, for the GC
 // callbacks that blanket-invalidate the pointer-caching caches.
@@ -1580,24 +1553,12 @@ static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
   RtNames(cx).atoms.clear();
   RtNames(cx).latin1.clear();
   RtNames(cx).latin1Ok.clear();
-  if (atom_len < sizeof(uint32_t)) {
-    return;
-  }
-  ByteReader br(atom_ptr, atom_len);
-  uint32_t count = br.u32();
-  RtNames(cx).atoms.reserve(count);
-  for (uint32_t i = 0; i < count; i++) {
-    if (br.remaining() < sizeof(uint32_t)) {
-      return;
-    }
-    uint32_t clen = br.u32();
-    if (br.remaining() < size_t(clen) * 2) {
-      return;
-    }
+  RtNames(cx).atoms.reserve(js::night::NightCountAtoms(atom_ptr, atom_len));
+  js::night::NightWalkAtoms(atom_ptr, atom_len, [cx](const uint8_t* chars,
+                                                     uint32_t clen) {
     std::u16string s;
     s.resize(clen);
-    memcpy(s.data(), br.p, size_t(clen) * 2);  // LE u16 == char16_t on LE
-    br.p += size_t(clen) * 2;
+    memcpy(s.data(), chars, size_t(clen) * 2);  // LE u16 == char16_t on LE
     bool latin1 = true;
     for (char16_t c : s) {
       if (c > 0xFF) {
@@ -1615,7 +1576,7 @@ static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
     RtNames(cx).latin1Ok.push_back(latin1 ? 1 : 0);
     RtNames(cx).latin1.push_back(std::move(l));
     RtNames(cx).atoms.push_back(std::move(s));
-  }
+  });
 }
 
 int32_t night_runtime_regex_ci_compare(uint32_t a_ptr, uint32_t b_ptr,

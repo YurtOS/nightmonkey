@@ -375,6 +375,17 @@ if(NIGHT_INPROCESS)
 endif()
 
 if(NIGHT_INPROCESS AND NIGHT_INPROC_HOST STREQUAL "runner")
+  # The layout table's unit tests (runtime/NightLayoutTable.h), built for the
+  # shell's wasm32 target without the engine and run under wasm-jit-runner by
+  # scripts/test-layout-table.py. The linker driver needs the compiler's
+  # sysroot/target; the runner's module rewrite expects an exported memory
+  # and a growable exported table, as in a shell.
+  add_executable(night-layout-test tests/runtime/layout_table_test.cpp)
+  night_engine_target(night-layout-test)
+  set_target_properties(night-layout-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${NIGHT_BIN_DIR}")
+  target_link_options(night-layout-test PRIVATE ${SM_CXX_CMD}
+      -Wl,--export-memory -Wl,--export-table -Wl,--growable-table)
+
   # The harness wrapper: runs js-inproc under wasm-jit-runner.
   configure_file(scripts/inproc-shell.sh.in "${NIGHT_BIN_DIR}/inproc-shell.sh" @ONLY)
   file(CHMOD "${NIGHT_BIN_DIR}/inproc-shell.sh" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
