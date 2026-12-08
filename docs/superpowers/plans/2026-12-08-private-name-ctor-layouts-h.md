@@ -320,11 +320,12 @@ Production: about 12 lines. Tests: about 10 lines Rust.
     (0 for the toy, so `rows > 0` is dropped), and a unit test checks
     `layout_cells_len` itself (0, 1 and `0x7FFE` rows), red against a stub returning 0.
     The producers' values for real tables are covered on the real path in two places:
-    the strict in-process night tests that contain classes, once Task 4 rejects
-    `layoutCellsLen != 8 * rowCount` (shown not vacuous in Task 4 by a temporary `+8` in
-    the in-process producer, which must make the strict run fail with
-    `cells length does not match the row count`, then reverted); and snapshot runs S0 and
-    S3 of Task 5.3.
+    the strict in-process night tests that contain classes, once the in-process path
+    calls `NightAcceptLayout` (Task 4 adds the `layoutCellsLen != 8 * rowCount` check;
+    Task 5.2 makes `BuildBatchImpl` call it, so the cover starts there). It is shown not
+    vacuous after Task 5.2 by a temporary `+8` in the in-process producer, which must make
+    the strict run fail with `cells length does not match the row count`, then reverted;
+    and snapshot runs S0 and S3 of Task 5.3.
 - [ ] **2.2 Green commit.** Append `_(layoutCellsLen, Len)` to `NIGHT_ENV_REGIONS` after
   `methodCellsLen` (`NightEnv.h:62`). `NightAotAbiVersion = 13` (`NightRegistration.h:33`).
   Add `pub fn layout_cells_len(rows: usize) -> u32 { 8 * u32::try_from(rows).unwrap() }` in
