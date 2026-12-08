@@ -4,7 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-h` (branch `pr-h`).
 
-Revision 4 (after plan review rounds 1 to 3; see the review log at the end).
+Revision 5 (after plan review rounds 1 to 4, all three reviewers approving at round 4; see
+the review log at the end).
 
 **Goal:** The serialized layout table is checked for internal consistency exactly once, before
 any descriptor-directed write, into one owned block that install reads; the two writes H
@@ -421,7 +422,11 @@ tests).** Every count is checked before any arithmetic that uses it:
   revert): `nfields <= 16` to `<= 17`; checks 3b and 3c swapped (red on the
   `nfields = 17`, no payload case); check 3b removed (red on the **fully backed** 17-field
   row with valid atom ids, a consistent bound and matching `cells.len`, which the mutant
-  accepts; run that one named case in isolation, since the mutant is not safe on the
+  accepts; run that one named case in isolation, by name: the test executable takes an
+  optional case-name argument and then runs only that case,
+  `"$B/bin/wasm-jit-runner" --dir / "$B/bin/night-layout-test" -- parse_rejects_17_fields_backed; echo "exit $?"`
+  (the wrapper and `EXPECTED` are unchanged: the wrapper passes no argument and always
+  runs every case), since the mutant is not safe on the
   `0x2000_0000` fixture); the
   block allocated before check 1 (no test can see this: verify by reading, and say so); the
   bound comparison to
@@ -496,8 +501,10 @@ test case.
     (iii) a second call that fails **last**, in `NightCheckWrites` (cells on the layout
     input). After each: not accepted, `range()` empty. Moves: move **construction** from an
     accepted block (source not accepted and empty, target accepted with the same range);
-    move **assignment** onto a target that already owns a different block (the target's old
-    block is freed, the target is accepted with the source's range, the source is not).
+    move **assignment** onto a target that already owns a different block (a test cannot
+    observe that the old block was freed: that is verified by reading the move-assignment
+    operator, and said so in the PR; the observable part is: the target's old
+    block is freed, the target is accepted with the source's range, the source is not)).
   - Red output, exactly: the two input-range cases `expected "layout input out of range",
     got accepted` (and the atom one); the two order cases `expected "... out of range",
     got "trailing bytes"` (the stub parses first); the atom-id case is **green** (the
@@ -639,7 +646,13 @@ Tests: about 110 lines C++.
     (b) the `strlitLen` bytes at `strlitAddr`, (c) the `layoutCellsLen` bytes at
     `layoutCellsPtr` (words read straight from the header; in I4 the mutated pointer is
     inside the descriptor, so the range is backed); and one line `MUT src!=dst` or
-    `MUT src==dst` comparing the string-literal source with (b);
+    `MUT src==dst` comparing the string-literal source with (b). **An empty range is
+    skipped entirely**: when `strlitLen == 0` (unseeded I0, I2, I4) or `strlitAddr == 0`,
+    or `layoutCellsLen == 0` or `layoutCellsPtr == 0`, the capture for that range is empty,
+    no pointer is formed from the null address, no `memcpy`/`memcmp` is called on it, and
+    the later comparison treats it as unchanged; the `MUT src!=dst`/`src==dst` line is
+    printed only after comparing a **non-empty** payload (so its absence in unseeded I0
+    is expected, and its presence is required in every seeded run);
   - in `failBeforeInstall` (`:306-310`): compare (a), (b), (c) **before** anything is
     freed, print `MUT unchanged` or `MUT CHANGED <which>`; then, **after** the three cleanup
     operations (`InprocHostRelease`, the walk, the build output), `MUT cleanup done`;
@@ -653,11 +666,12 @@ Tests: about 110 lines C++.
   `AtomTable::strlit_blob` starts empty and nothing fills it
   (`compiler/src/wasm/translate.rs:835,865,981-983`), so in-process `strlitLen` and
   `strlitAddr` are always 0 (`inprocess.rs:431,462-464,489,519`) and no JavaScript fixture
-  can change that. The runs that need a copy (I0s, I1, I3, I6) therefore share one more
+  can change that. The runs that need a copy (I0s, I1, I3, I5, I6) therefore share one more
   **temporary guest-producer edit, "seed"**, never shipped: in `inprocess.rs`, the blob
-  becomes `vec![0xA5u8; 8]` (`:489`) and the post-region callback (`:452-466`) reserves 8
-  more bytes and sets `strlit_addr = base + cells_total.next_multiple_of(8)` regardless of
-  the length it was given. The destination is then a backed, zero-filled 8 bytes
+  becomes `vec![0xA5u8; 8]` (`:489`) and the post-region callback (`:452-466`) allocates
+  explicitly `alloc(cells_total.next_multiple_of(8) + 8)` and sets
+  `strlit_addr = base + cells_total.next_multiple_of(8)`, regardless of the length it was
+  given. The destination is then a backed, zero-filled 8 bytes
   (`InprocAlloc` uses `calloc`, `NightInproc.cpp:62-69`) and differs from the payload.
   The automated cover of the copy's ordering is Task 5.1's unit cases, which build their
   own descriptors.
@@ -1007,7 +1021,9 @@ limit of 7.
 14. **The string-literal copy is unreachable with today's producers** (new in revision 4;
     Codex, round 3; verified). `AtomTable::strlit_blob` is initialized empty
     (`translate.rs:865`) and has no writer (`grep -rn 'strlit_blob' compiler nightmonkey
-    guest` finds only the field, the initializer and the getter), so the in-process
+    guest` finds **no writer**: the field, its empty initializer and its getter in
+    `translate.rs`, and the read-only producer call sites `mod.rs:2400`, `inprocess.rs:489`
+    and `main.rs:645`), so the in-process
     descriptor always carries `strlitLen = 0`, `strlitAddr = 0`, and the snapshot tool
     places and writes an empty blob (`nightmonkey/src/main.rs:645,662,669`). The spec treats
     the copy as a live write (`NightInproc.cpp:331-340`, "unchecked today"). H still guards
@@ -1086,4 +1102,17 @@ round-2 partial rebuttal (Task 1 names eight failures).
 | 8 | Task 4 stub: the reuse test is red, not green (Astra) | yes: the stub skips the range check, parses the valid bytes and accepts again | predicted red for the first-check and last-check cases; a parser-failing second call added as the case that is green under the stub |
 | 9 | Reason order between the two writes was ambiguous (Claude nit) | yes: the "Reasons" paragraph and 4.2 disagreed | one order: cells completely first, each write wrap then overlaps; two test cases |
 | 10 | The row index must not be a `std::vector` (Claude nit) | yes: exceptions are off, a failed allocation would abort | `malloc`'d array sorted with `std::sort` |
+
+### Round 4 — plan at `64532d5` — Claude, Codex, Astra: APPROVED with nits
+
+Wording and test-procedure text only; no design change. All nits folded in.
+
+| # | Nit (who) | Disposition |
+|---|---|---|
+| 1 | Task 3.3 needs a way to run one case in isolation (Claude) | the test executable takes an optional case-name argument; the command is given; wrapper and `EXPECTED` unchanged |
+| 2 | The move-assignment test cannot observe the free of the target's old block (Claude) | stated: verified by reading the operator, and said so in the PR |
+| 3 | Instrumentation must skip empty ranges; `MUT src!=dst` only after comparing a non-empty payload; no pointer arithmetic or libc byte operation on a null address in unseeded I0 (Codex, Astra) | stated in the instrumentation list |
+| 4 | I5 missing from the seed-run list (Codex) | added |
+| 5 | The search finds no *writer*; it also finds the producer call sites (Codex) | delta 14 reworded, call sites named |
+| 6 | The seed allocation must be explicit (Astra) | `alloc(cells_total.next_multiple_of(8) + 8)` |
 
