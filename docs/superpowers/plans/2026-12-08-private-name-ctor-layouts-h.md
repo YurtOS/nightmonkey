@@ -313,6 +313,18 @@ Production: about 12 lines. Tests: about 10 lines Rust.
   - Command: `cargo test -p night-compiler --locked inprocess; echo "exit $?"`
   - Red output: a panic `called Option::unwrap() on a None value` at the `region` closure
     (`REGION_NAMES` has no `layoutCellsLen`), test result `FAILED`, non-zero exit.
+  - **As built (user decision, 2026-12-08, option "unit + real path").** The toy module of
+    that test has no layout row (it is a hand-built leaf add), and the crate has no
+    hand-built constructor fixture; none is built. The test keeps the assertion
+    `region("layoutCellsLen") == layout_cells_len(rows)` with the serialized row count
+    (0 for the toy, so `rows > 0` is dropped), and a unit test checks
+    `layout_cells_len` itself (0, 1 and `0x7FFE` rows), red against a stub returning 0.
+    The producers' values for real tables are covered on the real path in two places:
+    the strict in-process night tests that contain classes, once Task 4 rejects
+    `layoutCellsLen != 8 * rowCount` (shown not vacuous in Task 4 by a temporary `+8` in
+    the in-process producer, which must make the strict run fail with
+    `cells length does not match the row count`, then reverted); and snapshot runs S0 and
+    S3 of Task 5.3.
 - [ ] **2.2 Green commit.** Append `_(layoutCellsLen, Len)` to `NIGHT_ENV_REGIONS` after
   `methodCellsLen` (`NightEnv.h:62`). `NightAotAbiVersion = 13` (`NightRegistration.h:33`).
   Add `pub fn layout_cells_len(rows: usize) -> u32 { 8 * u32::try_from(rows).unwrap() }` in
