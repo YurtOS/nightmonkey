@@ -547,6 +547,7 @@ pub fn build_inprocess_batch(
         accessorCachePtr: env.accessor_cache_base,
         methodCellsPtr: env.method_cells_base,
         methodCellsLen: env.method_cells_len,
+        layoutCellsLen: super::layout_cells_len(env.layout_ctors.len()),
     };
 
     let mut header = [0u32; ENV_DESC_WORDS];

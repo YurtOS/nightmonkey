@@ -763,6 +763,7 @@ fn main() -> Result<()> {
         accessorCachePtr: env.accessor_cache_base,
         methodCellsPtr: env.method_cells_base,
         methodCellsLen: env.method_cells_len,
+        layoutCellsLen: night_compiler::wasm::layout_cells_len(env.layout_ctors.len()),
     }
     .to_words();
     for (i, w) in region_table.iter().enumerate() {

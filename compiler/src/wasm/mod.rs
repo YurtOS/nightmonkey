@@ -231,8 +231,7 @@ pub const LAYOUT_ANY_TYPES: u32 = 0x100;
 /// Byte size of the layout cell table for `rows` layout rows: one
 /// `[bound u32, own bound u32]` cell per row (`layoutCellsLen`).
 pub fn layout_cells_len(rows: usize) -> u32 {
-    let _ = rows;
-    0
+    8 * u32::try_from(rows).unwrap()
 }
 
 /// Gname fuse table: u32 count, then per fused binding u32 atomId + u64
@@ -1227,7 +1226,7 @@ pub fn layout_env(
     // type (MIR.md §4.6; the MIR and baseline tiers), so the runtime's set
     // helpers may keep it by the field claims serialized with the table.
     let layout_mode: u32 = 2 | LAYOUT_ANY_TYPES;
-    let this_slots_base = this_cells_base + 8 * u32::try_from(layout_ctors.len()).unwrap();
+    let this_slots_base = this_cells_base + layout_cells_len(layout_ctors.len());
     let masks_of = |ctor: LayoutKey| -> Vec<Claim> {
         facts.classes[&ctor]
             .fields

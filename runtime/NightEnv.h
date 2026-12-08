@@ -59,7 +59,8 @@ namespace night {
   _(appendCachePtr, Addr)    \
   _(accessorCachePtr, Addr)  \
   _(methodCellsPtr, Addr)    \
-  _(methodCellsLen, Len)
+  _(methodCellsLen, Len)     \
+  _(layoutCellsLen, Len)
 
 enum class NightEnvRegion : uint32_t {
 #define NIGHT_ENV_REGION_ENUM(name, kind) name,
