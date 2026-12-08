@@ -4,7 +4,7 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-h` (branch `pr-h`).
 
-Revision 3 (after plan review rounds 1 and 2; see the review log at the end).
+Revision 4 (after plan review rounds 1 to 3; see the review log at the end).
 
 **Goal:** The serialized layout table is checked for internal consistency exactly once, before
 any descriptor-directed write, into one owned block that install reads; the two writes H
@@ -75,8 +75,9 @@ CMake, Python (contract test wrapper), bash (round-trip script).
 
 Install (`night_runtime_install_env`) is not an entry path of the check. **The block
 contract, used consistently below:** install's parameter is `NightLayoutBlock&&`; install
-release-asserts `accepted()` on it and then moves it into a local, so install owns the block
-and frees it when it returns. The move constructor and move assignment clear `accepted` in
+release-asserts `accepted()` on it and then **explicitly** moves it into an owning local
+(`NightLayoutBlock table = std::move(tableIn);`; `&&` alone transfers nothing), so install
+owns the block and frees it when it returns. The move constructor and move assignment clear `accepted` in
 the source. `accepted` has a private setter; `NightAcceptLayout` is the only friend.
 `NightAcceptLayout` resets `*out` (frees it, clears `accepted`) as its first statement, so a
 failed call never leaves an earlier acceptance behind. A default-constructed, parsed-only,
@@ -364,6 +365,9 @@ tests).** Every count is checked before any arithmetic that uses it:
 7. Each serialized bound equals the recomputed one, else `wrong bound`.
 8. Only now the block is allocated and the words copied; a failed allocation (of the
    temporary row index, at most `0x7FFE` entries, or of the block) is `out of memory`.
+   The row index is a `malloc`'d array of `uint32_t` offsets sorted with `std::sort`, not a
+   `std::vector`: exceptions are off in this build, so a failed vector allocation aborts
+   instead of returning the reason.
    A rejected table therefore never causes an allocation sized by an unchecked length.
 
 - [ ] **3.1 Red commit.** `NightLayoutBlock` (one `malloc`, move-only, `Cursor`) and a stub
@@ -382,9 +386,11 @@ tests).** Every count is checked before any arithmetic that uses it:
     bytes; `nfields = 17` with its full payload; **`nfields = 17` as the last word of the
     table, no payload** (must be `row has more than 16 fields`; with checks 3b and 3c
     swapped it is `partial row`: this is the case that kills the swap mutant);
-    **`nfields = 0x2000_0000` followed by one word** (overflow cover: the extent
-    `4 * (2 * nfields + 1)` wraps to 4 on wasm32, so an implementation that forms it before
-    3b and has no 3b accepts the row; must be `row has more than 16 fields`); atom id `== atomCount`; `rowCount = 0x7FFF` with an 8-byte table
+    **`nfields = 0x2000_0000` followed by one word** (a plain exact-reason regression: the
+    extent `4 * (2 * nfields + 1)` wraps to 4 on wasm32; must be
+    `row has more than 16 fields`. It is not used as a mutant killer: with 3b removed the
+    parser would walk atom ids past the fixture, which is not a deterministic verdict);
+    atom id `== atomCount`; `rowCount = 0x7FFF` with an 8-byte table
     (must be `row count out of range`, not `partial row`); valid but short
     (`8 * rowCount != cells.len`, both directions); `cells.base` not 8-aligned; wrong bound
     (too small, too large, and a row whose bound ignores a longer extension that sorts far
@@ -413,7 +419,10 @@ tests).** Every count is checked before any arithmetic that uses it:
   - Green: `layout-table tests: <N> passed, 0 failed`; update `EXPECTED`.
 - [ ] **3.3** Mutation check, recorded in the PR (each must turn a named test red, then
   revert): `nfields <= 16` to `<= 17`; checks 3b and 3c swapped (red on the
-  `nfields = 17`, no payload case); check 3b removed (red on the `0x2000_0000` case); the
+  `nfields = 17`, no payload case); check 3b removed (red on the **fully backed** 17-field
+  row with valid atom ids, a consistent bound and matching `cells.len`, which the mutant
+  accepts; run that one named case in isolation, since the mutant is not safe on the
+  `0x2000_0000` fixture); the
   block allocated before check 1 (no test can see this: verify by reading, and say so); the
   bound comparison to
   `>=`; the pop-propagation removed; the recomputation replaced by the quadratic scan of
@@ -426,12 +435,15 @@ Production: about 40 lines. Tests: about 140 lines C++.
 **Files:** `runtime/NightLayoutTable.h`, `tests/runtime/layout_table_test.cpp`.
 
 Reasons (binding, asserted): `layout input out of range`, `atom input out of range`; the
-parser's; `cells range wraps`, `string-literal range wraps`; then, per write, checked in the
-order tables, `extraProtected`, block: `cells overlap an input table`,
-`cells overlap the descriptor`, `cells overlap the layout block`,
-`string-literal destination overlaps an input table`,
+parser's; then `NightCheckWrites`, **one write at a time, the cells completely before the
+string-literal destination**, and for each write in the order wrap, tables,
+`extraProtected`, block: `cells range wraps`, `cells overlap an input table`,
+`cells overlap the descriptor`, `cells overlap the layout block`; then
+`string-literal range wraps`, `string-literal destination overlaps an input table`,
 `string-literal destination overlaps the descriptor`,
-`string-literal destination overlaps the layout block`.
+`string-literal destination overlaps the layout block`. So cells that overlap a table
+together with a string-literal range that wraps report the cells reason; that pair is a
+test case.
 
 - [ ] **4.1 Red commit.** Stubs: `NightCheckWrites` returns nullptr; `NightAcceptLayout`
   resets `*out`, calls `NightCountAtoms`, `NightParseLayoutTable` and the stub
@@ -464,6 +476,9 @@ order tables, `extraProtected`, block: `cells overlap an input table`,
       `cells overlap the layout block`; cells adjacent below and adjacent above: accepted.
       The same five for `extraWrite` (`string-literal destination overlaps the layout
       block`).
+    - order between the writes: cells overlapping a table **and** a wrapping `extraWrite`
+      report `cells overlap an input table`; wrapping cells and an overlapping `extraWrite`
+      report `cells range wraps`.
     - a zero-length `Table` region whose pointer lies inside the cells does not reject;
       an empty `cells` or `extraWrite` range is never rejected, wherever it points; cells
       overlapping `extraWrite` do not reject (the spec does not compare the two writes).
@@ -475,18 +490,23 @@ order tables, `extraProtected`, block: `cells overlap an input table`,
   - `NightAcceptLayout` end to end: cells overlapping the gbind payload and the layout
     input are rejected with the table reason; `layoutCellsPtr = 0` with rows is accepted
     (install writes no cell then, `NightRuntime.cpp:1782`, so there is no write range).
-  - the block contract: after any rejection `out->accepted()` is false; after acceptance it
-    is true; **an accepted block passed again to a call that fails its first check
-    (`layout input out of range`) is not accepted afterwards and its `range()` is empty**;
-    a moved-from accepted block is not accepted, and the move target is.
+  - the block contract: after acceptance `out->accepted()` is true. Reuse of one accepted
+    block object, three cases: (i) a second call that fails **in the parser** (trailing
+    bytes); (ii) a second call that fails its **first** check (`layout input out of range`);
+    (iii) a second call that fails **last**, in `NightCheckWrites` (cells on the layout
+    input). After each: not accepted, `range()` empty. Moves: move **construction** from an
+    accepted block (source not accepted and empty, target accepted with the same range);
+    move **assignment** onto a target that already owns a different block (the target's old
+    block is freed, the target is accepted with the source's range, the source is not).
   - Red output, exactly: the two input-range cases `expected "layout input out of range",
     got accepted` (and the atom one); the two order cases `expected "... out of range",
     got "trailing bytes"` (the stub parses first); the atom-id case is **green** (the
     parser already rejects it); every `NightCheckWrites` rejection case
-    `expected "<reason>", got accepted`; the two end-to-end overlap cases likewise; the
-    reuse case `block still accepted after a failed call` is **green** under this stub
-    only if the stub resets first, which it does, so it is regression cover, as are the
-    move cases. Say in the commit which cases are red.
+    `expected "<reason>", got accepted`; the two end-to-end overlap cases likewise; reuse
+    cases (ii) and (iii) are **red** (`block still accepted after a failed call`: the stub
+    skips those checks, parses the valid bytes and accepts again); reuse case (i) is green
+    (the stub resets first and the parser rejects), as are the move cases: regression
+    cover. Say in the commit which cases are red.
 - [ ] **4.2 Green commit.** `NightAcceptLayout`, in this order: reset `*out`;
   `NightInputRangeOk` for `{layoutPtr, layoutLen}` then `{atomPtr, atomLen}`;
   `NightCountAtoms`; `NightParseLayoutTable` with cells `{layoutCellsPtr, layoutCellsLen}`;
@@ -526,7 +546,12 @@ Tests: about 110 lines C++.
   - string-literal destination overlapping (a) the table's row-count word ->
     `string-literal destination overlaps an input table`, (b) the descriptor's
     `layoutCellsPtr` word -> `string-literal destination overlaps the descriptor`, each with
-    a **valid** table and a source that differs from the destination bytes; the whole
+    a **valid** table and a source that differs from the destination bytes. For (b) the
+    whole destination span must end at or before the first table byte, or the table reason
+    (checked first) is the right answer: with 30 region words after H the header and region
+    words are 140 bytes and the `layoutCellsPtr` word is at byte 76, so the test uses
+    `strlitLen = 8` and asserts `76 + strlitLen <= 140` from the constants, not from these
+    numbers; the whole
     descriptor buffer unchanged (`memcmp` against a copy taken before the call);
   - cells (8-aligned) overlapping the descriptor's global-binding payload ->
     `cells overlap an input table`; cells on the region words ->
@@ -562,8 +587,9 @@ Tests: about 110 lines C++.
     `fprintf(stderr, "night: layout table rejected: %s\n", why); abort();` before install is
     entered; otherwise `night_runtime_install_env(cx, env, std::move(table))`.
   - `night_runtime_install_env` (`NightRuntime.cpp:1666`, declaration `NightEnv.h:119-120`):
-    third parameter `NightLayoutBlock&&`; first statement
-    `MOZ_RELEASE_ASSERT(table.accepted(), "layout table not accepted")`. The layout loop
+    third parameter `NightLayoutBlock&& tableIn`; first statement
+    `MOZ_RELEASE_ASSERT(tableIn.accepted(), "layout table not accepted")`, second
+    `NightLayoutBlock table = std::move(tableIn);` (install owns it from here). The layout loop
     (`:1762-1799`) keeps its shape and reads `flags()`, `rowCount()` and each row from one
     `Cursor` advanced once per iteration; the `br.p + 4 <= br.end` guards and the
     `bound >= 16 ? ... : fields.size()` fallback (`:1789-1790`) go, since a parsed table has
@@ -619,13 +645,29 @@ Tests: about 110 lines C++.
     operations (`InprocHostRelease`, the walk, the build output), `MUT cleanup done`;
   - in `JS::NightActivate`, before the accept call: `MUT ranges layout=<base>+<len>
     atoms=<base>+<len> mem=<memBytes>`.
+  - in `JS::NightActivate`, after a successful accept: `MUT rows=<rowCount>
+    cellsLen=<layoutCellsLen>`; the `MUT ranges` line also prints `cellsLen` and, when the
+    value passed as `memBytes` is not the real one, `limit=<passed>` next to `mem=<real>`.
+
+  **The string-literal copy is dead in today's producers** (spec delta 14):
+  `AtomTable::strlit_blob` starts empty and nothing fills it
+  (`compiler/src/wasm/translate.rs:835,865,981-983`), so in-process `strlitLen` and
+  `strlitAddr` are always 0 (`inprocess.rs:431,462-464,489,519`) and no JavaScript fixture
+  can change that. The runs that need a copy (I0s, I1, I3, I6) therefore share one more
+  **temporary guest-producer edit, "seed"**, never shipped: in `inprocess.rs`, the blob
+  becomes `vec![0xA5u8; 8]` (`:489`) and the post-region callback (`:452-466`) reserves 8
+  more bytes and sets `strlit_addr = base + cells_total.next_multiple_of(8)` regardless of
+  the length it was given. The destination is then a backed, zero-filled 8 bytes
+  (`InprocAlloc` uses `calloc`, `NightInproc.cpp:62-69`) and differs from the payload.
+  The automated cover of the copy's ordering is Task 5.1's unit cases, which build their
+  own descriptors.
+
   The `as_ptr() as u32` casts in the temporary producer edits are meaningful only in the
   guest build (wasm32, where the compiler shares the shell's linear memory); the host
   build of the same crate never runs them.
 
-  Fixture `F.js`: a class with a two-store constructor, constructed once; one string
-  literal that goes into the literal blob; two global `let` bindings and two global
-  functions; and a line `print(new C(1).a + ":" + nightTierEnabled())`. Run directly:
+  Fixture `F.js`: a class with a two-store constructor, constructed once; two global `let`
+  bindings and two global functions; and a line `print(new C(1).a + ":" + nightTierEnabled())`. Run directly:
   `NIGHT_INPROC_STRICT=1 "$B_MUT/bin/inproc-shell.sh" F.js; echo "exit $?"`. In-process
   rejections are reported by `InprocFail` as `night: inprocess: <reason>`
   (`NightInproc.cpp:84-94`); the prefix `night: layout table rejected:` belongs to snapshot
@@ -637,13 +679,14 @@ Tests: about 110 lines C++.
 
   | Run | Temporary change | Must be observed (besides the common list) |
   |---|---|---|
-  | I0 control | none | exit 0; `MUT mount`, `MUT mounted`, `MUT install`, no `MUT cleanup done`; stdout `1:true`; `MUT src!=dst`. Read off this run (print once): `strlitLen > 0`; layout rows `R >= 1`; binding count `>= 2` (not merely `gbindLen > 0`: the count word is always written, `mod.rs:275`); and that the 8-aligned address `A` = first multiple of 8 at or after `gbind address + 4` satisfies `A < gbind end` and `A + 8 * R <= descriptor end`. If any fails, change the fixture; I3/I4 prove nothing otherwise. |
-  | I1 malformed table | `inprocess.rs`: `layoutLen: layout_len - 4` | `night: inprocess: partial row`. Not strict (same build, variable unset): exit 0, stdout `1:false`, stderr `... partial row; staying interpreted`, the same `MUT` lines. `MUT src!=dst` shows an early copy would have changed (b). |
+  | I0 control | none (no seed) | exit 0; `MUT mount`, `MUT mounted`, `MUT install`, no `MUT cleanup done`; stdout `1:true`. Read off this run (print once): `strlitLen == 0` (the dead path, recorded as a fact); layout rows `R >= 1`; binding count `>= 2` (not merely `gbindLen > 0`: the count word is always written, `mod.rs:275`) and `gbindLen >= 12 + 8 * R`. If a precondition fails, change the fixture. |
+  | I0s seeded control | seed | exit 0; the same markers; `MUT src!=dst` before the call; stdout `1:true`; after install the 8 destination bytes are `0xA5` (print them): the seeded copy really happens on the accepted path |
+  | I1 malformed table | seed; `inprocess.rs`: `layoutLen: layout_len - 4` | `night: inprocess: partial row`; `MUT src!=dst`, so an early copy would have changed (b), and `MUT unchanged` says it did not. Not strict (same build, variable unset): exit 0, stdout `1:false`, stderr `... partial row; staying interpreted`, the same `MUT` lines. |
   | I2 atom input outside the descriptor | `atomPtr: u32::try_from(ENV_DESC_WORDS * 4 + body.len()).unwrap() + 4` | `night: inprocess: atom table outside the descriptor` |
-  | I3 string-literal destination on the descriptor | after `env_desc` is filled, header word 4 := address of the descriptor's `layoutCellsPtr` word (`env_desc.as_ptr() as u32 + 4 * (ENV_DESC_HEADER_WORDS + index)`) | `night: inprocess: string-literal destination overlaps the descriptor`; the destination span lies inside the descriptor (checked from I0's numbers: `strlitLen` bytes from that word stay below the descriptor end) |
-  | I4 cells inside the descriptor's binding data | `layoutCellsPtr` := `A` (above), patched the same way | `night: inprocess: cells overlap an input table`. This run shows **pre-mount rejection on the real path** only; it cannot tell the gbind protection from the descriptor protection (the table lies inside the descriptor). The isolated proof is Task 4's gbind case and its mutant. |
-  | I5 ordering control | producer as I1; `NightInprocPrepare` moved after the successful `InprocHostInstall`, its failure returned through `InprocFail` directly (not `failBeforeInstall`, which is for an unmounted batch) | `MUT mount`, `MUT mounted`, then `night: inprocess: partial row`: the mount markers can appear in a rejection run |
-  | I6 copy control | producer as I1; inside `NightInprocPrepare`, the string-literal copy moved before the accept call | `MUT CHANGED strlit`: the unchanged-check can fail |
+  | I3 string-literal destination on the descriptor | seed; after `env_desc` is filled, header word 4 := address of the descriptor's `layoutCellsPtr` word (`env_desc.as_ptr() as u32 + 4 * (ENV_DESC_HEADER_WORDS + index)`). The edit itself asserts, in this run, `4 * (ENV_DESC_HEADER_WORDS + index) + strlit_len <= 4 * ENV_DESC_WORDS` (76 + 8 <= 140): the whole span ends before the first table byte | `night: inprocess: string-literal destination overlaps the descriptor` (were the span to reach the atom table, the table reason, checked first, would be the correct one); `MUT src!=dst`; `MUT unchanged` |
+  | I4 cells inside the descriptor's binding data | after `env_desc` is filled, in **this** run: `A` = first multiple of 8 at or after `env_desc.as_ptr() as u32 + gbind_off + 4`; the edit asserts `A + 8 * R <= gbind address + gbind_len` (aligned, inside the binding data, backed) and prints `A`; `layoutCellsPtr` word := `A` | `night: inprocess: cells overlap an input table`. This run shows **pre-mount rejection on the real path** only; it cannot tell the gbind protection from the descriptor protection (the table lies inside the descriptor). The isolated proof is Task 4's gbind case and its mutant. |
+  | I5 ordering control | seed; producer as I1; `NightInprocPrepare` moved after the successful `InprocHostInstall`, its failure returned through `InprocFail` directly (not `failBeforeInstall`, which is for an unmounted batch) | `MUT mount`, `MUT mounted`, then `night: inprocess: partial row`: the mount markers can appear in a rejection run |
+  | I6 copy control | seed; producer as I1; inside `NightInprocPrepare`, the string-literal copy moved before the accept call | `MUT CHANGED strlit`: the unchanged-check can fail |
 
   Snapshot flow, on the round-trip fixture of Task 6 (run this part after Task 6). The tool
   step and the restore are separate commands with separate statuses:
@@ -658,12 +701,12 @@ Tests: about 110 lines C++.
 
   | Run | Temporary change | Must be observed |
   |---|---|---|
-  | S0 control | none | restore exit 0; `MUT install`; stdout is the expected output with `night-tier: true`. Record the `MUT ranges` line: the mutations of S1/S2 are computed from it. |
+  | S0 control | none | restore exit 0; `MUT install`; stdout is the expected output with `night-tier: true`; `MUT rows=<n>` with **`n >= 1`** and `cellsLen = 8 * n`. Keep this run's stdout, stderr and `MUT ranges` line: the mutations of S1/S2 are computed from it. |
   | S1 layout input past memory | `main.rs`: `layoutLen` := a constant `len` chosen from S0's numbers so that `mem < layoutBase + len < 2^32` and `len <= 0x7FFF_FFFF` | `layout input out of range`; the `MUT ranges` line of this run confirms `mem < end < 2^32`. The table is now also malformed, and the range reason is the one reported. |
   | S2 atom input past memory | the same for `atomLen` | `atom input out of range`, with the same confirmation |
-  | S3 cells length | `layoutCellsLen: 0` | `cells length does not match the row count`. With S0 this is the check of the snapshot producer's value, and that the fixture's table **has rows**: if S3 is accepted, the table is empty and the fixture is not evidence. |
+  | S3 cells length | `layoutCellsLen: 0` | `cells length does not match the row count`, and this run's `MUT ranges` line shows `cellsLen=0`. S0 shows a positive row count accepted with the producer's value; S3 shows the declared zero rejected: together, the consumer checks the field and the snapshot producer's value is the right one. |
   | S4 malformed table | `layoutLen: len - 4` | `partial row` |
-  | S5 caller's memory size | **unmodified image (S0's)**; `NightActivate` passes `uint64_t(env.layoutPtr) + env.layoutLen - 1` instead of `NightLinearMemoryBytes()` | `layout input out of range`, no `MUT install`: the verdict follows the value the caller passes. Every byte the parser could touch is backed. |
+  | S5 caller's memory size | **shell rebuilt** with `NightActivate` passing `uint64_t(env.layoutPtr) + env.layoutLen - 1` instead of `NightLinearMemoryBytes()`; then a **fresh image** made by the unmodified producer from the unmodified fixture (S0's image contains S0's shell and cannot be reused) | `layout input out of range`, no `MUT install`; `MUT ranges` shows the real `mem=` and the injected `limit=` one below the layout end: the verdict follows the value the caller passes, and every byte the parser could touch is backed. |
 
   No run hands the parser an extent that is not backed by memory with the range check
   disabled (revision 2's S5 did; removed).
@@ -961,6 +1004,17 @@ limit of 7.
     section that says none is to be added. **User decision (2026-12-08, after round 2):
     "Add it to H."** It is part of H. A valid producer cannot be affected: both producers
     carve the destinations out of real allocations below `2^32`.
+14. **The string-literal copy is unreachable with today's producers** (new in revision 4;
+    Codex, round 3; verified). `AtomTable::strlit_blob` is initialized empty
+    (`translate.rs:865`) and has no writer (`grep -rn 'strlit_blob' compiler nightmonkey
+    guest` finds only the field, the initializer and the getter), so the in-process
+    descriptor always carries `strlitLen = 0`, `strlitAddr = 0`, and the snapshot tool
+    places and writes an empty blob (`nightmonkey/src/main.rs:645,662,669`). The spec treats
+    the copy as a live write (`NightInproc.cpp:331-340`, "unchecked today"). H still guards
+    it as specified: the reader code exists and a producer may fill the blob again. But on
+    the real path the guard can only be shown with a seeded producer (Task 5.3), and its
+    standing cover is the unit tests of Task 5.1. A fact for the PR description; no scope
+    change.
 
 ## Review log
 
@@ -1014,4 +1068,22 @@ part (row 12).
 | 15 | `as_ptr() as u32` in temporary edits is guest-only (Claude nit) | yes | stated in Task 5.3 |
 | 16 | Delta 13 needs the user's sign-off (Codex, Astra) | n/a | user decision recorded: "Add it to H" |
 | 17 | Base reference (coordinator) | logs named | Verification cites `build-prh-base`, 147/147 in both lanes |
+
+### Round 3 — plan at `a1fd3de` — Claude: APPROVED with nits; Codex, Astra: CHANGES REQUIRED (evidence plan only)
+
+Each finding was checked against `330ea26`. None is rebutted. The reviewers upheld the
+round-2 partial rebuttal (Task 1 names eight failures).
+
+| # | Finding (who) | Verified | Disposition |
+|---|---|---|---|
+| 1 | The string-literal blob is never filled, so I0 cannot show `strlitLen > 0`, I3 has no write and I6 no copy (Codex High) | yes: `translate.rs:835,865,981-983` are the only uses of the field; `inprocess.rs:462-464,489,519`; the snapshot producer writes the same empty blob (`main.rs:645,662,669`) | shared temporary "seed" edit for I0s, I1, I3, I5, I6; I0 records `strlitLen == 0`; spec delta 14; fixture no longer claims a literal |
+| 2 | S5 cannot restore S0's image: it contains S0's shell (Codex, Astra) | yes: the tool transforms the shell it is given (`main.rs:194`, `:774`) | S5 rebuilds the shell with the caller mutation and makes a fresh image from the unmodified producer and fixture; S0's output kept; real `mem` and injected `limit` logged |
+| 3 | "3b removed" is not deterministic on the `0x2000_0000` fixture: 3d walks atom ids past the payload (Codex, Astra) | yes | that fixture is a plain exact-reason regression; the guard-removal mutant uses a fully backed 17-field row, run in isolation; the truncated `nfields = 17` case stays the swap killer |
+| 4 | I3's reason depends on `strlitLen`: the span must end before the first table byte (Claude, Astra) | yes: after H the `layoutCellsPtr` word is at byte 76 and the tables start at 140 | the seed is 8 bytes; I3's edit asserts the inequality from the constants in that run; the same bound stated and asserted in Task 5.1 case (b) |
+| 5 | I4 must compute its address from the mutated run's own descriptor (Codex) | yes: the base is that run's `Vec` allocation | `A` computed, asserted aligned and backed, and printed in the I4 run |
+| 6 | Install must move explicitly; move construction and assignment tested separately, with an owning target; empty range after a late rejection (Codex) | yes | stated in Owners and 5.2; three reuse cases and two move cases in Task 4 |
+| 7 | S3 alone does not show the table has rows (Codex) | yes | S0 records `rows >= 1` and `cellsLen`; S3 records the declared zero |
+| 8 | Task 4 stub: the reuse test is red, not green (Astra) | yes: the stub skips the range check, parses the valid bytes and accepts again | predicted red for the first-check and last-check cases; a parser-failing second call added as the case that is green under the stub |
+| 9 | Reason order between the two writes was ambiguous (Claude nit) | yes: the "Reasons" paragraph and 4.2 disagreed | one order: cells completely first, each write wrap then overlaps; two test cases |
+| 10 | The row index must not be a `std::vector` (Claude nit) | yes: exceptions are off, a failed allocation would abort | `malloc`'d array sorted with `std::sort` |
 
