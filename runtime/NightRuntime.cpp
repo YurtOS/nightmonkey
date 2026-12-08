@@ -7583,7 +7583,8 @@ static const NightSlotTable& NightSlotTableFor(JSContext* cx, uint32_t layout) {
   std::vector<std::pair<uint64_t, uint32_t>> ext;
   for (const auto& cand : RtLayouts(cx).rows) {
     if (cand.size() <= atoms.size() ||
-        !std::equal(atoms.begin(), atoms.end(), cand.begin())) {
+        !js::night::LayoutRowIsPrefix(atoms.data(), atoms.size(), cand.data(),
+                                      cand.size())) {
       continue;
     }
     for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size()); i++) {
@@ -7780,7 +7781,8 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
     bool ext = false;
     for (const auto& cand : RtLayouts(cx).rows) {
       if (cand.size() <= atoms.size() ||
-          !std::equal(atoms.begin(), atoms.end(), cand.begin())) {
+          !js::night::LayoutRowIsPrefix(atoms.data(), atoms.size(),
+                                        cand.data(), cand.size())) {
         continue;
       }
       for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size());

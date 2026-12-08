@@ -12,6 +12,8 @@
 #include <stdint.h>
 #include <string.h>  // memcpy
 
+#include <algorithm>  // std::equal
+
 #include "runtime/NightEnv.h"           // NightEnvDesc, NightEnvDescHeaderWords
 #include "runtime/NightRegistration.h"  // NightAotAbiVersion
 
@@ -56,30 +58,27 @@ struct NightRange {
 // A readable, representable input range: len <= PTRDIFF_MAX (0x7FFF'FFFF),
 // end <= memBytes, end < 2^32.
 inline bool NightInputRangeOk(NightRange r, uint64_t memBytes) {
-  (void)r;
-  (void)memBytes;
-  return true;
+  return r.len <= 0x7FFF'FFFFu && r.end() <= memBytes &&
+         r.end() < (uint64_t(1) << 32);
 }
 
 // Half-open; an empty range overlaps nothing.
 inline bool NightRangesOverlap(NightRange a, NightRange b) {
-  (void)a;
-  (void)b;
-  return false;
+  return a.len && b.len && a.base < b.end() && b.base < a.end();
 }
 
 // Non-strict: an <= bn and b[0..an) == a. A row is its own prefix; the empty
 // row is a prefix of every row.
 inline bool LayoutRowIsPrefix(const uint32_t* a, size_t an, const uint32_t* b,
                               size_t bn) {
-  (void)a;
-  (void)b;
-  return an <= bn;
+  return an <= bn && std::equal(a, a + an, b);
 }
 
 // The atom table: `u32 count`, then `count` x (`u32 char_len`, `char_len` x
 // LE `u16`). Visits each atom that decodes completely, in order, as
-// each(chars, clen); returns how many. 0 when len < 4.
+// each(chars, clen); returns how many. 0 when len < 4. The length test is a
+// divide: `clen * 2` wraps in a 32-bit size_t, and after `clen <=
+// remaining / 2` advancing by 2 * clen cannot.
 // Precondition: NightInputRangeOk({base, len}, memory size).
 template <typename F>
 uint32_t NightWalkAtoms(uint32_t base, uint32_t len, F&& each) {
@@ -94,7 +93,7 @@ uint32_t NightWalkAtoms(uint32_t base, uint32_t len, F&& each) {
       break;
     }
     uint32_t clen = br.u32();
-    if (br.remaining() < size_t(clen) * 2) {
+    if (clen > br.remaining() / 2) {
       break;
     }
     each(br.p, clen);
