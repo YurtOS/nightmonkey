@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>  // malloc, free
 #include <string.h>  // memcpy
 
 #include <algorithm>  // std::equal
@@ -104,6 +105,121 @@ uint32_t NightWalkAtoms(uint32_t base, uint32_t len, F&& each) {
 
 inline uint32_t NightCountAtoms(uint32_t base, uint32_t len) {
   return NightWalkAtoms(base, len, [](const uint8_t*, uint32_t) {});
+}
+
+class NightLayoutBlock;
+
+// The comparison counter's default: nothing.
+struct NightNoOp {
+  void operator()() const {}
+};
+
+// Checks the serialized layout table for internal consistency (the order of
+// the checks and their reasons are the contract; see the definition) and
+// copies its words into *out. Pure. nullptr = the table is consistent and
+// *out holds its words, not yet accepted; otherwise the reason, a static
+// string, and *out is untouched. onCompare is called once per row
+// comparison of the bound recomputation.
+template <typename OnCompare = NightNoOp>
+const char* NightParseLayoutTable(NightRange layout, NightRange cells,
+                                  uint32_t atomCount, NightLayoutBlock* out,
+                                  OnCompare&& onCompare = {});
+
+// Only NightParseLayoutTable can make one: it alone fills a block's words.
+class NightLayoutParseKey {
+  NightLayoutParseKey() = default;
+  template <typename OnCompare>
+  friend const char* NightParseLayoutTable(NightRange, NightRange, uint32_t,
+                                           NightLayoutBlock*, OnCompare&&);
+};
+
+// The accepted layout table: the serialized words, in one malloc'd block that
+// install reads. Move-only; a move leaves the source empty and not accepted.
+// Read sequentially through a Cursor; there is no by-index row access.
+class NightLayoutBlock {
+ public:
+  struct Row {
+    uint32_t nfields;
+    const uint32_t* fields;
+    uint32_t bound;
+    const uint32_t* claims;
+  };
+  // Yields the rows in table order; next() is called rowCount() times.
+  class Cursor {
+    const uint32_t* p_;
+
+   public:
+    explicit Cursor(const NightLayoutBlock& b)
+        : p_(b.words_ ? b.words_ + 2 : nullptr) {}
+    Row next() {
+      uint32_t n = p_[0];
+      Row r{n, p_ + 1, p_[1 + n], p_ + 2 + n};
+      p_ += 2 + 2 * size_t(n);
+      return r;
+    }
+  };
+
+  NightLayoutBlock() = default;
+  ~NightLayoutBlock() { free(words_); }
+  NightLayoutBlock(const NightLayoutBlock&) = delete;
+  NightLayoutBlock& operator=(const NightLayoutBlock&) = delete;
+  NightLayoutBlock(NightLayoutBlock&& o)
+      : words_(o.words_), nwords_(o.nwords_), accepted_(o.accepted_) {
+    o.words_ = nullptr;
+    o.nwords_ = 0;
+    o.accepted_ = false;
+  }
+  NightLayoutBlock& operator=(NightLayoutBlock&& o) {
+    if (this != &o) {
+      free(words_);
+      words_ = o.words_;
+      nwords_ = o.nwords_;
+      accepted_ = o.accepted_;
+      o.words_ = nullptr;
+      o.nwords_ = 0;
+      o.accepted_ = false;
+    }
+    return *this;
+  }
+
+  uint32_t flags() const { return words_ ? words_[0] : 0; }
+  uint32_t rowCount() const { return words_ ? words_[1] : 0; }
+  // The block itself, as the address range install reads.
+  NightRange range() const {
+    return {uint32_t(uintptr_t(words_)), uint32_t(nwords_ * 4)};
+  }
+  bool accepted() const { return accepted_; }
+  Cursor cursor() const { return Cursor(*this); }
+
+  // Takes ownership of `words` (malloc'd, `nwords` long); not accepted.
+  void adopt(NightLayoutParseKey, uint32_t* words, uint32_t nwords) {
+    *this = NightLayoutBlock();
+    words_ = words;
+    nwords_ = nwords;
+  }
+
+ private:
+  uint32_t* words_ = nullptr;
+  uint32_t nwords_ = 0;
+  bool accepted_ = false;
+};
+
+// Stub: copies the bytes and accepts every table (today's install does).
+template <typename OnCompare>
+const char* NightParseLayoutTable(NightRange layout, NightRange cells,
+                                  uint32_t atomCount, NightLayoutBlock* out,
+                                  OnCompare&& onCompare) {
+  (void)cells;
+  (void)atomCount;
+  (void)onCompare;
+  uint32_t nwords = (layout.len + 3) / 4;
+  auto* words = static_cast<uint32_t*>(malloc(nwords ? nwords * 4 : 4));
+  if (!words) {
+    return "out of memory";
+  }
+  memcpy(words, LinMem<const uint8_t>(layout.base), layout.len);
+  out->adopt(NightLayoutParseKey(), words, nwords);
+  return nullptr;
 }
 
 // Wasm pages to bytes, widened before the multiply: 65,536 pages is 2^32.
