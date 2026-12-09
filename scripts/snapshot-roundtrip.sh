@@ -83,7 +83,7 @@ status=0
 [ -s "$module" ] || fail "AOT module is empty or missing: $module"
 
 restore() { # <label> <module> [<expected night-tier value>]
-  local out=$work/$1.stdout status=0 count
+  local out=$work/$1.stdout want=$expected status=0 count
   # ${a[@]+...}: an empty array is "unbound" under set -u in bash < 4.4.
   "$runner" run ${runner_flags[@]+"${runner_flags[@]}"} "$2" > "$out" || status=$?
   [ "$status" -eq 0 ] || fail "restored $1 exited with status $status"
@@ -91,11 +91,13 @@ restore() { # <label> <module> [<expected night-tier value>]
     count=$(grep -c '^night-tier: ' "$out") || true
     [ "$count" -eq 1 ] || fail "restored $1: expected exactly one night-tier line, got $count"
     grep -qx "night-tier: $3" "$out" || fail "restored $1: expected night-tier: $3"
-    grep -v '^night-tier: ' "$out" > "$out.rest" || true
-    out=$out.rest
+    # The raw output is compared, byte for byte, with the tier line followed
+    # by the expected file (filtering lines would add a missing final newline).
+    want=$work/$1.expected
+    { printf 'night-tier: %s\n' "$3"; cat "$expected"; } > "$want"
   fi
-  if ! cmp -s "$expected" "$out"; then
-    diff -u "$expected" "$out" >&2 || true
+  if ! cmp -s "$want" "$out"; then
+    diff -u "$want" "$out" >&2 || true
     fail "restored $1 output differs from $expected"
   fi
 }

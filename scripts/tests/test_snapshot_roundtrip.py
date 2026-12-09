@@ -54,7 +54,8 @@ sys.exit(int(os.environ.get("RUNNER_STATUS", "0")))
 
 # Commands the script runs besides shell builtins; the tests' PATH holds only
 # these, so no host wasmtime can be found.
-SCRIPT_UTILITIES = ("basename", "cmp", "diff", "dirname", "grep", "mktemp", "rm")
+SCRIPT_UTILITIES = ("basename", "cat", "cmp", "diff", "dirname", "grep", "mktemp",
+                    "rm")
 
 
 def write_tool(path, body):
