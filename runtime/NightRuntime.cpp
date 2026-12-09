@@ -1727,8 +1727,6 @@ bool night_runtime_install_env(JSContext* cx,
                 });
     }
   }
-  // Likely this-layout table: u32 count, then per layout u32 nfields +
-  // nfields x u32 atomId (predicted slot == position).
   {
     // The accepted table (NightAcceptLayout): every row is complete and
     // every bound is 16 + 8 * its clump's longest row.
