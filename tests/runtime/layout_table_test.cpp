@@ -848,6 +848,7 @@ void accept_marks_block_accepted() {
   CHECK(b.accepted());
   CHECK(b.rowCount() == 2);
   CHECK(b.range().len == f.layout.len);
+  CHECK(b.atomCount() == 3);  // install builds and checks this many atoms
 }
 void accept_reuse_parser_failure() {
   Fixture good;
@@ -880,8 +881,10 @@ void block_move_construct() {
   NightLayoutBlock c(std::move(b));
   CHECK(c.accepted());
   CHECK(c.range().base == r.base && c.range().len == r.len);
+  CHECK(c.atomCount() == 3);
   CHECK(!b.accepted());
   CHECK(b.range().base == 0 && b.range().len == 0);
+  CHECK(b.atomCount() == 0);
 }
 // The target's old block is freed by the move assignment; a test cannot see
 // that (checked by reading operator=).
@@ -896,8 +899,10 @@ void block_move_assign() {
   t = std::move(b);
   CHECK(t.accepted());
   CHECK(t.range().base == r.base && t.range().len == r.len);
+  CHECK(t.atomCount() == 3);
   CHECK(!b.accepted());
   CHECK(b.range().len == 0);
+  CHECK(b.atomCount() == 0);
 }
 
 // --- NightInprocPrepare ------------------------------------------------------------

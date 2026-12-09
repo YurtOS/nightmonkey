@@ -172,9 +172,13 @@ class NightLayoutBlock {
   NightLayoutBlock(const NightLayoutBlock&) = delete;
   NightLayoutBlock& operator=(const NightLayoutBlock&) = delete;
   NightLayoutBlock(NightLayoutBlock&& o)
-      : words_(o.words_), nwords_(o.nwords_), accepted_(o.accepted_) {
+      : words_(o.words_),
+        nwords_(o.nwords_),
+        atomCount_(o.atomCount_),
+        accepted_(o.accepted_) {
     o.words_ = nullptr;
     o.nwords_ = 0;
+    o.atomCount_ = 0;
     o.accepted_ = false;
   }
   NightLayoutBlock& operator=(NightLayoutBlock&& o) {
@@ -182,9 +186,11 @@ class NightLayoutBlock {
       free(words_);
       words_ = o.words_;
       nwords_ = o.nwords_;
+      atomCount_ = o.atomCount_;
       accepted_ = o.accepted_;
       o.words_ = nullptr;
       o.nwords_ = 0;
+      o.atomCount_ = 0;
       o.accepted_ = false;
     }
     return *this;
@@ -197,6 +203,8 @@ class NightLayoutBlock {
     return {uint32_t(uintptr_t(words_)), uint32_t(nwords_ * 4)};
   }
   bool accepted() const { return accepted_; }
+  // The atom count the row ids were checked against (0 until accepted).
+  uint32_t atomCount() const { return atomCount_; }
   Cursor cursor() const { return Cursor(*this); }
 
   // Takes ownership of `words` (malloc'd, `nwords` long); not accepted.
@@ -210,10 +218,14 @@ class NightLayoutBlock {
   friend const char* NightAcceptLayout(const NightEnvDesc&, uint64_t,
                                        NightRange, NightRange,
                                        NightLayoutBlock*);
-  void setAccepted() { accepted_ = true; }
+  void setAccepted(uint32_t atomCount) {
+    accepted_ = true;
+    atomCount_ = atomCount;
+  }
 
   uint32_t* words_ = nullptr;
   uint32_t nwords_ = 0;
+  uint32_t atomCount_ = 0;
   bool accepted_ = false;
 };
 
@@ -442,7 +454,7 @@ inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
     *out = NightLayoutBlock();
     return why;
   }
-  out->setAccepted();
+  out->setAccepted(atomCount);
   return nullptr;
 }
 

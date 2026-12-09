@@ -1547,13 +1547,15 @@ static void BuildBindingOfAtom() {
 }
 
 // Build the property-name atom table from the merge-embedded data (`u32 count`,
-// then `count` x (`u32 char_len`, `char_len` x LE `u16`)).
-static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
+// then `count` x (`u32 char_len`, `char_len` x LE `u16`)). `accepted` is the
+// count NightAcceptLayout checked the layout rows' atom ids against; the walk
+// must find the same table, or those ids could index past it.
+static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len, uint32_t accepted) {
   JSContext* cx = CurrentNightContext();
   RtNames(cx).atoms.clear();
   RtNames(cx).latin1.clear();
   RtNames(cx).latin1Ok.clear();
-  RtNames(cx).atoms.reserve(js::night::NightCountAtoms(atom_ptr, atom_len));
+  RtNames(cx).atoms.reserve(accepted);
   js::night::NightWalkAtoms(atom_ptr, atom_len, [cx](const uint8_t* chars,
                                                      uint32_t clen) {
     std::u16string s;
@@ -1577,6 +1579,8 @@ static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
     RtNames(cx).latin1.push_back(std::move(l));
     RtNames(cx).atoms.push_back(std::move(s));
   });
+  MOZ_RELEASE_ASSERT(RtNames(cx).atoms.size() == accepted,
+                     "atom table changed after acceptance");
 }
 
 int32_t night_runtime_regex_ci_compare(uint32_t a_ptr, uint32_t b_ptr,
@@ -1653,7 +1657,7 @@ bool night_runtime_install_env(JSContext* cx,
   MOZ_RELEASE_ASSERT(sizeof(js::NativeObject) == 16 && sizeof(JS::Value) == 8,
                      "NativeObject fixed-slot layout drift (baked offsets)");
 #endif
-  BuildAtoms(env.atomPtr, env.atomLen);
+  BuildAtoms(env.atomPtr, env.atomLen, table.atomCount());
   // AOT regex matcher table -> runtime nightData().regexTable (see
   // NightRuntime.h for the wire format). Pattern chars point directly into the
   // embedded segment (it is never reused).
