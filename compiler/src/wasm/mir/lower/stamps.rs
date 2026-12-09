@@ -6,7 +6,9 @@ impl<'a> Lower<'a> {
     /// A layout constructor's first stamp of its completed `this`, inline
     /// (`night_runtime_ctor_stamp`'s gates): an object still under construction whose early key is ours
     /// or none, with a slot span covering the row, gets the layout's idx
-    /// plus the validity bits that survived construction.
+    /// plus the validity bits that survived construction. A layout with no
+    /// early key has no keyed arm: `ctor.stamp` keeps the keyless one,
+    /// `ctor.publish` (exact) emits nothing.
     pub(super) fn ctor_stamp_inline(
         &mut self,
         thisv: Value,
@@ -15,6 +17,10 @@ impl<'a> Lower<'a> {
         keep: u32,
         exact: bool,
     ) {
+        let mine = early_key(layout);
+        if exact && mine.is_none() {
+            return;
+        }
         let done = self.body.add_block();
         let tag = self.tag_of(thisv);
         let is_obj = self.tag_is(tag, TAG_OBJECT as u32);
@@ -26,14 +32,20 @@ impl<'a> Lower<'a> {
         self.check(sent, done);
         let km = self.i32c(EARLY_KEY_MAX << EARLY_KEY_SHIFT);
         let key = self.bin(Operator::I32And, w0, km, Type::I32);
-        let mine = self.i32c((layout + 1) << EARLY_KEY_SHIFT);
-        let ours = self.bin(Operator::I32Eq, key, mine, Type::I32);
-        let owned = if exact {
-            ours
-        } else {
-            let z = self.i32c(0);
-            let none = self.bin(Operator::I32Eq, key, z, Type::I32);
-            self.bin(Operator::I32Or, none, ours, Type::I32)
+        let ours = mine.map(|k| {
+            let mine = self.i32c(k << EARLY_KEY_SHIFT);
+            self.bin(Operator::I32Eq, key, mine, Type::I32)
+        });
+        let owned = match (exact, ours) {
+            (true, Some(ours)) => ours,
+            _ => {
+                let z = self.i32c(0);
+                let none = self.bin(Operator::I32Eq, key, z, Type::I32);
+                match ours {
+                    Some(ours) => self.bin(Operator::I32Or, none, ours, Type::I32),
+                    None => none,
+                }
+            }
         };
         self.check(owned, done);
         let shape = self.load_i32(obj, SHAPE_OFFSET);
@@ -481,7 +493,12 @@ impl<'a> Lower<'a> {
         let km = self.i32c(EARLY_KEY_MAX << EARLY_KEY_SHIFT);
         let key = self.bin(Operator::I32And, w0, km, Type::I32);
         let mut k_ok = self.bin(Operator::I32Eq, key, z, Type::I32);
-        for k in std::iter::once(layout + 1).chain(prefixes.iter().copied().filter(|&p| p != 0)) {
+        // Prefixes are `id + 1`, 0 for none. An unrepresentable key is
+        // dropped, not shifted.
+        let keys = std::iter::once(layout)
+            .chain(prefixes.iter().filter(|&&p| p != 0).map(|&p| p - 1))
+            .filter_map(early_key);
+        for k in keys {
             let kv = self.i32c(k << EARLY_KEY_SHIFT);
             let e = self.bin(Operator::I32Eq, key, kv, Type::I32);
             k_ok = self.bin(Operator::I32Or, k_ok, e, Type::I32);
