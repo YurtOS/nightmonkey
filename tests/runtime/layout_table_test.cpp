@@ -927,7 +927,7 @@ struct Desc {
   uint32_t off[Parts] = {};
   uint32_t len[Parts] = {};
   alignas(8) uint8_t cells[16] = {};
-  alignas(8) uint8_t dest[8] = {};
+  alignas(8) uint8_t dest[16] = {};  // 8 used; the rest catches a long copy
   explicit Desc(Bytes layout = GoodLayout()) {
     b.reserve(4096);  // the address stays put
     b.resize(kRegionBytes);
@@ -965,6 +965,13 @@ struct Desc {
   uint32_t size() const { return uint32_t(b.size()); }
   const char* prepare(NightEnvDesc* env, NightLayoutBlock* t) {
     return NightInprocPrepare(b.data(), size(), k4GiB, env, t);
+  }
+  // Appends `n` backing bytes (0x5A) that the declared length leaves out,
+  // so a copy that reads past the descriptor changes the destination.
+  uint32_t addBacking(uint32_t n) {
+    uint32_t declared = size();
+    b.insert(b.end(), n, 0x5A);
+    return declared;
   }
 };
 
@@ -1082,6 +1089,32 @@ void inproc_atom_len_past_desc() {
   NightEnvDesc env;
   NightLayoutBlock t;
   EXPECT_REASON(d.prepare(&env, &t), "atom table outside the descriptor");
+}
+// The string-literal source must lie inside the declared descriptor; the
+// layout and the destination are good. A rejection leaves no accepted block.
+void inproc_strlit_offset_past_desc() {
+  Desc d;
+  uint32_t declared = d.addBacking(8);
+  d.set(2, declared + 1);
+  d.set(3, 4);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REJECTED_BLOCK(
+      t, NightInprocPrepare(d.b.data(), declared, k4GiB, &env, &t),
+      "environment descriptor string table truncated");
+  CHECK(AllBytes(d.dest, sizeof(d.dest), 0));
+}
+void inproc_strlit_len_past_desc() {
+  Desc d;
+  uint32_t declared = d.addBacking(8);
+  CHECK(d.off[Desc::Strlit] + d.len[Desc::Strlit] == declared);
+  d.set(3, d.len[Desc::Strlit] + 1);
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  EXPECT_REJECTED_BLOCK(
+      t, NightInprocPrepare(d.b.data(), declared, k4GiB, &env, &t),
+      "environment descriptor string table truncated");
+  CHECK(AllBytes(d.dest, sizeof(d.dest), 0));
 }
 void inproc_strlit_empty_is_no_write() {
   {
@@ -1220,6 +1253,8 @@ const Case kCases[] = {
     CASE(inproc_layout_len_past_desc),
     CASE(inproc_atom_offset_past_desc),
     CASE(inproc_atom_len_past_desc),
+    CASE(inproc_strlit_offset_past_desc),
+    CASE(inproc_strlit_len_past_desc),
     CASE(inproc_strlit_empty_is_no_write),
     CASE(inproc_header_regressions),
 };
