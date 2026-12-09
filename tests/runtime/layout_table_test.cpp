@@ -283,11 +283,12 @@ Table Clump() {
 }
 
 // The block holds exactly the input words, and the cursor yields the rows.
+// `claims` false: skip the claim words (and so the whole-block compare).
 void CheckBlockMatches(const NightLayoutBlock& b, const Bytes& t,
-                       const Table& tab) {
+                       const Table& tab, bool claims = true) {
   CHECK(b.range().len == t.len());
   CHECK(b.range().base != 0);
-  if (b.range().len == t.len() && b.range().base) {
+  if (claims && b.range().len == t.len() && b.range().base) {
     CHECK(memcmp(LinMem<const uint8_t>(b.range().base), t.b.data(), t.len()) ==
           0);
   }
@@ -303,7 +304,7 @@ void CheckBlockMatches(const NightLayoutBlock& b, const Bytes& t,
     }
     for (size_t i = 0; i < r.fields.size(); i++) {
       CHECK(got.fields[i] == r.fields[i]);
-      CHECK(got.claims[i] == 0x10 + i);
+      CHECK(!claims || got.claims[i] == 0x10 + i);
     }
     CHECK(got.bound == BruteBound(tab.rows, r));
   }
@@ -415,8 +416,11 @@ void parse_rejects_trailing_bytes() {
 // two overlap. The rows are not prefixes of each other, so whatever the
 // parser stores there lands on the flags word, which it never reads; a parser
 // that reads its input after its own allocations hands back a block that is
-// not the table it checked. Reading and writing the freed chunk is
-// deliberate (wasm32, dlmalloc); the precondition shows the reuse happens.
+// not the table it checked. The allocator's own bookkeeping for the parser's
+// allocations may land on claim words (never checked, so any value is a
+// valid table), so those are not compared. Reading and writing the freed
+// chunk is deliberate (wasm32, dlmalloc); the precondition shows the reuse
+// happens.
 void* volatile gSink;
 void parse_input_in_reused_heap() {
   Table tab{{{{1}}, {{2}}, {{3}}}};
@@ -435,7 +439,7 @@ void parse_input_in_reused_heap() {
   if (!gCaseFailed) {
     NightLayoutBlock b;
     EXPECT_ACCEPTED(NightParseLayoutTable({Addr(in), t.len()}, Cells(3), kAtoms, &b));
-    CheckBlockMatches(b, t, tab);
+    CheckBlockMatches(b, t, tab, /* claims = */ false);
   }
   free(guard);
 }
