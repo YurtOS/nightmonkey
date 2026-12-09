@@ -11,8 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>   // fprintf
-#include <stdlib.h>  // malloc, free
-#include <string.h>  // memcpy
+#include <stdlib.h>  // malloc, free, abort
+#include <string.h>  // memcpy, memmove
 
 #include <algorithm>  // std::equal, std::lexicographical_compare, std::sort
 
@@ -232,28 +232,45 @@ class NightLayoutBlock {
 //   6. cells.base is 8-aligned;
 //   7. each bound is 16 + 8 * the longest row it is a prefix of (itself
 //      included), recomputed by sorting the rows and one stack pass.
-// Only then is the block allocated and the words copied (8). The only other
-// allocation is the temporary row index, sized by the checked rowCount.
+// After check 1 the input is copied, once, into the buffer that becomes the
+// block, and checks 2-7 read only that copy: the input range is only known to
+// be inside linear memory (NightAcceptLayout checks it first, so the copy is
+// bounded by real memory), not to be owned, and it may name heap memory this
+// function's own allocations reuse. The only other allocation is the
+// temporary row index, sized by the checked rowCount.
 template <typename OnCompare>
 const char* NightParseLayoutTable(NightRange layout, NightRange cells,
                                   uint32_t atomCount, NightLayoutBlock* out,
                                   OnCompare&& onCompare) {
-  const uint8_t* in = LinMem<const uint8_t>(layout.base);
+  if (layout.len < 8) {
+    return "layout table has no header";
+  }
+  struct Owned {
+    uint32_t* p;
+    ~Owned() { free(p); }
+  } copy{static_cast<uint32_t*>(malloc(layout.len))};
+  if (!copy.p) {
+    return "out of memory";
+  }
+  // memmove: the input may overlap the new buffer when it names free memory.
+  memmove(copy.p, LinMem<const uint8_t>(layout.base), layout.len);
+  const uint8_t* in = reinterpret_cast<const uint8_t*>(copy.p);
   auto word = [in](uint32_t off) {
     uint32_t v;
     memcpy(&v, in + off, sizeof(v));
     return v;
   };
-  // A checked row's atom ids, copied out (the input need not be aligned).
+  // A checked row's atom ids, copied out. The count is re-read from the copy,
+  // which nothing else writes; check 3 bounded it.
   auto fieldsOf = [&](uint32_t off, uint32_t (&f)[16]) {
     uint32_t n = word(off);
+    if (n > 16) {
+      abort();
+    }
     memcpy(f, in + off + 4, 4 * size_t(n));
     return n;
   };
 
-  if (layout.len < 8) {
-    return "layout table has no header";
-  }
   uint32_t rowCount = word(4);
   if (rowCount >= 0x7FFF) {
     return "row count out of range";
@@ -347,12 +364,8 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
     }
   }
 
-  auto* words = static_cast<uint32_t*>(malloc(layout.len));
-  if (!words) {
-    return "out of memory";
-  }
-  memcpy(words, in, layout.len);
-  out->adopt(NightLayoutParseKey(), words, layout.len / 4);
+  out->adopt(NightLayoutParseKey(), copy.p, layout.len / 4);
+  copy.p = nullptr;
   return nullptr;
 }
 
