@@ -6383,8 +6383,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
 
     /// The allocation word of a `new` whose callee is the constructor of
     /// the layout with early key `k`.
-    fn alloc_word_of(k: u32) -> u32 {
-        let (_, helpers) = module_with_helpers();
+    fn alloc_word_of(helpers: Helpers, k: u32) -> u32 {
         let source = Source {
             objects: Vec::new(),
             global_object: None,
@@ -6423,25 +6422,26 @@ b0(v0: obj{{Function(s1)}}, v1: val):
     #[test]
     fn early_key_alloc_word() {
         const KEYLESS: u32 = 0x8002_0000;
+        let (_, helpers) = module_with_helpers();
         let mut failures = Vec::new();
-        let got = alloc_word_of(K_OK);
+        let got = alloc_word_of(helpers, K_OK);
         if got != 0xBFFE_0000 {
             failures.push(format!("alloc k={K_OK:x}: got {got:x}, want bffe0000"));
         }
         for k in K_BAD {
-            let got = alloc_word_of(k);
+            let got = alloc_word_of(helpers, k);
             if got != KEYLESS {
                 failures.push(format!("alloc k={k:x}: got {got:x}, want {KEYLESS:x}"));
             }
         }
         let bad: Vec<u32> = (0x1000..=0x7FFF)
-            .filter(|&k| alloc_word_of(k) != KEYLESS)
+            .filter(|&k| alloc_word_of(helpers, k) != KEYLESS)
             .collect();
         if let Some(&first) = bad.first() {
             failures.push(format!(
                 "alloc every k: {} of 28672 fail, first k={first:x} got {:x}",
                 bad.len(),
-                alloc_word_of(first)
+                alloc_word_of(helpers, first)
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));

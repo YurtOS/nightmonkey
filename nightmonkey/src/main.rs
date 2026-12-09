@@ -678,11 +678,11 @@ fn main() -> Result<()> {
     for (sid, &idx) in &sid_to_index {
         let script = night_compiler::ids::ScriptId::new(*sid);
         if let Some(&n) = env.ctor_nslots_tx.get(&script) {
-            // An id with no early key gets a zero key half: the object is
-            // then allocated keyless, sized, with SLOTS seeded, as the
-            // emitter's allocation word does. The key MUST be the
-            // emitter's: this half is shifted straight into the early-key
-            // region, where a spilling key would set the RANGES bit.
+            // An id with no early key gets a zero key half, matching the
+            // keyless allocation word the emitter builds for that id. The
+            // key MUST be the emitter's: this half is shifted straight into
+            // the early-key region, where a spilling key would set the
+            // RANGES bit.
             let key = env.stamp_ctors_tx.get(&script).map_or(0, |si| {
                 night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0)
             });
