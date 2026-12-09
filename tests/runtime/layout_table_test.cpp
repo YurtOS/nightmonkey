@@ -914,12 +914,16 @@ void block_move_construct() {
   NightLayoutBlock b;
   EXPECT_ACCEPTED(f.accept(&b));
   NightRange r = b.range();
+  NightRange a = b.atoms();
+  CHECK(a.base != 0 && a.len != 0);
   NightLayoutBlock c(std::move(b));
   CHECK(c.accepted());
   CHECK(c.range().base == r.base && c.range().len == r.len);
+  CHECK(c.atoms().base == a.base && c.atoms().len == a.len);
   CHECK(c.atomCount() == 3);
   CHECK(!b.accepted());
   CHECK(b.range().base == 0 && b.range().len == 0);
+  CHECK(b.atoms().base == 0 && b.atoms().len == 0);
   CHECK(b.atomCount() == 0);
 }
 // The target's old block is freed by the move assignment; a test cannot see
@@ -931,13 +935,18 @@ void block_move_assign() {
   EXPECT_ACCEPTED(f.accept(&b));
   EXPECT_ACCEPTED(f.accept(&t));
   NightRange r = b.range();
+  NightRange a = b.atoms();
+  CHECK(a.base != 0 && a.len != 0);
   CHECK(t.range().base != r.base);
+  CHECK(t.atoms().base != a.base);
   t = std::move(b);
   CHECK(t.accepted());
   CHECK(t.range().base == r.base && t.range().len == r.len);
+  CHECK(t.atoms().base == a.base && t.atoms().len == a.len);
   CHECK(t.atomCount() == 3);
   CHECK(!b.accepted());
   CHECK(b.range().len == 0);
+  CHECK(b.atoms().base == 0 && b.atoms().len == 0);
   CHECK(b.atomCount() == 0);
 }
 
