@@ -407,6 +407,39 @@ void parse_rejects_trailing_bytes() {
   NightLayoutBlock b;
   EXPECT_REASON(Parse(t, 5, &b), "trailing bytes");
 }
+// A layout input in heap memory that is free when the parser runs. The
+// snapshot path checks only that the range is inside linear memory, so it can
+// name a chunk the parser's own allocations then reuse. Here the input lies
+// 24 bytes into a freed 4000-byte chunk (past any allocator bookkeeping) and
+// the parser's 40-byte allocation is carved from the chunk's start, so the
+// two overlap. The rows are not prefixes of each other, so whatever the
+// parser stores there lands on the flags word, which it never reads; a parser
+// that reads its input after its own allocations hands back a block that is
+// not the table it checked. Reading and writing the freed chunk is
+// deliberate (wasm32, dlmalloc); the precondition shows the reuse happens.
+void* volatile gSink;
+void parse_input_in_reused_heap() {
+  Table tab{{{{1}}, {{2}}, {{3}}}};
+  Bytes t = tab.bytes();
+  auto* chunk = static_cast<uint8_t*>(malloc(4000));
+  void* guard = malloc(16);  // keeps the chunk from merging with the top
+  gSink = chunk;  // stores keep the compiler from eliding the allocations
+  gSink = guard;
+  free(chunk);
+  void* probe = malloc(40);
+  gSink = probe;
+  CHECK(probe == chunk);
+  free(probe);
+  uint8_t* in = chunk + 24;
+  memcpy(in, t.b.data(), t.len());
+  if (!gCaseFailed) {
+    NightLayoutBlock b;
+    EXPECT_ACCEPTED(NightParseLayoutTable({Addr(in), t.len()}, Cells(3), kAtoms, &b));
+    CheckBlockMatches(b, t, tab);
+  }
+  free(guard);
+}
+
 // A fully backed 17-field row: valid atom ids, the consistent bound
 // (16 + 8 * 17) and a matching cells length. Only the field limit rejects it.
 void parse_rejects_17_fields_backed() {
@@ -1125,6 +1158,7 @@ const Case kCases[] = {
     CASE(parse_accepts_16_fields),
     CASE(parse_accepts_more_rows_than_early_keys),
     CASE(parse_accepts_odd_address),
+    CASE(parse_input_in_reused_heap),
     CASE(parse_rejects_no_header),
     CASE(parse_rejects_partial_before_nfields),
     CASE(parse_rejects_partial_in_fields),
