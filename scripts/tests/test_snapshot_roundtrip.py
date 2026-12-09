@@ -145,6 +145,20 @@ class SnapshotRoundtripTests(unittest.TestCase):
         self.assertEqual(snap_line, f"runner run {snapshot}")
         self.assertEqual(aot_line, f"runner run {module}")
 
+    def test_builtin_fixture_requires_a_tier_line(self):
+        # Both restores print exactly the expected output and no tier line:
+        # an inactive tier must not pass the built-in fixture.
+        result = self.run_script()
+        self.assert_fails(result, 1,
+                          "restored snapshot: expected exactly one night-tier line", True)
+
+    def test_passes_with_tier_lines(self):
+        result = self.run_script(SNAPSHOT_OUTPUT="night-tier: false\n" + self.expected,
+                                 AOT_OUTPUT="night-tier: true\n" + self.expected)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("snapshot round-trip passed", result.stdout)
+        self.assertEqual(len(self.runner_calls()), 2, self.call_log())
+
     def test_explicit_build_dir_program_and_expected(self):
         other = self.root / "other build"
         shutil.copytree(self.root / "build", other)
