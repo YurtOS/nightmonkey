@@ -1547,9 +1547,9 @@ static void BuildBindingOfAtom() {
 }
 
 // Build the property-name atom table from the merge-embedded data (`u32 count`,
-// then `count` x (`u32 char_len`, `char_len` x LE `u16`)). `accepted` is the
-// count NightAcceptLayout checked the layout rows' atom ids against; the walk
-// must find the same table, or those ids could index past it.
+// then `count` x (`u32 char_len`, `char_len` x LE `u16`)), read from the
+// accepted block's own copy. `accepted` is that copy's count, which the layout
+// rows' atom ids were checked against; the walk must find the same table.
 static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len, uint32_t accepted) {
   JSContext* cx = CurrentNightContext();
   RtNames(cx).atoms.clear();
@@ -1657,7 +1657,7 @@ bool night_runtime_install_env(JSContext* cx,
   MOZ_RELEASE_ASSERT(sizeof(js::NativeObject) == 16 && sizeof(JS::Value) == 8,
                      "NativeObject fixed-slot layout drift (baked offsets)");
 #endif
-  BuildAtoms(env.atomPtr, env.atomLen, table.atomCount());
+  BuildAtoms(table.atoms().base, table.atoms().len, table.atomCount());
   // AOT regex matcher table -> runtime nightData().regexTable (see
   // NightRuntime.h for the wire format). Pattern chars point directly into the
   // embedded segment (it is never reused).

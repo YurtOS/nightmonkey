@@ -716,11 +716,11 @@ void accept_atom_after_oversized_rejected() {
 
 void writes_wrap() {
   NightEnvDesc env;
-  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFF0, 16}, {}, {}) == nullptr);
-  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {}, {}),
+  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFF0, 16}, {}, {}, {}) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {}, {}, {}),
                 "cells range wraps");
-  CHECK(NightCheckWrites(env, {}, {}, {0xFFFF'FFF0, 16}, {}) == nullptr);
-  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0xFFFF'FFF8, 16}, {}),
+  CHECK(NightCheckWrites(env, {}, {}, {0xFFFF'FFF0, 16}, {}, {}) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0xFFFF'FFF8, 16}, {}, {}),
                 "string-literal range wraps");
 }
 void writes_each_table() {
@@ -735,11 +735,11 @@ void writes_each_table() {
     env.*ptrs[i] = 0x1000;
     env.*lens[i] = 0x100;
     // Sharing one byte, the table's last.
-    EXPECT_REASON(NightCheckWrites(env, {}, {0x10FF, 8}, {}, {}),
+    EXPECT_REASON(NightCheckWrites(env, {}, {0x10FF, 8}, {}, {}, {}),
                   "cells overlap an input table");
-    EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x10FF, 8}, {}),
+    EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x10FF, 8}, {}, {}),
                   "string-literal destination overlaps an input table");
-    CHECK(NightCheckWrites(env, {}, {0x1100, 8}, {0x0FF8, 8}, {}) == nullptr);
+    CHECK(NightCheckWrites(env, {}, {0x1100, 8}, {0x0FF8, 8}, {}, {}) == nullptr);
   }
 }
 // The isolated proof of the gbind protection: only gbind is set, no
@@ -753,7 +753,7 @@ void writes_gbind_isolated() {
   env.gbindLen = g.len;
   NightRange cells{AlignUp8(g.base + 4), 8};
   CHECK(cells.end() <= g.end());
-  EXPECT_REASON(NightCheckWrites(env, {}, cells, {}, {}),
+  EXPECT_REASON(NightCheckWrites(env, {}, cells, {}, {}, {}),
                 "cells overlap an input table");
 }
 void writes_descriptor() {
@@ -761,52 +761,63 @@ void writes_descriptor() {
   env.atomPtr = 0x8000;
   env.atomLen = 0x10;
   NightRange desc{0x2000, 0x100};
-  EXPECT_REASON(NightCheckWrites(env, desc, {0x2010, 8}, {}, {}),
+  EXPECT_REASON(NightCheckWrites(env, desc, {0x2010, 8}, {}, {}, {}),
                 "cells overlap the descriptor");
-  EXPECT_REASON(NightCheckWrites(env, desc, {}, {0x2010, 8}, {}),
+  EXPECT_REASON(NightCheckWrites(env, desc, {}, {0x2010, 8}, {}, {}),
                 "string-literal destination overlaps the descriptor");
 }
 void writes_block_cells() {
   NightEnvDesc env;
   NightRange block{0x3000, 0x40};
   const char* want = "cells overlap the layout block";
-  EXPECT_REASON(NightCheckWrites(env, {}, {0x3010, 8}, {}, block), want);
-  EXPECT_REASON(NightCheckWrites(env, {}, {0x2FF9, 8}, {}, block), want);
-  EXPECT_REASON(NightCheckWrites(env, {}, {0x303F, 8}, {}, block), want);
-  CHECK(NightCheckWrites(env, {}, {0x2FF8, 8}, {}, block) == nullptr);
-  CHECK(NightCheckWrites(env, {}, {0x3040, 8}, {}, block) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x3010, 8}, {}, block, {}), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x2FF9, 8}, {}, block, {}), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x303F, 8}, {}, block, {}), want);
+  CHECK(NightCheckWrites(env, {}, {0x2FF8, 8}, {}, block, {}) == nullptr);
+  CHECK(NightCheckWrites(env, {}, {0x3040, 8}, {}, block, {}) == nullptr);
 }
 void writes_block_extra() {
   NightEnvDesc env;
   NightRange block{0x3000, 0x40};
   const char* want = "string-literal destination overlaps the layout block";
-  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x3010, 8}, block), want);
-  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x2FF9, 8}, block), want);
-  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x303F, 8}, block), want);
-  CHECK(NightCheckWrites(env, {}, {}, {0x2FF8, 8}, block) == nullptr);
-  CHECK(NightCheckWrites(env, {}, {}, {0x3040, 8}, block) == nullptr);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x3010, 8}, block, {}), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x2FF9, 8}, block, {}), want);
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x303F, 8}, block, {}), want);
+  CHECK(NightCheckWrites(env, {}, {}, {0x2FF8, 8}, block, {}) == nullptr);
+  CHECK(NightCheckWrites(env, {}, {}, {0x3040, 8}, block, {}) == nullptr);
+}
+// The block's atom copy is protected like its layout words.
+void writes_block_atoms() {
+  NightEnvDesc env;
+  NightRange atoms{0x3000, 0x40};
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x303F, 8}, {}, {}, atoms),
+                "cells overlap the layout block");
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {0x2FF9, 8}, {}, atoms),
+                "string-literal destination overlaps the layout block");
+  CHECK(NightCheckWrites(env, {}, {0x2FF8, 8}, {0x3040, 8}, {}, atoms) ==
+        nullptr);
 }
 void writes_order_cells_first() {
   NightEnvDesc env;
   env.fusePtr = 0x1000;
   env.fuseLen = 0x10;
   NightRange block{0x3000, 0x40};
-  EXPECT_REASON(NightCheckWrites(env, {}, {0x1008, 8}, {0xFFFF'FFF8, 16}, block),
+  EXPECT_REASON(NightCheckWrites(env, {}, {0x1008, 8}, {0xFFFF'FFF8, 16}, block, {}),
                 "cells overlap an input table");
-  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {0x3000, 8}, block),
+  EXPECT_REASON(NightCheckWrites(env, {}, {0xFFFF'FFF8, 16}, {0x3000, 8}, block, {}),
                 "cells range wraps");
 }
 void writes_empty_ranges_never_reject() {
   NightEnvDesc env;
   env.regexPtr = 0x1004;  // a zero-length table inside the cells
   NightRange block{0x3000, 0x40};
-  CHECK(NightCheckWrites(env, {}, {0x1000, 16}, {}, block) == nullptr);
-  CHECK(NightCheckWrites(env, {0x3000, 0x40}, {0x3010, 0}, {0x3010, 0}, block) ==
+  CHECK(NightCheckWrites(env, {}, {0x1000, 16}, {}, block, {}) == nullptr);
+  CHECK(NightCheckWrites(env, {0x3000, 0x40}, {0x3010, 0}, {0x3010, 0}, block, {}) ==
         nullptr);
-  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFFF, 0}, {0xFFFF'FFFF, 0}, block) ==
+  CHECK(NightCheckWrites(env, {}, {0xFFFF'FFFF, 0}, {0xFFFF'FFFF, 0}, block, {}) ==
         nullptr);
   // The two writes are not compared with each other.
-  CHECK(NightCheckWrites(env, {}, {0x5000, 16}, {0x5008, 8}, block) == nullptr);
+  CHECK(NightCheckWrites(env, {}, {0x5000, 16}, {0x5008, 8}, block, {}) == nullptr);
 }
 void writes_live_block() {
   Bytes t = GoodLayout();
@@ -816,11 +827,11 @@ void writes_live_block() {
   NightRange r = b.range();
   CHECK(r.len == t.len() && r.base >= 8);
   NightEnvDesc env;
-  EXPECT_REASON(NightCheckWrites(env, {}, {r.base, 8}, {}, r),
+  EXPECT_REASON(NightCheckWrites(env, {}, {r.base, 8}, {}, r, {}),
                 "cells overlap the layout block");
-  EXPECT_REASON(NightCheckWrites(env, {}, {}, {r.base + r.len - 1, 8}, r),
+  EXPECT_REASON(NightCheckWrites(env, {}, {}, {r.base + r.len - 1, 8}, r, {}),
                 "string-literal destination overlaps the layout block");
-  CHECK(NightCheckWrites(env, {}, {r.base - 8, 8}, {r.base + r.len, 8}, r) ==
+  CHECK(NightCheckWrites(env, {}, {r.base - 8, 8}, {r.base + r.len, 8}, r, {}) ==
         nullptr);
 }
 
@@ -1285,6 +1296,7 @@ const Case kCases[] = {
     CASE(writes_descriptor),
     CASE(writes_block_cells),
     CASE(writes_block_extra),
+    CASE(writes_block_atoms),
     CASE(writes_order_cells_first),
     CASE(writes_empty_ranges_never_reject),
     CASE(writes_live_block),

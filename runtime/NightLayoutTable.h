@@ -168,28 +168,40 @@ class NightLayoutBlock {
   };
 
   NightLayoutBlock() = default;
-  ~NightLayoutBlock() { free(words_); }
+  ~NightLayoutBlock() {
+    free(words_);
+    free(atoms_);
+  }
   NightLayoutBlock(const NightLayoutBlock&) = delete;
   NightLayoutBlock& operator=(const NightLayoutBlock&) = delete;
   NightLayoutBlock(NightLayoutBlock&& o)
       : words_(o.words_),
         nwords_(o.nwords_),
+        atoms_(o.atoms_),
+        atomsLen_(o.atomsLen_),
         atomCount_(o.atomCount_),
         accepted_(o.accepted_) {
     o.words_ = nullptr;
     o.nwords_ = 0;
+    o.atoms_ = nullptr;
+    o.atomsLen_ = 0;
     o.atomCount_ = 0;
     o.accepted_ = false;
   }
   NightLayoutBlock& operator=(NightLayoutBlock&& o) {
     if (this != &o) {
       free(words_);
+      free(atoms_);
       words_ = o.words_;
       nwords_ = o.nwords_;
+      atoms_ = o.atoms_;
+      atomsLen_ = o.atomsLen_;
       atomCount_ = o.atomCount_;
       accepted_ = o.accepted_;
       o.words_ = nullptr;
       o.nwords_ = 0;
+      o.atoms_ = nullptr;
+      o.atomsLen_ = 0;
       o.atomCount_ = 0;
       o.accepted_ = false;
     }
@@ -198,15 +210,16 @@ class NightLayoutBlock {
 
   uint32_t flags() const { return words_ ? words_[0] : 0; }
   uint32_t rowCount() const { return words_ ? words_[1] : 0; }
-  // The block itself, as the address range install reads.
+  // The layout words, as the address range install reads.
   NightRange range() const {
     return {uint32_t(uintptr_t(words_)), uint32_t(nwords_ * 4)};
   }
   bool accepted() const { return accepted_; }
-  // The atom count the row ids were checked against (0 until accepted).
+  // The block's copy of the atom table, taken at acceptance: what install
+  // builds the atoms from, never the input range.
+  NightRange atoms() const { return {uint32_t(uintptr_t(atoms_)), atomsLen_}; }
+  // The atom count of that copy, which the row ids were checked against.
   uint32_t atomCount() const { return atomCount_; }
-  // The block's own copy of the atom table, which install reads (stub).
-  NightRange atoms() const { return {}; }
   Cursor cursor() const { return Cursor(*this); }
 
   // Takes ownership of `words` (malloc'd, `nwords` long); not accepted.
@@ -220,13 +233,19 @@ class NightLayoutBlock {
   friend const char* NightAcceptLayout(const NightEnvDesc&, uint64_t,
                                        NightRange, NightRange,
                                        NightLayoutBlock*);
-  void setAccepted(uint32_t atomCount) {
-    accepted_ = true;
-    atomCount_ = atomCount;
+  // Takes ownership of `atoms` (malloc'd or null, `len` bytes).
+  void setAtoms(uint8_t* atoms, uint32_t len, uint32_t count) {
+    free(atoms_);
+    atoms_ = atoms;
+    atomsLen_ = len;
+    atomCount_ = count;
   }
+  void setAccepted() { accepted_ = true; }
 
   uint32_t* words_ = nullptr;
   uint32_t nwords_ = 0;
+  uint8_t* atoms_ = nullptr;
+  uint32_t atomsLen_ = 0;
   uint32_t atomCount_ = 0;
   bool accepted_ = false;
 };
@@ -387,11 +406,12 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
 // cells first, then the string-literal destination: each must end at or
 // below 2^32 (install forms its addresses in 32 bits, so a range that
 // crosses it would be checked as one interval and written as another), and
-// overlap none of the five input tables, extraProtected and the block. An
-// empty range is no write.
+// overlap none of the five input tables, extraProtected and the block (its
+// layout words and its atom copy). An empty range is no write.
 inline const char* NightCheckWrites(const NightEnvDesc& env,
                                     NightRange extraProtected, NightRange cells,
-                                    NightRange extraWrite, NightRange block) {
+                                    NightRange extraWrite, NightRange block,
+                                    NightRange blockAtoms) {
   const NightRange tables[] = {
       {env.atomPtr, env.atomLen},   {env.gbindPtr, env.gbindLen},
       {env.layoutPtr, env.layoutLen}, {env.fusePtr, env.fuseLen},
@@ -412,7 +432,9 @@ inline const char* NightCheckWrites(const NightEnvDesc& env,
     if (NightRangesOverlap(w, extraProtected)) {
       return desc;
     }
-    return NightRangesOverlap(w, block) ? blk : nullptr;
+    return NightRangesOverlap(w, block) || NightRangesOverlap(w, blockAtoms)
+               ? blk
+               : nullptr;
   };
   if (const char* why = check(cells, "cells range wraps",
                               "cells overlap an input table",
@@ -427,7 +449,7 @@ inline const char* NightCheckWrites(const NightEnvDesc& env,
 }
 
 // The one pre-install sequence, for both entry paths: the input ranges, the
-// atom count, the parse, then the writes. extraProtected: a further range no
+// atom copy and its count, the parse, then the writes. extraProtected: a further range no
 // write may touch (in-process: the descriptor). extraWrite: the
 // string-literal destination, when there is one. Pure: writes nothing but
 // *out, which it resets first and marks accepted only when every check
@@ -444,19 +466,37 @@ inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
   if (!NightInputRangeOk({env.atomPtr, env.atomLen}, memBytes)) {
     return "atom input out of range";
   }
-  uint32_t atomCount = NightCountAtoms(env.atomPtr, env.atomLen);
+  // The atom input is copied before anything else is allocated, for the
+  // reason the parser copies the layout: the range is only known to be inside
+  // linear memory, not owned (memmove: it may overlap the new buffer). The
+  // count and install read only the copy.
+  struct Owned {
+    uint8_t* p;
+    ~Owned() { free(p); }
+  } atoms{nullptr};
+  if (env.atomLen) {
+    atoms.p = static_cast<uint8_t*>(malloc(env.atomLen));
+    if (!atoms.p) {
+      return "out of memory";
+    }
+    memmove(atoms.p, LinMem<const uint8_t>(env.atomPtr), env.atomLen);
+  }
+  uint32_t atomCount =
+      NightCountAtoms(uint32_t(uintptr_t(atoms.p)), env.atomLen);
   NightRange cells{env.layoutCellsPtr, env.layoutCellsLen};
   if (const char* why = NightParseLayoutTable(layout, cells, atomCount, out)) {
     return why;
   }
+  out->setAtoms(atoms.p, env.atomLen, atomCount);
+  atoms.p = nullptr;
   // Install writes no cell when layoutCellsPtr is 0.
   if (const char* why = NightCheckWrites(
           env, extraProtected, env.layoutCellsPtr ? cells : NightRange{},
-          extraWrite, out->range())) {
+          extraWrite, out->range(), out->atoms())) {
     *out = NightLayoutBlock();
     return why;
   }
-  out->setAccepted(atomCount);
+  out->setAccepted();
   return nullptr;
 }
 
