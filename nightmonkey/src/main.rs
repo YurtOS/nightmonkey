@@ -678,19 +678,14 @@ fn main() -> Result<()> {
     for (sid, &idx) in &sid_to_index {
         let script = night_compiler::ids::ScriptId::new(*sid);
         if let Some(&n) = env.ctor_nslots_tx.get(&script) {
-            let key = env
-                .stamp_ctors_tx
-                .get(&script)
-                .map_or(0, |si| si.layout_id + 1);
-            // An id past the early-key field degrades to keyless (sized
-            // but SLOTS-unseeded). The ceiling MUST be the emitter's:
-            // this half is shifted straight into the early-key region,
-            // where a spilling key would set the RANGES bit.
-            let key = if key <= night_compiler::wasm::EARLY_KEY_MAX {
-                key
-            } else {
-                0
-            };
+            // An id with no early key gets a zero key half: the object is
+            // then allocated keyless, sized, with SLOTS seeded, as the
+            // emitter's allocation word does. The key MUST be the
+            // emitter's: this half is shifted straight into the early-key
+            // region, where a spilling key would set the RANGES bit.
+            let key = env.stamp_ctors_tx.get(&script).map_or(0, |si| {
+                night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0)
+            });
             let entry = (n & 0xFFFF) | (key << 16);
             img.write_bytes(
                 u32::try_from(ctor_nslots_base).context("nslots base")? + 4 * idx,

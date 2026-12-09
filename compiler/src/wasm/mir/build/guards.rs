@@ -178,7 +178,9 @@ impl<'s, 'a> Run<'s, 'a> {
         if matches!(self.top().ty, Ty::Val(_)) {
             if let Some(si) = ctx.stamp_ctors_in.get(&sid) {
                 let key = si.layout_id;
-                if self.ctor_layout(key).is_some() {
+                if crate::wasm::mir::stamp::early_key(key).is_some()
+                    && self.ctor_layout(key).is_some()
+                {
                     let t = self.s.types_bit(key) != 0;
                     let v = self.top().v;
                     self.ctor_hint.insert(v, (key, FieldSet::EMPTY, t));

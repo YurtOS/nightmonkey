@@ -197,6 +197,8 @@ impl<'a> Lower<'a> {
                 self.guard_obj = None;
             }
             Opcode::GuardCtor { key, n, types } => {
+                let k =
+                    early_key(key.get()).ok_or("BUG: guard.ctor of a layout with no early key")?;
                 // Under construction for `key` (§2.3): the sentinel with
                 // its early key, SLOTS (and TYPES), the word's field set
                 // `n`, and the span of `n` (every field is at its row's
@@ -207,12 +209,8 @@ impl<'a> Lower<'a> {
                 let fm = (1 << mir::types::FieldSet::WORD_BITS) - 1;
                 let m =
                     self.i32c(CLASS_WORD_SENTINEL | (EARLY_KEY_MAX << EARLY_KEY_SHIFT) | bits | fm);
-                let want = self.i32c(
-                    CLASS_WORD_SENTINEL
-                        | ((key.get() + 1) << EARLY_KEY_SHIFT)
-                        | bits
-                        | n.word_bits(),
-                );
+                let want =
+                    self.i32c(CLASS_WORD_SENTINEL | (k << EARLY_KEY_SHIFT) | bits | n.word_bits());
                 let wm = self.bin(Operator::I32And, w, m, Type::I32);
                 let ok = self.bin(Operator::I32Eq, wm, want, Type::I32);
                 let shape = self.load_i32(a[0], SHAPE_OFFSET);
