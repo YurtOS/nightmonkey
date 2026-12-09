@@ -23,13 +23,14 @@ pub mod assemble;
 pub mod baseline;
 pub mod mir;
 pub mod tier;
-pub use mir::abi::EARLY_KEY_MAX;
+use mir::abi::EARLY_KEY_MAX;
 
 /// The image-patch constants for snapshot-object stamping (nightmonkey's
 /// main patches the class word straight into the snapshot bytes): the
 /// likely-class word's byte offset in a JSObject, and the SLOTS validity
 /// bit. Values mirror `mir::abi` (OBJ_CLASS_IDX_OFFSET, CLASS_WORD_SLOTS).
 pub mod stamp {
+    pub use super::mir::stamp::early_key;
     pub const WORD_OFFSET: u32 = 4;
     pub const SLOTS: u32 = 0x0002_0000;
     /// The TYPES (SHALLOW) validity bit.

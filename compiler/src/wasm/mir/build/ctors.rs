@@ -191,14 +191,15 @@ impl<'s, 'a> Run<'s, 'a> {
         if word & crate::wasm::mir::abi::CLASS_WORD_SENTINEL == 0 {
             return None;
         }
-        let early = (word >> crate::wasm::mir::abi::EARLY_KEY_SHIFT) & 0xFFF;
+        let early =
+            (word >> crate::wasm::mir::abi::EARLY_KEY_SHIFT) & crate::wasm::mir::abi::EARLY_KEY_MAX;
         // A shared wrapper constructor has no row of its own: the site's
         // (`construct_sites_in`) put its key in the word.
         let key = match self.s.ctx.stamp_ctors_in.get(&k) {
             Some(si) => si.layout_id,
             None => early.checked_sub(1)?,
         };
-        if early != key + 1 {
+        if crate::wasm::mir::stamp::early_key(key) != Some(early) {
             return None;
         }
         self.ctor_layout(key)?;

@@ -8,26 +8,31 @@ use super::abi::*;
 use crate::ids::{ScriptId, Site};
 use crate::wasm::translate::{StampCtorIn, TranslateCtx};
 
-/// The construct-time allocation word for a resolved `new` site (see
-/// translate.rs `early_stamp_word`): sentinel + early key + all three
-/// validity bits seeded optimistically -- construction's checked stores
-/// maintain them and the ctor-exit stamp carries forward whichever
-/// survived. A key past the early-key space degrades gracefully: no key
-/// means the engine add hook cannot check predictions, so SLOTS must not
-/// be seeded.
+/// The early key of layout `layout_id`: what a class word carries in its
+/// 12-bit key field (`EARLY_KEY_SHIFT`, `EARLY_KEY_MAX`) while an object is
+/// under construction for that layout. `None` for an id whose key does not
+/// fit the field. The only conversion from a layout id to an early key: a
+/// caller that gets `None` produces no keyed word, no keyed stamp arm, no
+/// `guard.ctor`, no hint and no constructing type for the id (D10).
+pub fn early_key(layout_id: u32) -> Option<u32> {
+    (layout_id < EARLY_KEY_MAX).then(|| layout_id + 1)
+}
+
+/// The construct-time allocation word for a resolved `new` site:
+/// sentinel + early key + all three validity bits seeded optimistically
+/// -- construction's checked stores maintain them and the ctor-exit stamp
+/// carries forward whichever survived. A layout with no early key gets
+/// the keyless word, SLOTS still seeded (see the no-key case of
+/// `construct_alloc_word`).
 /// `keep_shallow`/`keep_ranges`: seed SHALLOW/RANGES only when the
 /// resolved layout has masked fields / range claims -- a vacuous bit
 /// protects nothing and turns every engine-path non-number store into a
 /// demote-and-epoch-bump (see the exit stamp's matching gate).
-fn early_stamp_word(k_plus_1: u32, keep_shallow: bool, keep_ranges: bool) -> u32 {
+fn early_stamp_word(layout_id: u32, keep_shallow: bool, keep_ranges: bool) -> u32 {
     let validity = CLASS_WORD_SLOTS
         | if keep_shallow { CLASS_WORD_SHALLOW } else { 0 }
         | if keep_ranges { CLASS_WORD_RANGES } else { 0 };
-    if k_plus_1 <= EARLY_KEY_MAX {
-        CLASS_WORD_SENTINEL | validity | (k_plus_1 << EARLY_KEY_SHIFT)
-    } else {
-        CLASS_WORD_SENTINEL | validity
-    }
+    CLASS_WORD_SENTINEL | validity | early_key(layout_id).map_or(0, |k| k << EARLY_KEY_SHIFT)
 }
 
 /// The ctor full-layout slot count for a `new` at `site` whose likely
@@ -53,7 +58,7 @@ pub(crate) fn construct_alloc_word(
 ) -> u32 {
     let word_of = |si: &StampCtorIn| {
         early_stamp_word(
-            si.layout_id + 1,
+            si.layout_id,
             si.masks.iter().any(|m| !m.is_none()),
             si.ranges.iter().any(Option::is_some),
         )
@@ -184,4 +189,27 @@ pub(crate) fn restamp_args(si: &StampCtorIn) -> Option<[u32; 7]> {
         a[3 + i] = p + 1;
     }
     Some(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_key_boundaries() {
+        assert_eq!(early_key(0), Some(1));
+        assert_eq!(early_key(0x0FFE), Some(0x0FFF));
+        assert_eq!(early_key(0x0FFF), None);
+        // Compared before the addition: no overflow.
+        assert_eq!(early_key(u32::MAX), None);
+        for k in [0x1000, 0x2000, 0x2001, 0x4000, 0x4001] {
+            assert_eq!(early_key(k - 1), None, "k={k:#x}");
+        }
+        for id in 0x0FFF..=0x7FFE {
+            assert_eq!(early_key(id), None, "id={id:#x}");
+        }
+        for id in 0..0x0FFF {
+            assert_eq!(early_key(id), Some(id + 1), "id={id:#x}");
+        }
+    }
 }
