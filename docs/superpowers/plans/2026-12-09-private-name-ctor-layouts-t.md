@@ -4,7 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-t` (branch `pr-t`).
 
-Revision 1 (not yet reviewed; the review log at the end is empty).
+Revision 2 (after plan review round 1, all three reviewers CHANGES REQUIRED; see the review
+log at the end).
 
 **Goal:** The instruments PR 1a and 1b need to prove their claims, each shown able to fail,
 and no change of behaviour for any program:
@@ -12,7 +13,8 @@ and no change of behaviour for any program:
 1. a `restamp` in the MIR dump prints its table entry, and the parser reads it back;
 2. three test-only shell globals (`nightClassWord`, `nightTestStamp`, `nightTestLane`) that
    exist **only** in the test lane's shell (`js-inproc`) of a build configured with
-   `-DNIGHT_TEST_HOOKS=ON`, never in `js` or in anything made from it;
+   `-DNIGHT_TEST_HOOKS=ON`, and there only when the shell is not making a snapshot; never in
+   `js` or in an image, whichever shell made it;
 3. the night-test runner tells every shell run which lane it is in, and stops before the
    first test when the shell has no hooks;
 4. `tools/census-check.py`, which joins the static and run-time census lines and fails closed;
@@ -28,9 +30,10 @@ YurtOS/nightmonkey#53. Stack: 3/5 (H #84 and K #85 merged; then T, 1a, 1b).
 
 **Base:** `origin/yurt` at `0172c25`. Every `file:line` below was read in that tree.
 
-**Tech stack:** Rust (`compiler/src/mir/{print,parse}.rs`), C++ (`shell/nightshell.cpp`),
-CMake, bash and Python tooling, one workflow file. No ABI change, no wire change, no change
-to `runtime/` or to the compiler's output.
+**Tech stack:** Rust (`compiler/src/mir/{print,parse}.rs`), C++ (`shell/nightshell.cpp`, one
+read-only accessor in `runtime/NightRuntime.cpp`), CMake, bash and Python tooling, one
+workflow file. No ABI change, no wire change, no change to the compiler's output or to any
+runtime path a program reaches.
 
 **Everything below was prototyped** in a scratch copy of `0172c25` (never in this worktree)
 and the numbers quoted are measured there unless a line says "derived" or "not measured".
@@ -40,37 +43,41 @@ re-measures every predicted output.
 ## Scope
 
 - The five pieces above, their tests and fixtures.
-- The `AGENTS.md` build line, the hosted configure line and its pinned copy, one hosted step.
+- The build examples in `AGENTS.md` and `README.md`, the hosted configure line and its pinned
+  copy, one hosted step.
+- `scripts/run-aot-differential.sh`: the smoke run leaves out tests that need the lane marker.
 
 ## Non-goals (do not plan or build any of this here)
 
-- No private-name behaviour: no scanner, layout, wire or runtime change (1a, 1b).
+- No private-name behaviour: no scanner, layout, wire or runtime behaviour change (1a, 1b).
 - No fixture that asserts 1b's behaviour: no `class R { #x ... }` demonstration (delta 7), no
   probe assertion about private rows, no pref-off facts gate or manifest (1b).
 - No new census counter, no change to what the census prints (spec `:828-829`).
-- No validation added to `night_runtime_ctor_stamp` / `_restamp`: they stay as they are; the
-  hooks are kept out of production builds instead (spec `:786-794`, user decision, round 7).
+- No validation added to `night_runtime_ctor_stamp` / `_restamp`: their callers are compiled
+  code. The hook validates what a script passes (Task 2) and is kept out of production
+  builds (spec `:786-794`, user decision, round 7).
 - No hook in `js`, under any option; no in-process shell is shipped.
 
 ## Global constraints
 
-- **The hooks never land without their gate.** `nightTestStamp` gives any object any layout
-  id with SLOTS. The `#ifdef`, the target-scoped definition and the scope tests are one task
-  (Task 2) and land in consecutive commits; no commit has the functions outside the `#ifdef`.
+- **The hooks never land without their gate.** The `#ifdef`, the target-scoped definition,
+  the snapshot guard, the argument validation and the scope tests are one task (Task 2) and
+  land in consecutive commits; no commit has the functions outside the `#ifdef`.
 - **Red test first.** Each task commits its failing tests, runs them, records the output,
-  then commits the change. The predicted output is quoted in each task; where the measured
-  output differs, stop and find out why before continuing.
-- **Every check is shown able to fail.** The mutant tables give, per mutant, the tests that
-  failed in the prototype. Re-run each mutant at execution and report **per sample** (which
-  test, which message), not "all killed".
+  then commits the change. Two kinds of red are kept apart in every task:
+  - *feature absent*: the test fails because the script, flag or text does not exist yet;
+  - *controls*: the finished check is run against a wrong implementation (a mutant) or a
+    rejecting input and must report the failure for the stated reason.
+  Only the second shows that a check can fail for the right reason.
+- **Mutants are re-run at execution and reported per sample**: for each mutant, the tests
+  that failed and the first diagnostic. The tables below hold the prototype's results in
+  that form.
 - **Scratch edits never reach a commit.** A mutant or control is applied to one file, built,
   run, and undone with `git checkout -- <file>` before anything else is done. Before every
   commit, `git status --porcelain` and `git diff --stat` are read and show only the task's
   files.
-- **One owner each** (table below). No second place decides the lane, the hook scope or the
-  presence of hooks.
-- **No behaviour change.** `js` is byte-identical before and after (measured, Task 2); the
-  compiler's output is untouched (the dump is text for humans and tests).
+- **One owner each** (table below).
+- **No behaviour change.** `js` is byte-identical before and after (measured, Task 2).
 - **Hosted CI budget:** follow the repository's gates documentation linked from `AGENTS.md`
   if it caps hand-dispatched runs; review on the committed, unpushed head; push once.
 - **Environment trap (this session's machine).** An `rm` guard is first on `PATH`
@@ -83,64 +90,75 @@ re-measures every predicted output.
 
 | # | Piece | Where it goes | What is there today |
 |---|---|---|---|
-| 1 | restamp entry in the dump | `compiler/src/mir/print.rs:674` (`Restamp(i) => i.to_string()`), `compiler/src/mir/parse.rs:1319` (`Restamp(_) => Restamp(self.int()?)`) | only the index is printed and read; the entry lives in `Module::restamps: Vec<[u32; 7]>` (`mir/module.rs:148-151`), built by `restamp_args` (`wasm/mir/stamp.rs:175-190`): `[target unbiased, n fields, kept bits, four prefixes as id + 1, 0 for none]` |
-| 2 | option | `CMakeLists.txt:27-34` (options), `:362` (`night_shell(js)`), `:364-375` (the `js-inproc` block, `night_shell(js-inproc ...)` at `:371`) | two shells from one source; no per-target definition |
-| 3 | hooks | `shell/nightshell.cpp:110-119` (`NightTierEnabled`, `DefineGlobals`), registered at `:169` | `DefineGlobals` is unconditional and defines one global |
-| 4 | stamp helpers the hook calls | `runtime/NightRuntimeLeaf.h:55-68`, `runtime/NightRuntime.cpp:5638`, `:5663` | exported leaf helpers; they do not check the id against the table |
-| 5 | lane marker, presence check | `scripts/run-night-tests.sh:38` (before `fail=0`); the two shell runs at `:64` and `:67`; the lane test at `:66`; `scripts/inproc-shell.sh.in:52-54` picks `--night-inprocess` from the same variable | the runner passes nothing about the lane |
-| 6 | census lines | static `night: mir exit <id> sid#<s> pc <p> <what>` (`compiler/src/wasm/mir/lower/exits.rs:104-115`), `night: mir block <id> sid#<s> <block> <ops>` (`lower/flow.rs:66-85`); run time `night: census sites N`, `night: census kind K id I n N` (`runtime/NightRuntime.cpp:4963-4986`); kinds 90 and 98 (`compiler/src/options.rs:140`, `:163`) | no checker |
-| 7 | facts diff | `tools/diff-facts.py` (99 lines; `parse` `:15-32`, `main` ends `return 0` at `:95`) | cannot fail |
-| 8 | hosted configure | `.github/workflows/engine-release.yml:120-125`; pinned verbatim in `scripts/check-engine-release.sh:48-55`; no other step may mention `cmake` (`:194-198`) | no option |
-| 9 | where tests run | `ci.yml:156` runs `python3 -m unittest discover -s scripts/tests -v` in the `scripts` job, **with no build**; `ci.yml:82-92` runs `cargo test --workspace`; `engine-release.yml:139-166` runs the night tests from the one build (`ci-suite.sh local`, then `--pipeline baseline` and `--pipeline mir --mir-stress 3`, then the differential smoke) | |
+| 1 | restamp entry in the dump | `compiler/src/mir/print.rs:674` (`Restamp(i) => i.to_string()`), `compiler/src/mir/parse.rs:1319` (`Restamp(_) => Restamp(self.int()?)`), the `Parser` struct (`parse.rs:246-250`) | only the index is printed and read; the entry lives in `Module::restamps: Vec<[u32; 7]>` (`mir/module.rs:148-151`), built by `restamp_args` (`wasm/mir/stamp.rs:175-190`): `[target unbiased, n fields, kept bits, four prefixes as id + 1, 0 for none]` |
+| 2 | option | `CMakeLists.txt:27-34` (options), `:362` (`night_shell(js)`), `:364-375` (the `js-inproc` block, `night_shell(js-inproc ...)` at `:371`) | two shells from one source; one `night_runtime` library for both (`:262`, `:354`); no per-target definition |
+| 3 | hooks | `shell/nightshell.cpp:110-119` (`NightTierEnabled`, `DefineGlobals`), registered at `:169`; `enableNightSnapshot` (`:46`, set at `:89` in `OptionsParsed`) | `DefineGlobals` is unconditional and defines one global |
+| 4 | stamp helpers the hook calls | `runtime/NightRuntimeLeaf.h:55-68`, `runtime/NightRuntime.cpp:5638`, `:5663`; new word built by `NightClosedIfExact` (`:5625-5634`) as `(layoutId + 1) \| (w0 & keepBits & ~CLOSED)` | exported leaf helpers; they do not check `layoutId`, `keepBits` or the prefixes |
+| 5 | installed rows | `NightLayoutTable::rows` (`runtime/NightRuntime.cpp:262-272`), reached by the file-static `RtLayouts(cx)` (`:8120`); rows have at most 16 fields (`runtime/NightLayoutTable.h:259`, `:328-329`) | no accessor outside `NightRuntime.cpp` |
+| 6 | lane marker, presence check | `scripts/run-night-tests.sh:38` (before `fail=0`); the two shell runs at `:64` and `:67`; the lane test at `:66`; `scripts/inproc-shell.sh.in:52-54` picks `--night-inprocess` from the same variable | the runner passes nothing about the lane |
+| 7 | differential smoke | `scripts/run-aot-differential.sh:59-78` builds the corpus from every `tests/jit-test/**.js`; `scripts/aot-differential.py:123-132` runs each in both lanes with no directive and no marker; equal results are `same` (`:175-183`) | |
+| 8 | census lines | static `night: mir exit <id> sid#<s> pc <p> <what>` (`compiler/src/wasm/mir/lower/exits.rs:104-115`), `night: mir block <id> sid#<s> <block> <ops>` (`lower/flow.rs:66-85`); run time (`runtime/NightRuntime.cpp:4963-4980`): `night: census sites N` where N is the size of the primary map, one `night: census kind K id I n N` per entry of that map, then one line of kind 98 per **nonzero** element of the separate block vector; kinds 90 and 98 (`compiler/src/options.rs:140`, `:163`) | no checker |
+| 9 | facts diff | `tools/diff-facts.py` (99 lines; `parse` `:15-32` keeps the last value of a repeated `table key`; `main` ends `return 0` at `:95`) | cannot fail |
+| 10 | hosted configure | `.github/workflows/engine-release.yml:120-125`; pinned verbatim in `scripts/check-engine-release.sh:48-55`; no other step may mention `cmake` (`:194-198`) | no option |
+| 11 | where tests run | `ci.yml:156` runs `python3 -m unittest discover -s scripts/tests -v` in the `scripts` job, **with no build**; `ci.yml:82-92` runs `cargo test --workspace`; `ci.yml` calls `engine-release.yml` once with `lane: both`, which runs the night tests from the one build (`:139-166`: `ci-suite.sh local`, then `--pipeline baseline` and `--pipeline mir --mir-stress 3`, then the differential smoke); `jstests.yml` and `jstests-aot.yml` call the same workflow | |
 
 ## Owners (org.md "Single owner for every invariant")
 
 | Invariant | Owner | Everyone else |
 |---|---|---|
 | Which target has the hooks | the `if(NIGHT_TEST_HOOKS)` block in the `js-inproc` section of `CMakeLists.txt`, plus the configure-time refusal next to the option | `nightshell.cpp` only tests the macro; no other file defines it |
-| What the hooks are | the `#ifdef NIGHT_TEST_HOOKS` block of `shell/nightshell.cpp` | tests call them; the runner only asks whether they exist |
-| Which lane a night-test run is in | `scripts/run-night-tests.sh` (it already owns the lane: `NIGHT_INPROCESS_OFF`), which exports `NIGHT_TEST_LANE` once | `nightTestLane()` validates and cross-checks; a test asks `nightTestLane()` and nothing else. No test reads `nightTierEnabled()` to decide whether to assert |
+| What the hooks are, and when a shell has them | the `#ifdef NIGHT_TEST_HOOKS` blocks of `shell/nightshell.cpp`; `DefineGlobals` decides (not while making a snapshot) | tests call them; the runner only asks whether they exist |
+| What `nightTestStamp` accepts | `NightTestStamp` in `shell/nightshell.cpp` (the trust boundary: script to compiled-code helpers) | the helpers stay as they are; the installed-row question is answered by the runtime (`NightInstalledLayoutFields`), which owns the table |
+| Which lane a night-test run is in | `scripts/run-night-tests.sh` (it already owns the lane: `NIGHT_INPROCESS_OFF`), which exports `NIGHT_TEST_LANE` once | `nightTestLane()` validates and cross-checks; a test asks `nightTestLane()` and nothing else |
 | "The shell has hooks" before the suite | the one probe in `scripts/run-night-tests.sh` | `ci-suite.sh` and the tier steps call the runner and inherit it |
+| Which night tests the smoke compares | the corpus loop of `scripts/run-aot-differential.sh` | |
 | The text of a restamp entry | `print.rs` (writer) and `parse.rs::restamp_entry` (reader), tied by the round-trip test | |
 | Census verdict | `tools/census-check.py` | tests pass it one output and options |
 | Facts-diff verdict | `tools/diff-facts.py --fail-on-diff` | 1b's gate script calls it |
-
-Trust boundary: the hooks are reachable only from script run by `js-inproc` of an opted-in
-build. The boundary is the build, so the check is at the build: the scope tests (Task 2).
 
 ## File structure
 
 | File | Task | Kind |
 |---|---|---|
 | `compiler/src/mir/print.rs`, `parse.rs` | 1 | production |
-| `compiler/src/mir/tests/mod.rs` | 1 | test |
-| `CMakeLists.txt`, `shell/nightshell.cpp` | 2 | production |
+| `compiler/src/mir/tests/mod.rs`, `tests/jit-test/night/mir-stamps.js` (one directive line) | 1 | test |
+| `CMakeLists.txt`, `shell/nightshell.cpp`, `runtime/Night.h`, `runtime/NightRuntime.cpp` | 2 | production |
 | `scripts/tests/test_cmake_dist.py` (extended), `scripts/tests/test_no_test_hooks.py` (new) | 2 | test |
-| `scripts/run-night-tests.sh` | 3 | tooling |
-| `scripts/tests/test_run_night_tests.py` (extended), `tests/jit-test/night/test-hooks.js` (new) | 3 | test |
-| `AGENTS.md`, `.github/workflows/engine-release.yml`, `scripts/check-engine-release.sh` | 3 | docs, CI |
+| `scripts/run-night-tests.sh`, `scripts/run-aot-differential.sh` | 3 | tooling |
+| `scripts/tests/test_run_night_tests.py` (extended), `scripts/tests/test_run_aot_differential.py` (new), `tests/jit-test/night/test-hooks.js` (new) | 3 | test |
+| `AGENTS.md`, `README.md`, `.github/workflows/engine-release.yml` (configure line), `scripts/check-engine-release.sh` | 3 | docs, CI |
 | `tools/census-check.py` (new) | 4 | tooling |
 | `scripts/tests/test_census_check.py`, `tests/fixtures/census/{ctor,exits}.js` (new) | 4 | test |
+| `.github/workflows/engine-release.yml` (the new step) | 4 | CI |
 | `tools/diff-facts.py` | 5 | tooling |
 | `scripts/tests/test_diff_facts.py`, `tests/fixtures/diff-facts/{ctor,ctor-one-row,empty}.dump` (new) | 5 | test |
 
 Five tasks (the spec's six: its "probe and stamp function" and "option, absence test" are one
 task here, because the functions must not exist without the gate; its "presence check and
-AGENTS.md line" go with the lane marker, because both edit the same ten lines of the runner
-and the same fakes).
+AGENTS.md line" go with the lane marker, because both edit the same lines of the runner and
+the same fakes).
 
 ---
 
 ### Task 1: the MIR dump prints a `restamp`'s table entry; the parser reads it back
 
-**Text.** `restamp v1 <index>, L<target>, <n fields>, <kept bits, hex>, [<prefix>, ...]`,
-for example `restamp v1 0, L7, 3, 0x30000, [L4, L0]`. Both the target and the prefixes are
-printed as layout ids; the table keeps a prefix as id + 1. A prefix slot that is 0 before a
-used one prints `*`; trailing empty slots are not printed. When the module's table has no
-entry at that index the printer prints the index alone, as today (the printer must be total:
-`one_op_mir("restamp v1 0")` in `wasm/translate.rs:6485`, `:6525` builds such modules), and the
-parser accepts the index alone. Two instructions may name one entry; they must give the same
-seven words, otherwise the parse fails.
+**Text.** `restamp v1 <index>, L<target>, <n fields>, <kept bits, hex>, [<p0>, <p1>, <p2>, <p3>]`,
+for example `restamp v1 0, L7, 3, 0x30000, [L4, L0, *, *]`. Always four prefix slots; a slot
+is a layout id (`L4`; the table keeps id + 1) or `*` for none. When the module's table has
+no entry at that index the printer prints the index alone, as today (the printer must be
+total: `one_op_mir("restamp v1 0")` in `wasm/translate.rs:6485`, `:6525` builds such modules),
+and the parser accepts the index alone.
+
+**Parser rules** (round 1, H2):
+
+- An entry's index must be below `RESTAMP_ENTRIES_MAX` = 65,536, else a normal parse error.
+  The table is a `Vec` filled up to the index, and the index is text: without the limit one
+  line asks for `(i + 1) * 28` bytes, about 112 GiB at `u32::MAX`. With it, at most 1.8 MB.
+  An index without an entry allocates nothing and has no limit.
+- Which indices have been given is kept in the parser (`restamps_given`), not read off the
+  stored words: `[0; 7]` is both the table's filler and the real entry `L0, 0, 0x0, [*, *,
+  *, *]`. One entry may be given by several instructions; a second one with different words
+  is a parse error, in either order, the all-zero entry included.
 
 **Red commit** (`test: a restamp's table entry round-trips through the MIR text`): add to
 `compiler/src/mir/tests/mod.rs`:
@@ -148,32 +166,28 @@ seven words, otherwise the parse fails.
 ````diff
 --- a/compiler/src/mir/tests/mod.rs
 +++ b/compiler/src/mir/tests/mod.rs
-@@ -102,6 +102,103 @@ fn parse_errors() {
+@@ -102,6 +102,133 @@ fn parse_errors() {
      }
  }
  
 +/// A `restamp` prints its table entry (the module's restamp descriptor:
-+/// target layout id unbiased, field count, kept bits, prefixes as id + 1
-+/// with 0 for none) and the parser reads it back to the same seven words.
++/// target layout id unbiased, field count, kept bits, four prefixes as
++/// id + 1 with 0 for none), and the parser reads the printed text back to
++/// the same index and the same seven words.
 +#[test]
 +fn restamp_entry_roundtrips() {
-+    let src = |imm: &str| {
-+        format!(
-+            "func @s1 (formals=0, locals=0, depths={{0:0}}) {{\n  root entry b0\nb0(v0: obj{{Function(s1)}}, v1: val):\n  restamp v1 {imm}\n  return v1\n}}\n"
-+        )
-+    };
 +    // (entry, its index, the immediates the printer must give)
 +    let cases: [([u32; 7], usize, &str); 4] = [
 +        (
 +            [7, 3, 0x0003_0000, 5, 1, 0, 0],
 +            0,
-+            "0, L7, 3, 0x30000, [L4, L0]",
++            "0, L7, 3, 0x30000, [L4, L0, *, *]",
 +        ),
-+        ([0, 1, 0x0002_0000, 0, 0, 0, 0], 0, "0, L0, 1, 0x20000, []"),
++        ([0; 7], 0, "0, L0, 0, 0x0, [*, *, *, *]"),
 +        (
 +            [7, 3, 0x0003_0000, 5, 0, 1, 0],
 +            0,
-+            "0, L7, 3, 0x30000, [L4, *, L0]",
++            "0, L7, 3, 0x30000, [L4, *, L0, *]",
 +        ),
 +        (
 +            [9, 2, 0x4003_0000, 1, 2, 3, 4],
@@ -183,7 +197,7 @@ seven words, otherwise the parse fails.
 +    ];
 +    let mut failures = vec![];
 +    for (entry, index, imm) in cases {
-+        let mut m = parse_ok(&src(&index.to_string()));
++        let mut m = parse_ok(&restamp_src(&format!("  restamp v1 {index}\n")));
 +        m.restamps = vec![[0; 7]; index];
 +        m.restamps.push(entry);
 +        let text = print_module(&m);
@@ -197,56 +211,90 @@ seven words, otherwise the parse fails.
 +                "print {entry:?}: got `{line}`, want `restamp v1 {imm}`"
 +            ));
 +        }
-+        match parse(&src(imm)) {
-+            Ok(m2) if m2.restamps == m.restamps => {}
-+            Ok(m2) => failures.push(format!(
-+                "parse `{imm}`: got {:?}, want {:?}",
-+                m2.restamps, m.restamps
-+            )),
-+            Err(e) => failures.push(format!("parse `{imm}`: {e}")),
++        // The printer's own output, and the spelling above.
++        for src in [text.clone(), restamp_src(&format!("  restamp v1 {imm}\n"))] {
++            match parse(&src) {
++                Ok(m2) if m2.restamps != m.restamps => failures.push(format!(
++                    "parse `{imm}`: got {:?}, want {:?}",
++                    m2.restamps, m.restamps
++                )),
++                Ok(m2) if print_module(&m2) != text => failures.push(format!(
++                    "parse `{imm}`: reprinted as\n{}",
++                    print_module(&m2)
++                )),
++                Ok(_) => {}
++                Err(e) => failures.push(format!("parse `{imm}`: {e}")),
++            }
 +        }
 +    }
 +    assert!(failures.is_empty(), "{}", failures.join("\n"));
 +}
 +
-+/// What the parser refuses in a `restamp` entry, and that one entry given
-+/// by two instructions must be the same both times.
++fn restamp_src(body: &str) -> String {
++    format!(
++        "func @s1 (formals=0, locals=0, depths={{0:0}}) {{\n  root entry b0\nb0(v0: obj{{Function(s1)}}, v1: val):\n{body}  return v1\n}}\n"
++    )
++}
++
++/// What the parser refuses in a `restamp` entry; and one entry given by two
++/// instructions must be the same both times, the all-zero entry included.
 +#[test]
 +fn restamp_entry_parse_errors() {
-+    let src = |body: &str| {
-+        format!(
-+            "func @s1 (formals=0, locals=0, depths={{0:0}}) {{\n  root entry b0\nb0(v0: obj{{Function(s1)}}, v1: val):\n{body}  return v1\n}}\n"
-+        )
-+    };
-+    let same = "  restamp v1 0, L7, 3, 0x30000, [L4]\n  restamp v1 0, L7, 3, 0x30000, [L4]\n";
++    let one = "  restamp v1 0, L7, 3, 0x30000, [L4, *, *, *]\n";
++    let zero = "  restamp v1 0, L0, 0, 0x0, [*, *, *, *]\n";
++    let twice = parse_ok(&restamp_src(&format!("{one}{one}  restamp v1 0\n")));
++    assert_eq!(twice.restamps, vec![[7, 3, 0x0003_0000, 5, 0, 0, 0]]);
 +    assert_eq!(
-+        parse_ok(&src(same)).restamps,
-+        vec![[7, 3, 0x0003_0000, 5, 0, 0, 0]]
++        parse_ok(&restamp_src(&format!("{zero}{zero}"))).restamps,
++        vec![[0; 7]]
 +    );
++    let differently = "restamp entry 0 is given twice, differently";
 +    let cases = [
 +        (
-+            "  restamp v1 0, L7, 3, 0x30000, [L4]\n  restamp v1 0, L7, 3, 0x30000, [L5]\n",
-+            "restamp entry 0 is given twice, differently",
++            format!("{one}  restamp v1 0, L7, 3, 0x30000, [L5, *, *, *]\n"),
++            differently,
++        ),
++        (format!("{zero}{one}"), differently),
++        (format!("{one}{zero}"), differently),
++        (
++            "  restamp v1 0, L7, 3, 0x30000, [L0, L1, L2, L3, L4]\n".into(),
++            "expected `]`",
 +        ),
 +        (
-+            "  restamp v1 0, L7, 3, 0x30000, [L0, L1, L2, L3, L4]\n",
-+            "a restamp entry has at most four prefixes",
++            "  restamp v1 0, L7, 3, 0x30000, [L0, L1, L2]\n".into(),
++            "expected `,`",
 +        ),
 +        (
-+            "  restamp v1 0, L7, 3, 0x30000, [L4294967295]\n",
++            "  restamp v1 0, L7, 3, 0x30000, [L4294967295, *, *, *]\n".into(),
 +            "restamp prefix out of range",
 +        ),
-+        ("  restamp v1 0, L7, 3\n", "expected `,`"),
++        ("  restamp v1 0, L7, 3\n".into(), "expected `,`"),
++        (
++            "  restamp v1 65536, L7, 3, 0x30000, [*, *, *, *]\n".into(),
++            "restamp entry 65536 is past the text's limit",
++        ),
 +    ];
 +    let mut failures = vec![];
 +    for (body, needle) in cases {
-+        match parse(&src(body)) {
-+            Ok(m) => failures.push(format!("{needle:?}: parsed, restamps {:?}", m.restamps)),
++        match parse(&restamp_src(&body)) {
++            Ok(m) => failures.push(format!("{needle:?}: parsed, {} restamps", m.restamps.len())),
 +            Err(e) if !e.msg.contains(needle) => failures.push(format!("{needle:?} not in {e}")),
 +            Err(_) => {}
 +        }
 +    }
 +    assert!(failures.is_empty(), "{}", failures.join("\n"));
++    // The limit is on entries; an index alone allocates nothing.
++    assert!(parse_ok(&restamp_src("  restamp v1 4294967295\n"))
++        .restamps
++        .is_empty());
++    assert_eq!(
++        parse_ok(&restamp_src(
++            "  restamp v1 65535, L1, 1, 0x0, [*, *, *, *]\n"
++        ))
++        .restamps
++        .len(),
++        65536
++    );
 +}
 +
  // A minimal function frame for the validator tests: no formals, no
@@ -254,46 +302,45 @@ seven words, otherwise the parse fails.
  const HEAD: &str = "func @s1 (formals=0, locals=0, depths={0:0, 4:1}) {\n  root entry b0\n";
 ````
 
-Run: `cargo test --locked -p night-compiler --lib restamp_entry`. Predicted (measured at
-base): both tests `FAILED`; `test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured;
-137 filtered out`. `restamp_entry_roundtrips` prints eight lines, two per case, of the form
+`restamp_entry_roundtrips` parses **the printer's own output** (`print_module(&m)`) and the
+literal spelling, and requires the same seven words and, by reprinting, the same instruction
+index (round 1, M2).
+
+Red, feature absent (measured at base): `cargo test --locked -p night-compiler --lib
+restamp_entry` gives `test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 137
+filtered out`. `restamp_entry_roundtrips` prints three lines per case, of the form
 
 ```
-print [7, 3, 196608, 5, 1, 0, 0]: got `restamp v1 0`, want `restamp v1 0, L7, 3, 0x30000, [L4, L0]`
-parse `0, L7, 3, 0x30000, [L4, L0]`: line 4: expected a word, found `,`
+print [7, 3, 196608, 5, 1, 0, 0]: got `restamp v1 0`, want `restamp v1 0, L7, 3, 0x30000, [L4, L0, *, *]`
+parse `0, L7, 3, 0x30000, [L4, L0, *, *]`: got [], want [[7, 3, 196608, 5, 1, 0, 0]]
+parse `0, L7, 3, 0x30000, [L4, L0, *, *]`: line 4: expected a word, found `,`
 ```
 
-and `restamp_entry_parse_errors` panics in `parse_ok` with `parse error: line 4: expected a
-word, found `,``.
+and `restamp_entry_parse_errors` panics in `parse_ok` with ``parse error: line 4: expected a
+word, found `,` ``.
 
 **Green commit** (`feat: print and parse a restamp's table entry in the MIR dump`):
 
 ````diff
 --- a/compiler/src/mir/print.rs
 +++ b/compiler/src/mir/print.rs
-@@ -671,7 +671,27 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
+@@ -671,7 +671,21 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
                  if *types { " types" } else { "" }
              )
          }
 -        Restamp(i) => i.to_string(),
 +        // With its table entry (`Module::restamps`), when the module has
-+        // one: target layout, field count, kept bits, prefix layouts (`*`:
-+        // an unused slot before a used one). The table holds a prefix as
-+        // id + 1; the text gives layout ids.
++        // one: target layout, field count, kept bits, the four prefix slots
++        // (`*`: none). The table holds a prefix as id + 1; the text gives
++        // layout ids.
 +        Restamp(i) => match m.restamps.get(*i as usize) {
 +            None => i.to_string(),
 +            Some(r) => {
-+                let used = r[3..].iter().rposition(|&p| p != 0).map_or(0, |k| k + 1);
-+                let prefixes: Vec<String> = r[3..3 + used]
-+                    .iter()
-+                    .map(|&p| p.checked_sub(1).map_or("*".into(), |id| format!("L{id}")))
-+                    .collect();
++                let p = |p: u32| p.checked_sub(1).map_or("*".into(), |id| format!("L{id}"));
++                let (p0, p1, p2, p3) = (p(r[3]), p(r[4]), p(r[5]), p(r[6]));
 +                format!(
-+                    "{i}, L{}, {}, {:#x}, [{}]",
-+                    r[0],
-+                    r[1],
-+                    r[2],
-+                    prefixes.join(", ")
++                    "{i}, L{}, {}, {:#x}, [{p0}, {p1}, {p2}, {p3}]",
++                    r[0], r[1], r[2]
 +                )
 +            }
 +        },
@@ -302,7 +349,23 @@ word, found `,``.
          _ => return None,
 --- a/compiler/src/mir/parse.rs
 +++ b/compiler/src/mir/parse.rs
-@@ -1316,7 +1316,13 @@ impl Parser {
+@@ -247,8 +247,15 @@ struct Parser {
+     toks: Vec<Lexed>,
+     pos: usize,
+     m: Module,
++    /// The indices of `m.restamps` that an instruction gave an entry for
++    /// (the others are the table's filler).
++    restamps_given: std::collections::HashSet<usize>,
+ }
+ 
++/// The largest `restamp` table the text may describe: an index is text, and
++/// the table is allocated up to it.
++const RESTAMP_ENTRIES_MAX: u32 = 1 << 16;
++
+ fn num_word<T: std::str::FromStr>(w: &str) -> Option<T> {
+     w.parse().ok()
+ }
+@@ -1316,7 +1323,13 @@ impl Parser {
                  JsRt(RtOp::CheckPrivateField(c, self.int()?))
              }
              JsRt(RtOp::Symbol(_)) => JsRt(RtOp::Symbol(self.int()?)),
@@ -310,20 +373,24 @@ word, found `,``.
 +            Restamp(_) => {
 +                let i: u32 = self.int()?;
 +                if self.eat_punct(",") {
-+                    self.restamp_entry(i as usize)?;
++                    self.restamp_entry(i)?;
 +                }
 +                Restamp(i)
 +            }
              StampFresh(_) => StampFresh(self.int()?),
              JsRt(RtOp::BuiltinObject(_)) => JsRt(RtOp::BuiltinObject(self.int()?)),
              JsRt(RtOp::NewArray(_)) => JsRt(RtOp::NewArray(self.int()?)),
-@@ -1447,6 +1453,41 @@ impl Parser {
+@@ -1447,6 +1460,43 @@ impl Parser {
          })
      }
  
 +    /// The table entry printed after a `restamp`'s index (`print.rs`), into
-+    /// `Module::restamps[i]`: prefixes are stored as id + 1, 0 for none.
-+    fn restamp_entry(&mut self, i: usize) -> PResult<()> {
++    /// `Module::restamps[i]`: prefixes are stored as id + 1, 0 for none. One
++    /// entry may be given by several instructions, with the same words.
++    fn restamp_entry(&mut self, i: u32) -> PResult<()> {
++        if i >= RESTAMP_ENTRIES_MAX {
++            return self.err(format!("restamp entry {i} is past the text's limit"));
++        }
 +        let mut r = [self.layout_key()?.get(), 0, 0, 0, 0, 0, 0];
 +        self.expect_punct(",")?;
 +        r[1] = self.int()?;
@@ -331,11 +398,7 @@ word, found `,``.
 +        r[2] = self.int()?;
 +        self.expect_punct(",")?;
 +        self.expect_punct("[")?;
-+        let mut n = 3;
-+        while !self.eat_punct("]") {
-+            if n == r.len() {
-+                return self.err("a restamp entry has at most four prefixes");
-+            }
++        for (n, slot) in r.iter_mut().enumerate().skip(3) {
 +            if n > 3 {
 +                self.expect_punct(",")?;
 +            }
@@ -343,13 +406,15 @@ word, found `,``.
 +                let Some(p) = self.layout_key()?.get().checked_add(1) else {
 +                    return self.err("restamp prefix out of range");
 +                };
-+                r[n] = p;
++                *slot = p;
 +            }
-+            n += 1;
 +        }
++        self.expect_punct("]")?;
++        let i = i as usize;
 +        if self.m.restamps.len() <= i {
 +            self.m.restamps.resize(i + 1, [0; 7]);
-+        } else if self.m.restamps[i] != [0; 7] && self.m.restamps[i] != r {
++        }
++        if !self.restamps_given.insert(i) && self.m.restamps[i] != r {
 +            return self.err(format!("restamp entry {i} is given twice, differently"));
 +        }
 +        self.m.restamps[i] = r;
@@ -359,32 +424,57 @@ word, found `,``.
      fn attachment(&mut self) -> PResult<Attachment> {
          self.expect_punct("{")?;
          let mut a = Attachment::default();
+@@ -1916,6 +1966,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
+         toks,
+         pos: 0,
+         m: Module::default(),
++        restamps_given: Default::default(),
+     };
+     p.top()
+ }
 ````
 
 Run the same command: `2 passed`; then the whole crate: the lib line reads `139 passed; 0
 failed` (base 137).
 
-**Mutants** (each applied alone, `cargo test --locked -p night-compiler --lib mir::tests`;
-measured: each run `FAILED` with exactly the tests named, 39 tests selected):
+**Controls** (each mutant applied alone, `cargo test --locked -p night-compiler --lib
+mir::tests`, 39 tests selected; measured):
 
-| # | Mutant | Failed |
-|---|---|---|
-| R1 | printer prints a prefix as stored (id + 1) | `restamp_entry_roundtrips` |
-| R2 | parser stores a prefix unbiased | `restamp_entry_roundtrips`, `restamp_entry_parse_errors` |
-| R3 | printer stops at the first empty prefix slot | `restamp_entry_roundtrips` |
-| R4 | parser drops a `*` hole | `restamp_entry_roundtrips` |
-| R5 | parser accepts a second, different entry for one index | `restamp_entry_parse_errors` |
-| R6 | parser has no four-prefix limit | `restamp_entry_parse_errors` |
-| R7 | parser stores every entry at index 0 | `restamp_entry_roundtrips` |
-| R8 | printer prints the target as id + 1 | `restamp_entry_roundtrips` |
-| R9 | printer swaps field count and kept bits | `restamp_entry_roundtrips` |
+| # | Mutant | Failed | First diagnostic |
+|---|---|---|---|
+| R1 | printer prints a prefix as stored (id + 1) | `restamp_entry_roundtrips` | ``print [7, 3, 196608, 5, 1, 0, 0]: got `restamp v1 0, L7, 3, 0x30000, [L5, L1, *, *]`, want `... [L4, L0, *, *]` `` |
+| R2 | parser stores a prefix unbiased | both tests | `assertion left == right failed` (the accepted repeat's words) |
+| R3 | parser reads `L0` as "no prefix" | `restamp_entry_roundtrips` | ``parse `0, L7, 3, 0x30000, [L4, L0, *, *]`: got [[7, 3, 196608, 5, 0, 0, 0]], want [[7, 3, 196608, 5, 1, 0, 0]]`` |
+| R4 | parser biases the target | both tests | `assertion left == right failed` |
+| R5 | parser accepts a second, different entry | `restamp_entry_parse_errors` | `"restamp entry 0 is given twice, differently": parsed, 1 restamps` |
+| R6 | presence read off the words ("stored entry is not all zero", revision 1's rule) | `restamp_entry_parse_errors` | the same line (the all-zero entry followed by another) |
+| R7 | parser stores every entry at index 0 | `restamp_entry_roundtrips` | ``parse `2, L9, ...`: got [[9, 2, 1073938432, 1, 2, 3, 4], [0; 7], [0; 7]], want ...`` |
+| R10 | no limit on the entry index | `restamp_entry_parse_errors` | `"restamp entry 65536 is past the text's limit": parsed, 65537 restamps` |
+| R11 | printer swaps two prefix slots | `restamp_entry_roundtrips` | ``got `... [L0, L4, *, *]`, want `... [L4, L0, *, *]` `` |
 
-**End to end (not measured in the prototype, whose CMake builds reused K's Rust
-artifacts).** After the CMake build of Task 2:
-`NIGHT_OPTIONS=--dump-mir "$B/bin/inproc-shell.sh" "$PWD/tests/jit-test/night/mir-stamps.js" 2>&1 | grep -c 'restamp v[0-9]* [0-9]*, L'`
-prints a number above 0 (0 means the dump of a real restamp has no entry: stop). No
-`mir-has` / `mir-lacks` directive in `tests/jit-test/night` mentions `restamp` (checked), so
-no existing test depends on the old text.
+Not re-run after the format change (their patterns no longer matched after `rustfmt`); run at
+execution: R8 "printer prints the target as id + 1", R9 "printer swaps field count and kept
+bits". Both were killed by `restamp_entry_roundtrips` in revision 1's prototype. The limit
+test uses index 65,536, one above the limit, so the mutant run allocates 1.8 MB, not 112 GiB.
+
+**A real restamp in a real dump.** The unit tests build their tables by hand; the
+crate has no source of bytecode, so a Rust test cannot compile a real delegate restamp (round
+1, low 5). The existing night test `tests/jit-test/night/mir-stamps.js` does compile one, and
+the runner already greps the `--dump-mir` output for `mir-has` directives. The red commit
+adds one line at its top:
+
+```js
+// |night-test| mir-has=, 0x400b0000, [L
+```
+
+(an entry with kept bits and at least one prefix; no layout id is spelled). Measured: with
+the old printer the AOT-lane run reports `FAIL tests/jit-test/night/mir-stamps.js: the
+compiled module lacks , 0x400b0000, [L` and `147 passed, 1 failed`; with the new one it
+passes. The real dump of that file, from a build with this task's Rust, has two `restamp`
+lines and both carry their entry: `restamp v1 0, L2, 4, 0x400b0000, [L1, *, *, *]` and
+`restamp v74 0, L2, 4, 0x400b0000, [L1, *, *, *]`. This runs in hosted CI with the night
+tests (AOT lane; the directive is not evaluated in the interpreter lane,
+`run-night-tests.sh:66`).
 
 ---
 
@@ -396,13 +486,37 @@ no existing test depends on the old text.
   (`target_compile_definitions(js-inproc PRIVATE NIGHT_TEST_HOOKS=1)`), inside the existing
   `if(NIGHT_INPROCESS)` block. `night_shell(js)` is untouched.
 - Configure fails when the option is ON without the runner-hosted test lane
-  (`NIGHT_INPROCESS=OFF`, or `NIGHT_INPROC_HOST=yurt`): an ON that would silently give no
-  hooks, or hooks in a shell meant for Yurt, is refused (delta 9).
-- `nightClassWord(obj)`: the raw class word as a number. `nightTestStamp(obj, layoutId,
-  nFields, keepBits)` calls `night_runtime_ctor_stamp`; with four more numbers (prefix ids +
-  1, 0 for none) it calls `night_runtime_ctor_restamp`. Arguments must be an object and 3 or
-  7 numbers; anything else throws. `nightTestLane()`: Task 3 uses it; it is defined here so
-  that all hook code lands under the gate in one commit.
+  (`NIGHT_INPROCESS=OFF`, or `NIGHT_INPROC_HOST=yurt`) (delta 9).
+- **Not while making a snapshot** (round 1, M4). `nightmonkey --shell build/bin/js-inproc`
+  works today (measured: it exits 0 and the image runs), so an ON build's test shell could
+  be wizened. `DefineGlobals` therefore defines the hooks only when `!enableNightSnapshot`
+  (set in `OptionsParsed`, before the globals are defined; under wizer `--night-snapshot` is
+  always passed, `nightshell.cpp:185`). An image made with either shell has no hook global.
+  The hooks' code and names are still bytes of an image made with `js-inproc`; they are not
+  reachable from script.
+- `nightClassWord(obj)`: the raw class word as a number.
+- `nightTestStamp(obj, layoutId, nFields, keepBits[, p0, p1, p2, p3])` calls
+  `night_runtime_ctor_stamp`, or with the four prefixes (ids + 1, 0 for none)
+  `night_runtime_ctor_restamp`. **Everything a script passes is validated in the hook**
+  (round 1, H1); a refused call throws and changes nothing:
+
+  | Argument | Accepted |
+  |---|---|
+  | count, receiver | 4 or 8 arguments; the first an object |
+  | every number | a JS number that is exactly an integer in range: no `NaN`, negative, fraction, or value that would wrap (`2**32 + id`) |
+  | `layoutId` | at most `0xFFFE`, and an **installed** row: `NightInstalledLayoutFields(cx, id) != UINT32_MAX` |
+  | `nFields` | at most the field count of that row (so at most the row cap, 16) |
+  | `keepBits` | a subset of `SLOTS \| TYPES \| RANGES \| CLOSED` (`0x400B0000`): not the sentinel, not the early-key bits, not the low half |
+  | each prefix | 0, or at most `0xFFFF` with `prefix - 1` an installed row |
+
+  In the interpreter lane no layout is installed, so every call is refused.
+- `uint32_t js::night::NightInstalledLayoutFields(JSContext*, uint32_t layoutId)`
+  (`runtime/Night.h`, defined in `runtime/NightRuntime.cpp` next to `RtLayouts`): the field
+  count of an installed row, `UINT32_MAX` when the tier is not active or there is no such
+  row. It reads only. `js` does not reference it and the linker drops it: `js` stays
+  byte-identical (measured below).
+- `nightTestLane()`: Task 3 uses it; it is defined here so that all hook code lands under
+  the gate in one commit.
 
 **Red commit** (`test: the test-only shell globals exist only in js-inproc of an opted-in build`):
 
@@ -454,32 +568,42 @@ no existing test depends on the old text.
          build = self.configured()
 ````
 
-2. new `scripts/tests/test_no_test_hooks.py` (needs a build; skipped, saying so, without
-   `NIGHT_TEST_BUILD`; with it nothing is skipped):
+2. new `scripts/tests/test_no_test_hooks.py` (needs a build; see its docstring for what is
+   skipped when):
 
 ````python
 """The test-only shell globals exist only in the test lane's shell.
 
-nightTestStamp gives any object any layout id, so the snapshot flow's shell
-(`js`), a snapshot image made from it and the AOT module made from that must
-never have the globals of shell/nightshell.cpp's NIGHT_TEST_HOOKS block:
-whatever NIGHT_TEST_HOOKS is, `typeof` of each is "undefined" there and no
-binary holds a name. The test lane's shell (`js-inproc`) has all of them when
-the build's NIGHT_TEST_HOOKS is ON and none when it is OFF.
+nightTestStamp stamps an object with a layout a script chooses, so nothing
+the snapshot flow makes may have the globals of shell/nightshell.cpp's
+NIGHT_TEST_HOOKS block. Two observations, made separately:
+
+- behaviour: the own globals whose names start with "night" are listed by a
+  script, and the list is exactly the control (`nightTierEnabled`) in `js`,
+  in a shell that is making a snapshot, and in a snapshot image and its AOT
+  module, whichever shell made them;
+- bytes: `js`, and an image and module made with it, hold no hook's name.
+  (An image made with the test lane's shell holds that shell's code, names
+  included; there only the behaviour is checked.)
+
+The test lane's shell (`js-inproc`) run as a shell has all of them when the
+build's NIGHT_TEST_HOOKS is ON and none when it is OFF.
 
 Needs a real build: NIGHT_TEST_BUILD names a configured and built CMake build
-directory. Without the variable the tests are skipped, saying so; with it
-nothing is skipped and a missing prerequisite is a failure. Hosted CI runs
-this on its one build (NIGHT_TEST_HOOKS=ON); the OFF half of js-inproc needs
-a second build and runs locally.
+directory. Without it every test is skipped, saying so. With it, on an ON
+build nothing is skipped; on an OFF build the two tests of the hooks'
+behaviour are skipped. Hosted CI runs this on its one build (ON) and fails on
+any skip; the OFF half needs a second build and runs locally.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parents[2]
 BUILD = os.environ.get("NIGHT_TEST_BUILD")
 BIN = Path(BUILD).resolve() / "bin" if BUILD else None
 
@@ -496,6 +620,7 @@ NAMES = 'Object.getOwnPropertyNames(globalThis).filter(n => /^night/i.test(n)).s
 PROBE = f"print({NAMES})"
 ABSENT = CONTROL[0]
 PRESENT = " ".join(sorted(GLOBALS + CONTROL[:1]))
+AOT = ["--night-inprocess", "--night-warmup", "0"]
 
 
 def hooks_on():
@@ -512,10 +637,9 @@ def hooks_on():
 class NoTestHooksTests(unittest.TestCase):
     def run_raw(self, module, *args, env=None):
         with tempfile.TemporaryDirectory() as cache:
-            result = subprocess.run(
+            return subprocess.run(
                 [BIN / "wasm-jit-runner", "--dir", "/", "--cache-dir", cache, module, "--", *args],
                 capture_output=True, text=True, check=False, timeout=600, env=env)
-        return result
 
     def run_module(self, module, *args):
         result = self.run_raw(module, *args)
@@ -527,31 +651,42 @@ class NoTestHooksTests(unittest.TestCase):
         return [n for n in GLOBALS + NATIVES + CONTROL if n.encode() in data]
 
     def test_snapshot_shell_has_no_hooks(self):
-        self.assertEqual(self.names_in(BIN / "js"), list(CONTROL))
-        self.assertEqual(self.run_module(BIN / "js", "-e", PROBE), ABSENT)
+        with self.subTest("bytes"):
+            self.assertEqual(self.names_in(BIN / "js"), list(CONTROL))
+        with self.subTest("behaviour"):
+            self.assertEqual(self.run_module(BIN / "js", "-e", PROBE), ABSENT)
+
+    def test_a_shell_making_a_snapshot_has_no_hooks(self):
+        for shell in ("js", "js-inproc"):
+            with self.subTest(shell=shell):
+                self.assertEqual(self.run_module(BIN / shell, "--night-snapshot", "-e", PROBE), ABSENT)
 
     def test_snapshot_image_and_aot_module_have_no_hooks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            program, snapshot, module = (Path(tmp) / n for n in ("main.js", "snapshot.wasm", "aot.wasm"))
-            # While wizening (the top level) and after the restore (main).
-            program.write_text(f"var top = {NAMES};\nfunction main() {{ print(top); {PROBE}; }}\n")
-            made = subprocess.run(
-                [BIN / "nightmonkey", "--shell", BIN / "js", program, "--keep-snapshot", snapshot,
-                 "-o", module], capture_output=True, text=True, check=False, timeout=600)
-            self.assertEqual(made.returncode, 0, made.stderr)
-            for image in (snapshot, module):
-                with self.subTest(image=image.name):
-                    self.assertEqual(self.run_module(image), ABSENT + "\n" + ABSENT)
-                    # (The AOT module has no name section: no native's name.)
-                    self.assertEqual([n for n in self.names_in(image) if n != CONTROL[1]],
-                                     list(CONTROL[:1]))
+        for shell in ("js", "js-inproc"):
+            with tempfile.TemporaryDirectory() as tmp:
+                program, snapshot, module = (Path(tmp) / n for n in ("main.js", "snapshot.wasm", "aot.wasm"))
+                # While wizening (the top level) and after the restore (main).
+                program.write_text(f"var top = {NAMES};\nfunction main() {{ print(top); {PROBE}; }}\n")
+                made = subprocess.run(
+                    [BIN / "nightmonkey", "--shell", BIN / shell, program, "--keep-snapshot", snapshot,
+                     "-o", module], capture_output=True, text=True, check=False, timeout=600)
+                self.assertEqual(made.returncode, 0, made.stderr)
+                for image in (snapshot, module):
+                    with self.subTest("behaviour", shell=shell, image=image.name):
+                        self.assertEqual(self.run_module(image), ABSENT + "\n" + ABSENT)
+                    if shell == "js":
+                        # (The AOT module has no name section: no native's name.)
+                        with self.subTest("bytes", image=image.name):
+                            self.assertEqual([n for n in self.names_in(image) if n != CONTROL[1]],
+                                             list(CONTROL[:1]))
 
     def test_test_lane_shell_follows_the_option(self):
         on = hooks_on()
-        names = self.names_in(BIN / "js-inproc")
-        self.assertEqual(names, list(GLOBALS + NATIVES + CONTROL) if on else list(CONTROL))
-        for lane_args in (["--night-inprocess", "--night-warmup", "0"], []):
-            with self.subTest(lane=lane_args[:1]):
+        with self.subTest("bytes"):
+            self.assertEqual(self.names_in(BIN / "js-inproc"),
+                             list(GLOBALS + NATIVES + CONTROL) if on else list(CONTROL))
+        for lane_args in (AOT, []):
+            with self.subTest("behaviour", lane=lane_args[:1]):
                 self.assertEqual(self.run_module(BIN / "js-inproc", *lane_args, "-e", PROBE),
                                  PRESENT if on else ABSENT)
 
@@ -559,16 +694,14 @@ class NoTestHooksTests(unittest.TestCase):
         """nightTestLane() returns the runner's marker only when it is one of
         the two legal values and agrees with what the shell did."""
         if not hooks_on():
-            return  # no hook to check: the test above showed it is absent
-        aot, interp = ["--night-inprocess", "--night-warmup", "0"], []
+            self.skipTest("NIGHT_TEST_HOOKS is OFF in this build: no hook to check")
         cases = [
-            (aot, "aot", "aot"),
-            (interp, "interpreter", "interpreter"),
-            (aot, "interpreter", "nightTestLane: lane interpreter, but the compiled tier is active"),
-            (interp, "aot", "nightTestLane: lane aot, but the compiled tier is not active"),
-            (interp, None, "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter"),
-            (aot, "", "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter"),
-            (aot, "AOT", "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter"),
+            (AOT, "aot", "aot"),
+            ([], "interpreter", "interpreter"),
+            (AOT, "interpreter", "nightTestLane: lane interpreter, but the compiled tier is active"),
+            ([], "aot", "nightTestLane: lane aot, but the compiled tier is not active"),
+            ([], None, "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter"),
+            (AOT, "AOT", "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter"),
         ]
         for lane_args, marker, want in cases:
             with self.subTest(lane=lane_args[:1], marker=marker):
@@ -583,16 +716,29 @@ class NoTestHooksTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(want, result.stderr)
 
+    def test_the_runners_question_needs_every_hook(self):
+        """The script scripts/run-night-tests.sh asks the shell with, run in
+        the real shell: yes with all three globals, no with any one gone."""
+        if not hooks_on():
+            self.skipTest("NIGHT_TEST_HOOKS is OFF in this build: no hook to check")
+        question = re.search(r"^hooks='(.*)'$", (REPO / "scripts/run-night-tests.sh").read_text(), re.M)[1]
+        self.assertEqual(self.run_module(BIN / "js-inproc", "-e", question), "night-test-hooks: present")
+        for name in GLOBALS:
+            with self.subTest(without=name):
+                self.assertEqual(self.run_module(BIN / "js-inproc", "-e", f"delete globalThis.{name}; {question}"),
+                                 "night-test-hooks: absent")
+
 
 if __name__ == "__main__":
     unittest.main()
 ````
 
-Why the probe enumerates `night*` globals instead of `typeof` per name (delta 3): a snapshot
-image holds its program's source and the strings its top level made, so a test program that
-spells a hook's name would itself put the name in the image and fail the byte scan.
+What the test observes (delta 3): it does **not** ask `typeof` per name. A script lists the
+own globals whose names start with `night`; a program that spelled a hook's name would put
+the name into its own snapshot image and fail the byte scan. The behaviour and the byte scan
+are separate subtests, so each is shown failing on its own (round 1, M5).
 
-Predicted red:
+Red, feature absent:
 
 - `python3 -m unittest scripts/tests/test_cmake_dist.py`: `Ran 12 tests`, `FAILED
   (failures=4)` (measured): `test_test_hooks_are_off_by_default` `AssertionError: 0 != 1 :
@@ -601,12 +747,12 @@ Predicted red:
   `test_test_hooks_need_the_runner_hosted_test_lane` (yurt host: the message is not in the
   configure error; `NIGHT_INPROCESS=OFF`: `0 == 0`).
 - `NIGHT_TEST_BUILD=$BASE python3 -m unittest scripts/tests/test_no_test_hooks.py` on the base
-  build: `test_test_lane_shell_follows_the_option` and `test_lane_hook_checks_the_marker`
-  fail with `.../CMakeCache.txt: expected NIGHT_TEST_HOOKS:BOOL=ON or =OFF, found []`; the
-  two `js` tests pass (the base has no hooks). Measured with the first three tests:
-  `failures=1`; with the fourth, `failures=2` is derived.
+  build: `Ran 6 tests`, `FAILED (failures=3)` (measured): the three tests that read the
+  option fail with `.../CMakeCache.txt: expected NIGHT_TEST_HOOKS:BOOL=ON or =OFF, found []`;
+  the three absence tests pass, because the base has no hooks. Those three are shown able to
+  fail only by the controls below.
 
-**Green commit** (`feat: NIGHT_TEST_HOOKS: class-word probe, stamp helpers and lane for js-inproc only`):
+**Green commit** (`feat: NIGHT_TEST_HOOKS: class-word probe, validated stamp helper and lane for js-inproc only`):
 
 ````diff
 --- a/CMakeLists.txt
@@ -640,6 +786,39 @@ Predicted red:
  endif()
  
  if(NIGHT_INPROCESS AND NIGHT_INPROC_HOST STREQUAL "runner")
+--- a/runtime/Night.h
++++ b/runtime/Night.h
+@@ -89,6 +89,11 @@ void NightRearmDynamicCodeFuse();
+ bool NightWizening();
+ void NightSetWizening(bool on);
+ 
++// The field count of installed layout row `layoutId`; UINT32_MAX when the
++// compiled tier is not active or no such row is installed. Reads only; for
++// the test hooks of shell/nightshell.cpp.
++uint32_t NightInstalledLayoutFields(JSContext* cx, uint32_t layoutId);
++
+ // The fixed-slot floor of an object constructed while wizening. An image
+ // object never meets the compiled construct path, which sizes an
+ // allocation to the analysis's full layout row; the interpreter sizes it
+--- a/runtime/NightRuntime.cpp
++++ b/runtime/NightRuntime.cpp
+@@ -8132,6 +8132,16 @@ static std::vector<NightSlotTable>& RtSlotTables(JSContext* cx) {
+ }
+ static NightAddMemo& RtAddMemo(JSContext* cx) { return Rt(cx).addMemo; }
+ static NightCensusState& RtCensus(JSContext* cx) { return Rt(cx).census; }
++
++extern "C++" {
++uint32_t js::night::NightInstalledLayoutFields(JSContext* cx, uint32_t layoutId) {
++  if (!js::night::gNightActivated || !js::nightrt::NightStateOf(cx) ||
++      layoutId >= RtLayouts(cx).rows.size()) {
++    return UINT32_MAX;
++  }
++  return uint32_t(RtLayouts(cx).rows[layoutId].size());
++}
++}  // extern "C++"
+ static js::night::NightRuntimeData& RtRegex(JSContext* cx) {
+   return Rt(cx).regex;
+ }
 --- a/shell/nightshell.cpp
 +++ b/shell/nightshell.cpp
 @@ -31,6 +31,10 @@
@@ -647,13 +826,13 @@ Predicted red:
  #include "runtime/NightHooks.h"
  #include "runtime/NightRegistration.h"
 +#ifdef NIGHT_TEST_HOOKS
-+#  include "js/Conversions.h"  // JS::ToUint32
++#  include "runtime/NightObjectWord.h"  // the word's bits
 +#  include "runtime/NightRuntime.h"  // the stamp helpers
 +#endif
  #include "shell/jsoptparse.h"
  #include "shell/jsshell.h"
  #include "vm/JSContext.h"
-@@ -113,7 +117,84 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
+@@ -113,7 +117,113 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
    return true;
  }
  
@@ -675,21 +854,46 @@ Predicted red:
 +  return true;
 +}
 +
-+// nightTestStamp(obj, layoutId, nFields, keepBits): the ctor-exit stamp
-+// helper on `obj`; with four more arguments (prefix layout ids + 1, 0 for
-+// none), the restamp helper. The helpers decide; read the word to see.
-+static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
-+  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-+  if ((args.length() != 4 && args.length() != 8) || !args[0].isObject()) {
-+    JS_ReportErrorASCII(cx, "nightTestStamp: (obj, 3 or 7 numbers)");
++// One argument of nightTestStamp: exactly an integer that fits a uint32_t.
++static bool TestStampArg(const JS::Value& v, uint32_t* out) {
++  if (!v.isNumber()) {
 +    return false;
 +  }
++  double d = v.toNumber();
++  if (!(d >= 0 && d <= double(UINT32_MAX)) || d != double(uint32_t(d))) {
++    return false;
++  }
++  *out = uint32_t(d);
++  return true;
++}
++
++// nightTestStamp(obj, layoutId, nFields, keepBits): the ctor-exit stamp
++// helper on `obj`; with four more arguments (prefix layout ids + 1, 0 for
++// none), the restamp helper. The helpers trust their callers (compiled
++// code), so everything a script passes is checked here: integers in range,
++// `layoutId` and each prefix an installed row, no more fields than the row
++// has, and only bits a stamp may keep. A refused call throws and changes
++// nothing. An accepted one is still the helper's decision: read the word.
++static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
++  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
++  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordTypes |
++                         js::night::kWordRanges | js::night::kWordClosed;
 +  uint32_t a[7] = {};
-+  for (unsigned i = 1; i < args.length(); i++) {
-+    if (!args[i].isNumber() || !JS::ToUint32(cx, args[i], &a[i - 1])) {
-+      JS_ReportErrorASCII(cx, "nightTestStamp: (obj, 3 or 7 numbers)");
-+      return false;
-+    }
++  bool ok = (args.length() == 4 || args.length() == 8) && args[0].isObject();
++  for (unsigned i = 1; ok && i < args.length(); i++) {
++    ok = TestStampArg(args[i], &a[i - 1]);
++  }
++  // The word holds id + 1 in 16 bits; a prefix argument is already id + 1.
++  uint32_t fields = ok ? night::NightInstalledLayoutFields(cx, a[0]) : UINT32_MAX;
++  ok = ok && a[0] < 0xFFFF && fields != UINT32_MAX && a[1] <= fields && !(a[2] & ~kKeep);
++  for (unsigned i = 3; ok && i < 7; i++) {
++    ok = a[i] == 0 ||
++         (a[i] <= 0xFFFF && night::NightInstalledLayoutFields(cx, a[i] - 1) != UINT32_MAX);
++  }
++  if (!ok) {
++    JS_ReportErrorASCII(cx, "nightTestStamp: (obj, layoutId, nFields, keepBits[, 4 prefixes]): "
++                            "integers, installed layouts, nFields within the row, keepable bits");
++    return false;
 +  }
 +  uint64_t bits = args[0].asRawBits();
 +  if (args.length() == 4) {
@@ -704,7 +908,8 @@ Predicted red:
 +// nightTestLane(): the lane the test runner says this run is in
 +// (NIGHT_TEST_LANE, scripts/run-night-tests.sh), "aot" or "interpreter",
 +// checked against what the shell did: it throws when the marker is missing
-+// or unknown, and when it disagrees with nightTierEnabled().
++// or unknown, and when it disagrees with nightTierEnabled() (so also in an
++// AOT-lane run that has not compiled yet, NIGHT_WARMUP above 0).
 +static bool NightTestLane(JSContext* cx, unsigned argc, JS::Value* vp) {
 +  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 +  const char* lane = getenv("NIGHT_TEST_LANE");
@@ -729,9 +934,12 @@ Predicted red:
 +
  static bool DefineGlobals(JSContext* cx, JS::HandleObject global) {
 +#ifdef NIGHT_TEST_HOOKS
-+  if (!JS_DefineFunction(cx, global, "nightClassWord", NightClassWord, 1, 0) ||
-+      !JS_DefineFunction(cx, global, "nightTestStamp", NightTestStamp, 4, 0) ||
-+      !JS_DefineFunction(cx, global, "nightTestLane", NightTestLane, 0, 0)) {
++  // Never in a shell that is making a snapshot: an image has no test hooks,
++  // whichever shell it was made with.
++  if (!enableNightSnapshot &&
++      (!JS_DefineFunction(cx, global, "nightClassWord", NightClassWord, 1, 0) ||
++       !JS_DefineFunction(cx, global, "nightTestStamp", NightTestStamp, 4, 0) ||
++       !JS_DefineFunction(cx, global, "nightTestLane", NightTestLane, 0, 0))) {
 +    return false;
 +  }
 +#endif
@@ -740,37 +948,71 @@ Predicted red:
  }
 ````
 
-Measured green: `test_cmake_dist.py` `Ran 12 ... OK`; `test_no_test_hooks.py` `Ran 4 ... OK`
-on a build with the option ON (53 s) and on one with it OFF (20 s).
+Measured green: `test_cmake_dist.py` `Ran 12 ... OK`; `test_no_test_hooks.py` `Ran 6 ... OK`
+on an ON build, `Ran 6 ... OK (skipped=2)` on an OFF build (the two tests of the hooks'
+behaviour: nothing to check there).
 
-**Measured scope facts** (re-measure and put in the PR description):
+**Measured scope facts** (re-measure and put in the PR description). All four binaries were
+built from the same scratch tree (the plan's C++ and CMake changes on `0172c25`), against the
+same engine release, with the same flags except the option; the Rust artifacts of all of them
+were K's (`-DNIGHT_CARGO_TARGET_DIR` pointing at the base build's cargo directory), so these
+comparisons isolate the C++ and CMake changes and say nothing about Task 1:
 
-- `cmp "$B/bin/js" "$BASE/bin/js"` is 0 for the ON build and for the OFF build: `js` is
-  byte-identical to the base's. The OFF build's `js-inproc` is byte-identical to the base's.
+- ON `bin/js` and OFF `bin/js` are byte-identical to each other and to the base build's
+  (`cmp` 0; 15,135,842 bytes): neither the option nor the new runtime accessor changes `js`.
+- OFF `bin/js-inproc` is byte-identical to the base's (21,950,706 bytes).
 - The ON build's `js-inproc` holds the six names; `js` holds only `nightTierEnabled` and
   `NightTierEnabled` (the control that shows the scan can find a name).
 
-**Mutants** (measured):
+At execution, compare ON against OFF **at the same commit** (the comparison that needs no
+assumption about the base): `cmp "$B/bin/js" "$BOFF/bin/js"` must be 0 at the final head.
+`js` never links the guest compiler (`CMakeLists.txt:362` passes no guest library), so
+Task 1 does not change it, and `cmp "$B/bin/js" "$BASE/bin/js"` is expected to stay 0 too
+(measured: a build with this branch's own Rust has the same `js` as the base); if it is not,
+report the difference, do not explain it away. The OFF `js-inproc` does link
+the guest compiler, so its comparison with the base is only meaningful at Task 2's green
+commit built before Task 1's change, which is how the prototype measured it.
 
-| # | Mutant | Failed |
-|---|---|---|
-| A | `target_compile_definitions(js PRIVATE NIGHT_TEST_HOOKS=1)` after `night_shell(js)`, built | `test_cmake_dist`: `failures=2` (`off_by_default` gets `['CMakeFiles/js.dir/shell/nightshell.cpp.obj']`; `reach_only` has the extra `js` entry). `test_no_test_hooks`: `test_snapshot_shell_has_no_hooks` (all eight names found, want the two controls), `test_snapshot_image_and_aot_module_have_no_hooks` both subtests (`nightClassWord nightTestLane nightTestStamp nightTierEnabled` twice, want `nightTierEnabled` twice); the `js-inproc` test passes |
-| H1 | `nightTestLane` does not compare with the tier | `test_lane_hook_checks_the_marker` |
-| H2 | a missing marker means "interpreter" | `test_lane_hook_checks_the_marker` |
-| H6 | only "compiled but not active" is checked | `test_lane_hook_checks_the_marker` |
-| H3 | `nightClassWord` returns 0 | Task 3 fixture, AOT lane, `test-hooks.js:39` |
-| H4 | the eight-argument form calls the stamp helper | fixture, AOT, `:57` (`got 720897, expected 131084`) |
-| H5 | the four-argument form calls nothing | fixture, AOT, `:48` (`got 2148204547, expected 131074`) |
-| H7 | non-number arguments accepted | fixture, both lanes, `:68` |
+**Controls** (measured; each mutant built, then `test_no_test_hooks.py` on the ON build, for
+A-mutants also `test_cmake_dist.py`, and Task 3's fixture in both lanes):
 
-H3, H4, H5 and H7 are killed by Task 3's fixture, so run them after Task 3. One more control
-at execution (not measured): remove the `#ifdef` pair around the hook block (hooks in both
-shells); expected the same failures as mutant A in `test_no_test_hooks.py`, and
-`test_cmake_dist.py` green (it sees definitions, not source), which is why both tests exist.
+| # | Mutant | Failed | First diagnostic |
+|---|---|---|---|
+| A | `target_compile_definitions(js PRIVATE NIGHT_TEST_HOOKS=1)` after `night_shell(js)` | `test_cmake_dist`: `test_test_hooks_are_off_by_default`, `test_test_hooks_reach_only_the_test_lane_shell`. `test_no_test_hooks`: `test_snapshot_shell_has_no_hooks` `[bytes]` and `[behaviour]`; `test_snapshot_image_and_aot_module_have_no_hooks` `[bytes]` for `snapshot.wasm` and `aot.wasm` | the object list gains `CMakeFiles/js.dir/shell/nightshell.cpp.obj`; the shell's byte scan finds all eight names; the shell lists the three hooks |
+| A2 | every `#ifdef NIGHT_TEST_HOOKS` of `shell/nightshell.cpp` (three: the includes, the definitions, the registration) replaced by `#if 1` | the same four `test_no_test_hooks` failures; `test_cmake_dist` **passes** | as A |
+| A3 | the `!enableNightSnapshot &&` guard removed | `test_a_shell_making_a_snapshot_has_no_hooks` (`js-inproc`); `test_snapshot_image_and_aot_module_have_no_hooks` `[behaviour]` for the `js-inproc` snapshot and AOT module | the list is `nightClassWord nightTestLane nightTestStamp nightTierEnabled`, want `nightTierEnabled` |
+| H1 | `nightTestLane` does not compare with the tier | `test_lane_hook_checks_the_marker` (AOT run marked `interpreter`; interpreter run marked `aot`) | `AssertionError: 0 == 0 : interpreter` |
+| H2 | a missing marker means "interpreter" | the same test (`marker=None`) | `AssertionError: 0 == 0 : interpreter` |
+| H6 | only "compiled but not active" is checked | the same test (AOT run marked `interpreter`) | `AssertionError: 0 == 0 : interpreter` |
+| H3 | `nightClassWord` returns 0 | fixture, AOT lane | `test-hooks.js:23` `Error: nightTestStamp: (obj, layoutId, ...)` (the row read from the word is no row) |
+| H4 | the eight-argument form calls the stamp helper | fixture, AOT | `:82` `got 720897, expected 131074` |
+| H5 | the four-argument form calls nothing | fixture, AOT | `:74` `got 2148204547, expected 131074` |
+| H8 | **no range check**: arguments converted with wrapping, no integer test | fixture, AOT | `:46` `got false, expected true: [null,1,131072,0,0,0,1]` (the `NaN` target was accepted) |
+| H9 | `layoutId` not checked against the installed rows | fixture, both lanes | `:46` `... [60000,1,131072,0,0,0,1]` |
+| H10 | `nFields` not checked against the row | fixture, AOT | `:46` `... [1,4,131072,0,0,0,1]` |
+| H11 | keep bits not limited | fixture, AOT | `:46` `... [1,1,393216,0,0,0,1]` (`SLOTS \| 0x40000`) |
+| H12 | prefixes not checked against the installed rows | fixture, AOT | `:46` `... [1,1,131072,0,0,0,60001]` |
+| H13 | the two 16-bit bounds removed (`layoutId < 0xFFFF`, prefix `<= 0xFFFF`), the installed-row checks kept | **nothing** | equivalent while fewer than 65,535 rows are installed: every such value is also "not installed". The bounds are kept because the word has 16 bits for the id whatever the table holds; no test can separate them without 65,535 rows |
+
+On A and A2 the image's *behaviour* subtests pass and its *bytes* subtests fail: the
+snapshot guard already keeps the globals out of a shell that is wizening, so on an image the
+byte scan is the observation that catches a leak into `js`, and it is shown doing so alone.
+On A3 it is the other way round, for the `js-inproc` image (whose bytes are not scanned).
+
+A2 is mandatory at execution: it is the control for the source guards, which
+`test_cmake_dist.py` cannot see. H3 to H13 are killed by Task 3's fixture, so run them after
+Task 3.
+
+**Artifacts that carry the hooked shell.** Hosted CI packs `build/bin` (with `js-inproc`)
+into the jit-test and jstests shard inputs (`engine-release.yml:200-247`). After this PR
+that `js-inproc` has the hooks. These are test inputs for the shard jobs of the same run; no
+workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-release`,
+`jit-shards`, `jstests`, `jstests-aot`; none creates a release), and nothing ships
+`js-inproc`. If one is ever shipped it is built with the option off (spec `:810-812`).
 
 ---
 
-### Task 3: the lane marker, the presence check, the fixture, the build line, hosted CI
+### Task 3: the lane marker, the presence check, the fixture, the smoke exclusion, the build lines
 
 **Design.**
 
@@ -779,17 +1021,26 @@ shells); expected the same failures as mutant A in `test_no_test_hooks.py`, and
   (`:67`) both carry it. A value in the caller's environment is overwritten.
 - `nightTestLane()` (Task 2) returns the marker, and throws when it is missing, not one of
   the two values, or disagrees with whether the compiled tier is active, in either direction
-  (delta 4). A test that asserts on class words starts with `const lane = nightTestLane()`.
+  (delta 4). With `NIGHT_WARMUP` above 0 the tier is not active when the script starts, so
+  the AOT lane's call throws: that fails closed, and the hook's comment says so.
 - Before the first test the runner runs the shell once (`-e`, interpreter, about 0.1 s) and
-  requires the exact line `night-test-hooks: present`; otherwise it prints
-  `the shell of <build> has no test hooks: configure it with -DNIGHT_TEST_HOOKS=ON` and exits
-  2. Any other answer, including no output or a crash, is "absent".
+  requires **exit status 0 and** exactly the line `night-test-hooks: present` (round 1, M1);
+  otherwise it prints `the shell of <build> has no test hooks: configure it with
+  -DNIGHT_TEST_HOOKS=ON` and exits 2.
+- `scripts/run-aot-differential.sh smoke` leaves out every night test that calls
+  `nightTestLane()` and prints one line per file,
+  `run-aot-differential: not compared, it needs the night-test lane marker: <path>` (round
+  1, M3). Without that, such a test throws the same error in both lanes and is recorded as
+  `same`: coverage that is not there. The rule is by content, so 1b's probe tests are
+  covered without a list. The fixture stays mandatory where it means something: every
+  `scripts/run-night-tests.sh` run executes it (the runner has no content rule and the file
+  is in no `tests/night-tests-excludes-*.txt`), in the interpreter lane, the default MIR
+  lane, `--pipeline baseline` and `--pipeline mir --mir-stress 3`.
 
 **Red commit** (`test: the night-test runner marks the lane and needs the test hooks`):
 
 1. `scripts/tests/test_run_night_tests.py`. The fakes answer the probe (`HOOKS_PROBE`); without
-   that line 8 of the 10 existing tests fail under the presence check (measured), which is
-   the reason the fakes change in the red commit:
+   that line 8 of the 10 existing tests fail under the presence check (measured):
 
 ````diff
 --- a/scripts/tests/test_run_night_tests.py
@@ -824,7 +1075,7 @@ shells); expected the same failures as mutant A in `test_no_test_hooks.py`, and
              '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && printf \'%s\\n\' "$NIGHT_DUMP"\n'
              'exit 0\n')
          wrapper.chmod(0o755)
-@@ -135,13 +140,62 @@ class NightTestHarnessTests(unittest.TestCase):
+@@ -135,13 +140,64 @@ class NightTestHarnessTests(unittest.TestCase):
          self.directive_shell("func @s1 {}")
          wrapper = self.root / "build/bin/inproc-shell.sh"
          wrapper.write_text(
@@ -874,9 +1125,11 @@ shells); expected the same failures as mutant A in `test_no_test_hooks.py`, and
 +
 +    def test_shell_without_test_hooks_stops_before_the_first_test(self):
 +        # Each answer is a shell that cannot be shown to have the hooks: it
-+        # says it has none, says nothing, fails, or says more than the line.
++        # says it has none, says nothing, fails, says more than the line, or
++        # says the line and fails.
 +        for answer in ('echo "night-test-hooks: absent"; exit 0', "exit 0", "exit 3",
-+                       'echo "night-test-hooks: present"; echo ReferenceError; exit 0'):
++                       'echo "night-test-hooks: present"; echo ReferenceError; exit 0',
++                       'echo "night-test-hooks: present"; exit 3'):
 +            with self.subTest(answer=answer):
 +                self.logging_shell(answer)
 +                bad = self.run_directives("")
@@ -890,14 +1143,76 @@ shells); expected the same failures as mutant A in `test_no_test_hooks.py`, and
          bad = self.run_directives("// |night-test| mir-lack=x\n")
 ````
 
-2. new `tests/jit-test/night/test-hooks.js`:
+2. new `scripts/tests/test_run_aot_differential.py`:
+
+````python
+"""scripts/run-aot-differential.sh smoke: which night tests it compares.
+
+A test that calls nightTestLane() needs the lane marker that only
+scripts/run-night-tests.sh sets; here it would throw the same error in both
+lanes and count as agreeing. The smoke run leaves it out and says so.
+"""
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+class SmokeCorpusTests(unittest.TestCase):
+    def test_a_lane_marker_test_is_left_out_and_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for d in ("scripts", "build/bin", "tests/differential/corpus", "tests/jit-test/night"):
+                (root / d).mkdir(parents=True)
+            shutil.copyfile(REPO / "scripts/run-aot-differential.sh", root / "scripts/run-aot-differential.sh")
+            # The comparison itself is replaced: it lists the files it is given.
+            (root / "scripts/aot-differential.py").write_text(
+                "import sys\nif sys.argv[1] == 'files':\n    print('\\n'.join(['compared:'] + sys.argv[3:]))\n")
+            wrapper = root / "build/bin/inproc-shell.sh"
+            wrapper.write_text("#!/usr/bin/env bash\nexit 0\n")
+            wrapper.chmod(0o755)
+            (root / "tests/aot-differential-allow.txt").write_text("")
+            night = root / "tests/jit-test/night"
+            (night / "plain.js").write_text("assertEq(1, 1);\n")
+            (night / "probe.js").write_text("const lane = nightTestLane();\n")
+            # Mentioning the name is not calling it.
+            (night / "words.js").write_text("// nightTestLane is for probe tests\nassertEq(1, 1);\n")
+            run = subprocess.run(["bash", root / "scripts/run-aot-differential.sh", "smoke", root / "build"],
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            lines = run.stdout.splitlines()
+            self.assertEqual([l for l in lines if l.startswith("run-aot-differential: not compared")],
+                             ["run-aot-differential: not compared, it needs the night-test lane marker: night/probe.js"])
+            compared = lines[lines.index("compared:") + 1:]
+            compared = [l for l in compared if l.startswith(str(root))]
+            self.assertEqual(compared, [str(root / "tests/differential/corpus"), str(night / "plain.js"),
+                                        str(night / "words.js")])
+
+    def test_the_checked_in_probe_fixture_is_one(self):
+        # The rule is by content, so the fixture must really call it.
+        self.assertIn("nightTestLane()", (REPO / "tests/jit-test/night/test-hooks.js").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
+````
+
+3. new `tests/jit-test/night/test-hooks.js`. Every successful stamp uses a real installed
+   row (`P`'s and `A`'s ids, read with `nightClassWord`); every refusal is the accepted
+   restamp with one argument changed, and asserts the exception **and** the unchanged word
+   (round 1, H1):
 
 ````js
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 //
 // The test-only shell globals of a -DNIGHT_TEST_HOOKS=ON build (shell/nightshell.cpp):
-// nightTestLane, nightClassWord, nightTestStamp.
-const SENTINEL = 0x80000000, SLOTS = 0x20000, ADV_INELIGIBLE = 0x40000;
+// nightTestLane, nightClassWord, nightTestStamp. The runner's lane marker is
+// required, so scripts/run-aot-differential.sh leaves this file out.
+const SENTINEL = 0x80000000, TYPES = 0x10000, SLOTS = 0x20000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;
 
@@ -905,19 +1220,21 @@ const lane = nightTestLane();
 assertEq(lane === "aot" || lane === "interpreter", true);
 const aot = lane === "aot";
 
-var mid = 0, foreign = 0, own = 0;
+var mid = 0, foreign = 0, own = 0, rowA = 0;
 class P {
   x = 0;
   y = -1;
   constructor(a, probe) {
     if (probe) {
       mid = nightClassWord(this);
-      // A layout id that is not this allocation's key: the stamp helper refuses.
-      nightTestStamp(this, key(mid) + 6, 2, SLOTS);
-      foreign = nightClassWord(this);
-      // Its own: the helper stamps it.
-      nightTestStamp(this, key(mid) - 1, 2, SLOTS);
-      own = nightClassWord(this);
+      if (aot) {
+        // A's row is not this allocation's key: the stamp helper refuses.
+        nightTestStamp(this, rowA, 1, SLOTS);
+        foreign = nightClassWord(this);
+        // Its own row: the helper stamps it.
+        nightTestStamp(this, key(mid) - 1, 2, SLOTS);
+        own = nightClassWord(this);
+      }
     }
     this.z = a;
   }
@@ -925,9 +1242,32 @@ class P {
 class A { constructor(a) { this.a = a; } }
 var p, q;
 for (var i = 0; i < 300; i++) { p = new P(i, false); q = new A(i); }
-var wp = nightClassWord(p), wq = nightClassWord(q);
-var early = new P(1, true);
-print(lane, [mid, foreign, own, wp, wq, nightClassWord(early)].map(w => (w >>> 0).toString(16)).join(" "));
+const wp = nightClassWord(p), wq = nightClassWord(q);
+rowA = id(wq) - 1;
+const rowP = id(wp) - 1;
+new P(1, true);
+
+// What nightTestStamp refuses: it throws and the word stays as it was. In the
+// AOT lane each call is the accepted restamp below with one argument changed.
+function refused(...args) {
+  var threw = false;
+  try { nightTestStamp(...args); } catch (e) { threw = true; }
+  assertEq(threw, true, JSON.stringify(args.slice(1)));
+  assertEq(nightClassWord(q), wq);
+}
+const good = [rowP, 1, SLOTS, 0, 0, 0, id(wq)];
+const change = (i, v) => good.map((g, k) => k === i ? v : g);
+for (var bad of [-1, NaN, 1.5, 2 ** 32 + Math.max(rowP, 0), 0xffff, 60000, "1", undefined]) refused(q, ...change(0, bad));
+for (var bad of [-1, 1.5, 4, 17, 2 ** 32 + 1]) refused(q, ...change(1, bad));
+for (var bad of [-1, SLOTS + 0.5, SLOTS | SENTINEL, SLOTS | 0x40000, SLOTS | 1, 2 ** 32 + SLOTS]) refused(q, ...change(2, bad));
+for (var bad of [-1, 1.5, 60001, 0x10000, 2 ** 32 + id(wq)]) refused(q, ...change(6, bad));
+refused(q, rowP);
+refused(q, rowP, 1, SLOTS, 0);
+refused(1, rowP, 1, SLOTS);
+var threw = false;
+try { nightClassWord(1); } catch (e) { threw = true; }
+assertEq(threw, true);
+
 if (aot) {
   // A finished instance: a stamped id, SLOTS, and not the other class's id.
   assertEq(constructing(wp), false);
@@ -943,46 +1283,44 @@ if (aot) {
   assertEq(own >>> 0, (id(wp) | SLOTS) >>> 0);
   // The restamp helper: through a prefix id it advances, keeping the kept
   // bits; not without the prefix, and not past the object's slots.
-  var w = nightClassWord(q);
-  nightTestStamp(q, id(w) + 10, 1, SLOTS, 0, 0, 0, 0);
-  assertEq(nightClassWord(q), w);
-  nightTestStamp(q, id(w) + 10, 99, SLOTS, id(w), 0, 0, 0);
-  assertEq(nightClassWord(q), w);
-  nightTestStamp(q, id(w) + 10, 1, SLOTS, 0, 0, 0, id(w));
-  assertEq(nightClassWord(q), (id(w) + 11) | SLOTS);
+  nightTestStamp(q, rowP, 1, SLOTS, 0, 0, 0, 0);
+  assertEq(nightClassWord(q), wq);
+  nightTestStamp(q, rowP, 3, SLOTS, 0, 0, 0, id(wq));
+  assertEq(nightClassWord(q), wq);
+  nightTestStamp(q, ...good);
+  assertEq(nightClassWord(q), id(wp) | (wq & SLOTS));
+  assertEq((wq & SLOTS) !== 0, true);
 } else {
-  // The interpreter never stamps, and the helpers have nothing to advance.
+  // The interpreter never stamps and installs no layout, so there is no row
+  // nightTestStamp accepts.
   for (var v of [mid, foreign, own, wp, wq]) assertEq(v, 0);
-  nightTestStamp(q, 3, 1, SLOTS, 1, 0, 0, 0);
-  assertEq(nightClassWord(q), 0);
-}
-// Arguments are checked.
-for (var bad of [() => nightClassWord(1), () => nightTestStamp(q, 1), () => nightTestStamp(1, 1, 1, 1), () => nightTestStamp(q, 1, "1", 1)]) {
-  var threw = false;
-  try { bad(); } catch (e) { threw = true; }
-  assertEq(threw, true);
+  refused(q, ...good);
 }
 ````
 
-Predicted red:
+Red, feature absent (measured unless marked):
 
-- `python3 -m unittest scripts/tests/test_run_night_tests.py`: `Ran 12 tests`, `FAILED
-  (failures=7)` (measured): three subtests of `test_lane_marker_reaches_every_shell_run`
-  (for example `['test lane=unset off=unset', 'dump lane=unset off=unset'] != ['probe
-  lane=aot off=1', 'test lane=aot off=unset', 'dump lane=aot off=unset']`) and four of
-  `test_shell_without_test_hooks_stops_before_the_first_test` (`0 != 2 : night tests: 1
-  passed, 0 failed`).
+- `python3 -m unittest scripts/tests/test_run_night_tests.py`: `Ran 12 tests`, failures in
+  `test_lane_marker_reaches_every_shell_run` (three subtests, for example `['test lane=unset
+  off=unset', 'dump lane=unset off=unset'] != ['probe lane=aot off=1', 'test lane=aot
+  off=unset', 'dump lane=aot off=unset']`) and
+  `test_shell_without_test_hooks_stops_before_the_first_test` (five subtests, `0 != 2 : night
+  tests: 1 passed, 0 failed`): `failures=8` (7 measured in revision 1 with four answers; the
+  fifth answer is new, so 8 is derived).
+- `python3 -m unittest scripts/tests/test_run_aot_differential.py`: 1 failure, `Lists differ:
+  [] != ['run-aot-differential: not compared, it needs the night-test lane marker:
+  night/probe.js']` (measured as control X1 below, which is the same state).
 - `scripts/run-night-tests.sh "$B"` on Task 2's ON build: `FAIL
-  tests/jit-test/night/test-hooks.js` in both lanes, `147 passed, 1 failed`. The direct run
-  without a marker prints `Error: nightTestLane: NIGHT_TEST_LANE is not aot or interpreter`
-  and exits 3 (measured); the runner's summary line is derived.
+  tests/jit-test/night/test-hooks.js` in both lanes, `147 passed, 1 failed` (derived; the
+  direct run without a marker prints `Error: nightTestLane: NIGHT_TEST_LANE is not aot or
+  interpreter` and exits 3, measured).
 
-**Green commit** (`feat: run-night-tests.sh marks the lane and requires the test hooks`):
+**Green commit** (`feat: run-night-tests.sh marks the lane and requires the test hooks; the smoke leaves lane-marker tests out`):
 
 ````diff
 --- a/scripts/run-night-tests.sh
 +++ b/scripts/run-night-tests.sh
-@@ -35,6 +35,19 @@ if [ ! -s "$tests" ]; then
+@@ -35,6 +35,21 @@ if [ ! -s "$tests" ]; then
    echo "no regression tests found in $here/tests/jit-test" >&2
    exit 2
  fi
@@ -993,47 +1331,83 @@ Predicted red:
 +else
 +  export NIGHT_TEST_LANE=aot
 +fi
-+# The tests use the shell's test-only globals; ask the shell once.
++# The tests use the shell's test-only globals; ask the shell once. Only a
++# run that succeeds and prints exactly the line is a yes.
 +hooks='print(["nightClassWord", "nightTestStamp", "nightTestLane"].every(n => typeof this[n] === "function") ? "night-test-hooks: present" : "night-test-hooks: absent")'
-+if [ "$(NIGHT_INPROCESS_OFF=1 "$build/bin/inproc-shell.sh" -e "$hooks" 2>&1)" != "night-test-hooks: present" ]; then
++if ! answer=$(NIGHT_INPROCESS_OFF=1 "$build/bin/inproc-shell.sh" -e "$hooks" 2>&1) ||
++    [ "$answer" != "night-test-hooks: present" ]; then
 +  echo "the shell of $build has no test hooks: configure it with -DNIGHT_TEST_HOOKS=ON" >&2
 +  exit 2
 +fi
  fail=0
  pass=0
  skipped=0
+--- a/scripts/run-aot-differential.sh
++++ b/scripts/run-aot-differential.sh
+@@ -74,6 +74,14 @@ if [ "$mode" = smoke ]; then
+     for s in ${skips[@]+"${skips[@]}"}; do
+       if [ "$s" = "$rel" ]; then skip=1; fi
+     done
++    # A test that asks for the night-test runner's lane marker
++    # (nightTestLane(), shell/nightshell.cpp) has no lane here: it would
++    # throw the same error in both runs and compare equal. Left out, and
++    # said so; scripts/run-night-tests.sh runs it in each lane.
++    if [ "$skip" = 0 ] && grep -q 'nightTestLane()' "$t"; then
++      echo "run-aot-differential: not compared, it needs the night-test lane marker: $rel"
++      skip=1
++    fi
+     [ "$skip" = 1 ] || corpus+=("$t")
+   done < <(find "$here/tests/jit-test" -name '*.js' -type f -print0 | sort -z)
+ fi
 ````
 
-Measured green: `test_run_night_tests.py` `Ran 12 ... OK`. `scripts/run-night-tests.sh` on the
-ON build: `148 passed, 0 failed` in the AOT lane (strict, 1 m 49 s) and in the interpreter
-lane (base: 147). On the base build it exits 2 after 0.1 s with the message.
-`test-hooks.js` also passes under `--pipeline baseline --strict-coverage` and `--pipeline mir
---mir-stress 3 --strict-coverage` and in the `--dump-mir` run.
+Measured green, on a build with the option ON and this branch's own Rust:
 
-What the fixture pins (measured words; AOT, default pipeline: mid-construction `0x800b0003`,
-after the refused foreign stamp `0x800b0003`, after the own stamp `0x20002`, finished
-instances `0xb0002` and `0xb0001`; under `--pipeline baseline` and `--mir-stress 3` the first
-two are `0x800a0003`; interpreter: all 0). The fixture asserts relations, not these numbers,
-so it holds in all four configurations hosted CI runs (delta 5).
+- `test_run_night_tests.py` `Ran 12 ... OK`; `test_run_aot_differential.py` `Ran 2 ... OK`.
+- `scripts/run-night-tests.sh`: `night tests: 148 passed, 0 failed` (base: 147) in each of
+  the AOT lane (strict), the interpreter lane, `--pipeline baseline --strict-coverage` and
+  `--pipeline mir --mir-stress 3 --strict-coverage`. On the OFF build it exits 2 with the
+  message before any test.
+- `scripts/run-aot-differential.sh smoke`: exit 0; one line `run-aot-differential: not
+  compared, it needs the night-test lane marker: night/test-hooks.js`;
+  `NIGHT-DIFF-SUMMARY tests=153 same=152 mismatch=1 nondeterministic=0 timeout=0 allowed=1
+  failing=0` (46 s).
+
+What the fixture pins. Measured words of revision 1's fixture on one class (AOT, default
+pipeline: mid-construction `0x800b0003`, finished instances `0xb0002` and `0xb0001`; under
+`--pipeline baseline` and `--mir-stress 3` mid-construction is `0x800a0003`; interpreter: all
+0). The fixture asserts relations, not these numbers, so it holds in all four configurations
+(delta 5).
+
+**Controls** (measured; the unit tests against a mutated script):
+
+| # | Mutant | Failed | First diagnostic |
+|---|---|---|---|
+| N1 | the probe is not run | both new runner tests | `['test lane=aot off=unset', 'dump lane=aot off=unset'] != ['probe lane=aot off=1', ...]` |
+| N2 | the probe's exit status is ignored (revision 1's code) | `test_shell_without_test_hooks_stops_before_the_first_test` | `0 != 2 : night tests: 1 passed, 0 failed` (the answer "prints the line, exits 3") |
+| N3 | the line is matched anywhere in the answer | the same test | `0 != 2 : night tests: 1 passed, 0 failed` (the answer with a second line) |
+| N4 | the probe runs in the caller's lane | both new runner tests | `'probe lane=aot off=unset' ...` |
+| N5 | the marker is always `aot` | `test_lane_marker_reaches_every_shell_run` | `['probe lane=aot off=1', 'test lane=aot off=1'] != ['probe lane=interpreter off=1', ...]` |
+| N6 | the caller's marker wins | the same test | `['probe lane=interpreter off=1', ...] != ['probe lane=aot off=1', ...]` |
+| X1 | the smoke has no exclusion | `test_a_lane_marker_test_is_left_out_and_named` | `[] != ['run-aot-differential: not compared, ...: night/probe.js']` |
+| X2 | any mention of the name excludes | the same test | two "not compared" lines, want one (`words.js` only mentions it) |
+| X3 | excluded without saying so | the same test | `[] != ['run-aot-differential: not compared, ...']` |
+
+The runner's real question is also run in the real shell with one hook deleted at a time
+(`test_the_runners_question_needs_every_hook`, Task 2's file): the answer is
+`night-test-hooks: absent` for each of the three.
 
 **Docs and CI commit** (`ci: build the hosted test lane with NIGHT_TEST_HOOKS; docs: name the option`):
 
-- `AGENTS.md` Build (`:43-45`): add `-DNIGHT_TEST_HOOKS=ON` to the `cmake -S` example, and
-  after the block one sentence: "`-DNIGHT_TEST_HOOKS=ON` gives the test lane's shell
-  (`js-inproc`) the test-only globals that `scripts/run-night-tests.sh` requires; `js`, the
-  snapshot flow's shell, never has them (`scripts/tests/test_no_test_hooks.py`)."
+- `AGENTS.md` Build (`:43-45`) and `README.md` (`:151-153`, the same example): add
+  `-DNIGHT_TEST_HOOKS=ON` to the `cmake -S` example. After the `AGENTS.md` block one sentence:
+  "`-DNIGHT_TEST_HOOKS=ON` gives the test lane's shell (`js-inproc`) the test-only globals
+  that `scripts/run-night-tests.sh` requires; `js`, the snapshot flow's shell, never has them
+  (`scripts/tests/test_no_test_hooks.py`). A test that asserts on class words starts with
+  `nightTestLane()`, which needs the runner (it throws without its lane marker, and in an
+  AOT-lane run with `NIGHT_WARMUP` above 0)."
 - `.github/workflows/engine-release.yml:123` and `scripts/check-engine-release.sh:52`: append
   ` -DNIGHT_TEST_HOOKS=ON` to the configure line, the same text in both.
-- A new step in `engine-release.yml`, before "Local regressions" (it may not mention `cmake`,
-  `check-engine-release.sh:194-198`; it does not):
-
-```yaml
-      # The test-only shell globals: absent from js and from a snapshot image
-      # made with it, present in the test lane's shell.
-      - name: Test hooks scope
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: NIGHT_TEST_BUILD=build python3 -m unittest -v scripts/tests/test_no_test_hooks.py
-```
 
 Checks (measured): with both lines changed `scripts/check-engine-release.sh` prints
 `check-engine-release: ok`, and `test_check_engine_release.py` is `Ran 29 ... OK`. Control:
@@ -1041,9 +1415,8 @@ with only one of the two lines changed it exits 1 with `step 'Build NightMonkey 
 release' must be exactly:`. Run `actionlint` on the workflow when available.
 
 `jstests.yml` and `jstests-aot.yml` call the same engine workflow, so their `js-inproc` gets
-the hooks too. They add three own properties to the global that already has
-`nightTierEnabled`; no jstest is expected to notice. If one does, that is a finding to
-report, not something to hide by building twice.
+the hooks too: three more own properties on a global that already has `nightTierEnabled`.
+If a jstest notices, that is a finding to report.
 
 ---
 
@@ -1051,12 +1424,17 @@ report, not something to hide by building twice.
 
 **Use.** `census-check.py --op MNEMONIC --count N [--allow-exit SID:PC]... OUTPUT`, where
 `OUTPUT` is the combined stdout and stderr of **one** shell run with
-`NIGHT_OPTIONS="--mir-exit-census --block-census"` (spec `:845-852`).
+`NIGHT_OPTIONS="--mir-exit-census --block-census"` (spec `:845-852`). `N` must be above 0
+(a count of 0 would pass a run in which the op never ran).
 
-- Rule 1 (complete join): exactly one `night: census sites` line; static lines of both kinds;
-  each id has one static line and one count line; every count with `n > 0` resolves. A line
-  that starts `night: mir exit`, `night: mir block` or `night: census` and cannot be read is
-  a failure, not skipped.
+- Rule 1 (complete join): exactly one `night: census sites N` line, and **N equals the
+  number of count lines of every kind but 98** (round 1, H3: that is the emitter's
+  accounting, `NightRuntime.cpp:4967-4972`; the kind-98 lines come from a separate vector
+  and only for nonzero counts, `:4973-4980`, so they are not part of N. Without this, a
+  taken exit's record can be deleted from the output and all three rules still pass);
+  static lines of both kinds; each id has one static line and one count line; every count
+  with `n > 0` resolves. A line that starts `night: mir exit`, `night: mir block` or `night:
+  census` and cannot be read is a failure, not skipped.
 - Rule 2 (no exit): no kind-90 count above 0, except a site named by `--allow-exit`; an
   allowance that matches no taken exit is a failure.
 - Rule 3 (the intended path ran): the counts of the blocks whose op list contains the
@@ -1133,7 +1511,10 @@ night: census kind 98 id 5 n 500
 night: census kind 98 id 7 n 500
 night: census kind 98 id 9 n 500
 """
-EXIT_TAKEN = "night: census kind 90 id 1 n 500\nnight: census kind 98 id 6 n 500\n"
+# The same run with exit 1 taken every time: one record in the primary map,
+# which the header counts, and its block's count.
+EXIT_TAKEN = GREEN.replace("night: census sites 0\n", "night: census sites 1\nnight: census kind 90 id 1 n 500\n") \
+    + "night: census kind 98 id 6 n 500\n"
 
 
 def check(text, *options):
@@ -1143,7 +1524,7 @@ def check(text, *options):
         result = subprocess.run(
             [sys.executable, CHECKER, *(options or ("--op", "publish_layout", "--count", "500")), output],
             capture_output=True, text=True, check=False)
-    return result.returncode, result.stdout.splitlines()
+    return result.returncode, result.stdout.splitlines() + result.stderr.splitlines()
 
 
 class CensusCheckTests(unittest.TestCase):
@@ -1164,7 +1545,7 @@ class CensusCheckTests(unittest.TestCase):
         # The static line of an active block, then of a taken exit, deleted.
         self.assert_fails(GREEN.replace("night: mir block 3 sid#11 b4 frame.store guard.unbox.obj\n", ""),
                           "rule 1: kind 98 id 3 n 500 has no static line")
-        self.assert_fails((GREEN + EXIT_TAKEN).replace("night: mir exit 1 sid#11 pc 13 Continue\n", ""),
+        self.assert_fails((EXIT_TAKEN).replace("night: mir exit 1 sid#11 pc 13 Continue\n", ""),
                           "rule 1: kind 90 id 1 n 500 has no static line")
 
     def test_rule_1_ambiguous_or_unreadable(self):
@@ -1175,16 +1556,21 @@ class CensusCheckTests(unittest.TestCase):
                           "rule 3: blocks with publish_layout ran 1 times, expected 500")
         self.assert_fails(GREEN + "night: mir exit 3 sid#11 at 30 Continue\n",
                           "rule 1: unreadable census line: night: mir exit 3 sid#11 at 30 Continue")
-        self.assert_fails(GREEN + GREEN,
-                          *[f"rule 1: two static lines for kind 98 id {i}" for i in (0, 1)],
-                          "rule 1: two static lines for kind 90 id 0",
-                          *[f"rule 1: two static lines for kind 98 id {i}" for i in (2, 3, 4, 5, 6)],
-                          "rule 1: two static lines for kind 90 id 1",
-                          *[f"rule 1: two static lines for kind 98 id {i}" for i in (7, 8)],
-                          "rule 1: two static lines for kind 90 id 2",
-                          "rule 1: two static lines for kind 98 id 9",
-                          *[f"rule 1: two counts for kind 98 id {i}" for i in (0, 2, 3, 4, 5, 7, 9)],
-                          "rule 1: 2 `night: census sites` lines, expected 1 (one census-enabled run)")
+        status, lines = check(GREEN + GREEN)
+        self.assertEqual(status, 1)
+        self.assertIn("census: FAIL rule 1: 2 `night: census sites` lines, expected 1 (one census-enabled run)", lines)
+        self.assertIn("census: FAIL rule 1: two static lines for kind 90 id 0", lines)
+
+    def test_rule_1_the_header_counts_the_records(self):
+        # A taken exit's record deleted, the header left: no rule 2 finding
+        # to see, so the record count is what catches it.
+        self.assert_fails(EXIT_TAKEN.replace("night: census kind 90 id 1 n 500\n", ""),
+                          "rule 1: `night: census sites 1`, but 0 records other than block counts")
+        self.assert_fails(GREEN + "night: census kind 90 id 1 n 0\n",
+                          "rule 1: `night: census sites 0`, but 1 records other than block counts")
+        # Records of other kinds are counted too; block counts are not.
+        self.assertEqual(check(GREEN.replace("night: census sites 0\n",
+                                             "night: census sites 1\nnight: census kind 65 id 7 n 3\n"))[0], 0)
 
     def test_rule_1_no_census(self):
         empty = ["rule 1: 0 `night: census sites` lines, expected 1 (one census-enabled run)",
@@ -1201,13 +1587,13 @@ class CensusCheckTests(unittest.TestCase):
         self.assert_fails("".join(l + "\n" for l in GREEN.splitlines() if " mir exit " not in l), empty[1])
 
     def test_rule_2_an_exit_was_taken(self):
-        self.assert_fails(GREEN + EXIT_TAKEN, "rule 2: exit 1 sid#11 pc 13 taken 500 times")
-        status, lines = check(GREEN + EXIT_TAKEN, "--op", "publish_layout", "--count", "500",
+        self.assert_fails(EXIT_TAKEN, "rule 2: exit 1 sid#11 pc 13 taken 500 times")
+        status, lines = check(EXIT_TAKEN, "--op", "publish_layout", "--count", "500",
                               "--allow-exit", "11:13")
         self.assertEqual((status, lines), (0, [
             "census: ok: 3 exit sites, 1 taken (1 allowed); 1 blocks with publish_layout, entered 500 times"]))
         # An allowance for another pc does not cover it, and is itself stale.
-        self.assert_fails(GREEN + EXIT_TAKEN, "rule 2: exit 1 sid#11 pc 13 taken 500 times",
+        self.assert_fails(EXIT_TAKEN, "rule 2: exit 1 sid#11 pc 13 taken 500 times",
                           "rule 2: --allow-exit 11:24 matched no taken exit",
                           options=("--op", "publish_layout", "--count", "500", "--allow-exit", "11:24"))
 
@@ -1226,10 +1612,15 @@ class CensusCheckTests(unittest.TestCase):
                           options=("--op", "init_field", "--count", "1000"))
 
     def test_usage(self):
-        for options in (("--op", "publish_layout"), ("--count", "500"),
-                        ("--op", "publish_layout", "--count", "500", "--allow-exit", "11")):
+        cases = ((("--op", "publish_layout"), "the following arguments are required: --count"),
+                 (("--count", "500"), "the following arguments are required: --op"),
+                 (("--op", "publish_layout", "--count", "0"), "expected a count above 0, found '0'"),
+                 (("--op", "publish_layout", "--count", "500", "--allow-exit", "11"), "expected SID:PC, found '11'"))
+        for options, message in cases:
             with self.subTest(options=options):
-                self.assertEqual(check(GREEN, *options)[0], 2)
+                status, lines = check(GREEN, *options)
+                self.assertEqual(status, 2)
+                self.assertIn(message, lines[-1])
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set (a built CMake build directory)")
@@ -1262,9 +1653,12 @@ if __name__ == "__main__":
     unittest.main()
 ````
 
-Predicted red (derived; the tool does not exist): every test that runs the tool fails,
-because `python3 tools/census-check.py` exits 2 with `can't open file`; without
-`NIGHT_TEST_BUILD`, `Ran 9 tests ... FAILED (failures=7, skipped=2)`. Record the real line.
+Red, feature absent (derived; the tool does not exist): every test fails because
+`python3 tools/census-check.py` exits 2 with `can't open file`; without `NIGHT_TEST_BUILD`,
+`Ran 10 tests ... FAILED (failures=8, skipped=2)`. `test_usage` fails there too, on its
+message, not on the status: Python's own status for a missing script is also 2, so the test
+asserts the argparse diagnostic (round 1, M5). This red shows nothing about the rules; the
+controls below do.
 
 **Green commit** (`feat: tools/census-check.py`):
 
@@ -1303,7 +1697,7 @@ EXIT, BLOCK = 90, 98
 STATIC_EXIT = re.compile(r"night: mir exit (\d+) sid#(\d+) pc (\d+) (.+)")
 STATIC_BLOCK = re.compile(r"night: mir block (\d+) sid#(\d+) (b\d+)((?: \S+)*)")
 COUNT = re.compile(r"night: census kind (\d+) id (\d+) n (\d+)")
-SITES = re.compile(r"night: census sites \d+")
+SITES = re.compile(r"night: census sites (\d+)")
 CLAIMED = ("night: mir exit ", "night: mir block ", "night: census ")
 
 
@@ -1311,7 +1705,8 @@ def check(text, op, want, allowed):
     failures = []
     static = {EXIT: {}, BLOCK: {}}
     counts = {EXIT: {}, BLOCK: {}}
-    sites = 0
+    sites = []  # the header's record count, per `night: census sites` line
+    primary = 0  # the records the header counts: every kind but the blocks'
     for line in text.splitlines():
         if not line.startswith(CLAIMED):
             continue
@@ -1321,13 +1716,14 @@ def check(text, op, want, allowed):
             kind, ident, record = BLOCK, int(m[1]), m[4].split()
         elif m := COUNT.fullmatch(line):
             kind, ident = int(m[1]), int(m[2])
+            primary += kind != BLOCK
             if kind in counts:
                 if ident in counts[kind]:
                     failures.append(f"rule 1: two counts for kind {kind} id {ident}")
                 counts[kind][ident] = int(m[3])
             continue
-        elif SITES.fullmatch(line):
-            sites += 1
+        elif m := SITES.fullmatch(line):
+            sites.append(int(m[1]))
             continue
         else:
             failures.append(f"rule 1: unreadable census line: {line}")
@@ -1335,8 +1731,10 @@ def check(text, op, want, allowed):
         if ident in static[kind]:
             failures.append(f"rule 1: two static lines for kind {kind} id {ident}")
         static[kind][ident] = record
-    if sites != 1:
-        failures.append(f"rule 1: {sites} `night: census sites` lines, expected 1 (one census-enabled run)")
+    if len(sites) != 1:
+        failures.append(f"rule 1: {len(sites)} `night: census sites` lines, expected 1 (one census-enabled run)")
+    elif sites[0] != primary:
+        failures.append(f"rule 1: `night: census sites {sites[0]}`, but {primary} records other than block counts")
     for kind, name in ((EXIT, "exit"), (BLOCK, "block")):
         if not static[kind]:
             failures.append(f"rule 1: no static `night: mir {name}` line")
@@ -1373,11 +1771,17 @@ def site(text):
     return int(m[1]), int(m[2])
 
 
+def positive(text):
+    if not text.isdigit() or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"expected a count above 0, found {text!r}")
+    return int(text)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("output")
     ap.add_argument("--op", required=True, help="the mnemonic rule 3 counts")
-    ap.add_argument("--count", required=True, type=int, help="how often its blocks must have run")
+    ap.add_argument("--count", required=True, type=positive, help="how often its blocks must have run")
     ap.add_argument("--allow-exit", action="append", default=[], type=site, metavar="SID:PC")
     args = ap.parse_args()
     with open(args.output) as f:
@@ -1392,50 +1796,75 @@ if __name__ == "__main__":
     sys.exit(main())
 ````
 
-Measured green: `Ran 9 ... OK (skipped=2)` without a build; `Ran 9 ... OK` with
-`NIGHT_TEST_BUILD` on the ON build. Live output: `ctor.js` gives `census: ok: 663 exit sites,
-0 taken (0 allowed); 1 blocks with publish_layout, entered 500 times`; `exits.js` gives
-`census: FAIL rule 2: exit 5 sid#17 pc 40 taken 64 times`. (`exits.js` reads a top-level
-`class` binding from a function: each call pays 16 exits at the binding check at pc 40. That
-is the live rule-2 control, and the reason 1b's fixtures keep the driver loop at top level or
-use `var P = class`, delta 6.)
+Measured green: `Ran 10 ... OK (skipped=2)` without a build; `Ran 10 ... OK` with
+`NIGHT_TEST_BUILD` on the ON build. Live output (both satisfy the header rule): `ctor.js`
+gives `census: ok: 663 exit sites, 0 taken (0 allowed); 1 blocks with publish_layout,
+entered 500 times` and its header is `night: census sites 0` with nonzero block counts;
+`exits.js` gives exactly one finding, `census: FAIL rule 2: exit 5 sid#17 pc 40 taken 64
+times`. (`exits.js` reads a top-level `class` binding from a function: each call pays 16
+exits at the binding check at pc 40. That is the live rule-2 control, and the reason 1b's
+fixtures keep the driver loop at top level or use `var P = class`, delta 6.)
 
-Then extend the hosted step of Task 3: rename it "Test hooks scope and census checker" and
-append ` scripts/tests/test_census_check.py` to its command (measured: the two files in one
-`unittest` invocation with `NIGHT_TEST_BUILD`, `Ran 13 ... OK` once Task 2's fourth test is
-in; `Ran 12` was measured before it).
+**Controls** (measured; `python3 -m unittest scripts/tests/test_census_check.py` against the
+mutated tool; test names without their `test_` prefix):
 
-**Mutants** (measured; one case, `n 501`, was added because C3 first survived):
+| # | Mutant | Failed | First diagnostic |
+|---|---|---|---|
+| C1 | unmapped ids accepted | `rule_1_no_census`, `rule_1_unmapped_ids` | the `has no static line` findings are missing |
+| C2 | taken exits not reported | `rule_2_an_exit_was_taken` | `0 != 1 : ['census: ok: 3 exit sites, 1 taken (0 allowed); ...']` |
+| C3 | block sum compared with `<` | `rule_3_...` | `0 != 1 : [... entered 501 times']` |
+| C4 | block sum not compared | `rule_1_ambiguous_or_unreadable`, `rule_3_...` | the `rule 3: blocks with publish_layout ran 1 times` finding is missing |
+| C5 | duplicate static ids accepted | `rule_1_ambiguous_or_unreadable` | `0 != 1 : ['census: ok: ...']` |
+| C6 | duplicate count lines accepted | the same | the `two counts for kind 98 id 9` finding is missing |
+| C7 | two `census sites` lines accepted | the same | `'... 2 night: census sites lines, expected 1 ...' not found` |
+| C8 | a stale allowance accepted | `rule_2_an_exit_was_taken` | the `--allow-exit 11:24 matched no taken exit` finding is missing |
+| C9 | missing static lines accepted | `rule_1_no_census` | the `no static night: mir exit line` finding is missing |
+| C10 | exit status always 0 | six tests | `0 != 1` with a `census: FAILED:` line printed |
+| C11 | an allowance covers every exit of its script | `rule_2_an_exit_was_taken` | the `exit 1 sid#11 pc 13 taken 500 times` finding is missing |
+| C12 | unreadable lines skipped | `rule_1_ambiguous_or_unreadable` | `0 != 1 : ['census: ok: ...']` |
+| C13 | the header's count ignored (revision 1's code) | `rule_1_the_header_counts_the_records` | `0 != 1 : ['census: ok: 3 exit sites, 0 taken ...']` (the taken exit's record deleted) |
+| C14 | block counts counted against the header | seven tests, `green_census_passes` first | `(1, ['census: FAIL rule 1: night: census sites ...']) != (0, ['census: ok: ...'])` |
+| C15 | `--count 0` accepted | `usage` | `1 != 2` |
 
-| # | Mutant (summary; the exact edit is recorded at execution) | Failed tests |
-|---|---|---|
-| C1 | unmapped ids accepted | `no_census`, `unmapped_ids` |
-| C2 | taken exits not reported | `rule_2` |
-| C3 | block sum compared with `>=` | `rule_3` |
-| C4 | block sum not compared | `rule_3` |
-| C5 | duplicate static ids accepted | `ambiguous`, `no_census` |
-| C6 | duplicate count lines accepted | `ambiguous` |
-| C7 | two `census sites` lines accepted | `ambiguous` |
-| C8 | a stale allowance accepted | `rule_2` |
-| C9 | an output without census lines passes | `no_census` |
-| C10 | the exit status is always 0 | five tests |
-| C11 | an allowance matches any exit of the script | `rule_2` |
+**CI commit** (`ci: run the hook scope tests and the census checker on the hosted build`): a
+new step in `engine-release.yml`, before "Local regressions" (it may not mention `cmake`,
+`check-engine-release.sh:194-198`; it does not):
 
-The prototype's mutant list named the tests by these short names; at execution give the full
-test names and the first failing message per mutant.
+```yaml
+      # The test-only shell globals: absent from js and from every snapshot
+      # image, present in the test lane's shell; and the census checker on
+      # live output. A skipped test here is a failure: this build has what
+      # every one of them needs.
+      - name: Test hooks scope and census checker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          NIGHT_TEST_BUILD=build python3 -m unittest -v scripts/tests/test_no_test_hooks.py scripts/tests/test_census_check.py 2>&1 | tee "$RUNNER_TEMP/test-hooks.log"
+          ! grep -n "skipped" "$RUNNER_TEMP/test-hooks.log"
+```
+
+Measured on the two scratch builds: ON `Ran 16 tests ... OK`, no line containing `skipped`
+(the step passes); OFF `Ran 16 tests ... OK (skipped=2)` with two `... skipped 'NIGHT_TEST_HOOKS
+is OFF in this build: no hook to check'` lines (the `grep` finds them and the step fails):
+the control for the skip check. In the PR, quote the hosted log's `Ran 16 tests` and `OK`
+lines (round 1, low 2). The step runs once per engine-workflow run: in `ci.yml`'s call
+(`lane: both`) and in the `jstests.yml` and `jstests-aot.yml` calls.
 
 ---
 
 ### Task 5: `tools/diff-facts.py --fail-on-diff`
 
 **Design.** With the flag: exit 1 when either input has no fact rows (an empty file, or
-comments and `meta` lines only), or when any table has a site only in the old dump, only in
-the new one, or in both with different values; one `diff-facts: FAIL: ...` line per reason.
-Otherwise `diff-facts: ok: <tables> tables, <rows> rows agree` and exit 0. `--table` and
-`--script` with the flag are a usage error (exit 2). Without the flag nothing changes: exit
-0 whatever is found. `meta` lines are printed, as today, and not compared (delta 12).
+comments and `meta` lines only), when either input gives a `table key` twice (the tool keeps
+the last value, so a repeated row could hide a difference; round 1, low 1), or when any
+table has a site only in the old dump, only in the new one, or in both with different
+values; one `diff-facts: FAIL: ...` line per reason. Otherwise `diff-facts: ok: <tables>
+tables, <rows> rows agree` and exit 0. `--table` and `--script` with the flag are a usage
+error (exit 2), also with an empty argument (`is not None`). Without the flag nothing
+changes: exit 0 whatever is found. `meta` lines are printed, as today, and not compared
+(delta 12).
 
-**Red commit** (`test: diff-facts.py --fail-on-diff on identical, differing and empty dumps`):
+**Red commit** (`test: diff-facts.py --fail-on-diff on identical, differing, repeated and empty dumps`):
 fixtures `tests/fixtures/diff-facts/ctor.dump` (the facts dump of `tests/fixtures/census/ctor.js`,
 22 lines: header, 2 `meta` lines, 19 rows in 16 tables), `ctor-one-row.dump` (the same with
 `ctor_nslots 11 = 3`), `empty.dump` (0 bytes), and `scripts/tests/test_diff_facts.py`:
@@ -1503,8 +1932,19 @@ class DiffFactsTests(unittest.TestCase):
                     self.assertEqual(status, 1, lines)
                     self.assertIn(f"diff-facts: FAIL: {path} has no fact rows", lines)
 
+    def test_a_row_given_twice_fails(self):
+        # The same value twice, and two values (the tool keeps the last, so
+        # without this the second pair would compare equal).
+        same = self.edited(lambda t: t + "ctor_nslots 11 = 2\n")
+        other = self.edited(lambda t: t.replace("ctor_nslots 11 = 2\n", "ctor_nslots 11 = 3\nctor_nslots 11 = 2\n"))
+        for path in (same, other):
+            for old, new in ((path, CTOR), (CTOR, path)):
+                self.assertEqual(diff(old, new, "--fail-on-diff")[:2],
+                                 (1, [f"diff-facts: FAIL: {path} gives ctor_nslots 11 twice"]))
+        self.assertEqual(diff(CTOR, other)[:2], (0, []))
+
     def test_filters_are_rejected_in_the_mode(self):
-        for option in (("--table", "ctor_nslots"), ("--script", "11")):
+        for option in (("--table", "ctor_nslots"), ("--script", "11"), ("--table", ""), ("--script", "")):
             with self.subTest(option=option):
                 status, _, stderr = diff(CTOR, CTOR, "--fail-on-diff", *option)
                 self.assertEqual(status, 2)
@@ -1519,10 +1959,11 @@ if __name__ == "__main__":
     unittest.main()
 ````
 
-Predicted red (measured on the unchanged tool): `Ran 6 tests ... FAILED (failures=8)`: every
-subtest that passes `--fail-on-diff` gets status 2 from argparse (`unrecognized arguments`),
-the filter test also misses its message; `test_without_the_mode_a_difference_still_only_reports`
-passes.
+Red, feature absent (measured on the unchanged tool in revision 1 with six tests:
+`failures=8`; with the seventh test more, derived): every subtest that passes
+`--fail-on-diff` gets status 2 from argparse (`unrecognized arguments`);
+`test_without_the_mode_a_difference_still_only_reports` passes. This shows nothing about the
+verdicts; the controls below do.
 
 **Green commit** (`feat: diff-facts.py --fail-on-diff`):
 
@@ -1539,15 +1980,35 @@ passes.
  Quality is compared PER SITE, never by aggregate census.
 +
 +Without --fail-on-diff the exit status is 0 whatever is found. With it the
-+status is 1 when an input has no fact rows, or a table has a site only-old,
-+only-new or conflicting (one `diff-facts: FAIL: ...` line each), and 0 with
++status is 1 when an input has no fact rows or gives a row twice, or a table
++has a site only-old, only-new or conflicting (one `diff-facts: FAIL: ...` line each), and 0 with
 +a `diff-facts: ok: ...` line otherwise. --table and --script are refused in
 +that mode, so a filter cannot empty the comparison. `meta` lines are shown,
 +not compared.
  """
  
  import argparse
-@@ -45,7 +53,13 @@ def main():
+@@ -15,6 +23,7 @@ from collections import defaultdict
+ def parse(path):
+     tables = defaultdict(dict)
+     meta = {}
++    twice = []  # "table key" given more than once: the last value is used
+     with open(path) as f:
+         for raw in f:
+             line = raw.rstrip("\n")
+@@ -28,8 +37,10 @@ def parse(path):
+             if table == "meta":
+                 meta[key] = val
+             else:
++                if key in tables[table]:
++                    twice.append(f"{table} {key}")
+                 tables[table][key] = val
+-    return meta, tables
++    return meta, tables, twice
+ 
+ 
+ def site_script(key):
+@@ -45,10 +56,16 @@ def main():
      ap.add_argument(
          "--show", type=int, default=0, help="print up to N example keys per bucket"
      )
@@ -1556,21 +2017,27 @@ passes.
 +        help="exit 1 on any difference, or on an input without fact rows",
 +    )
      args = ap.parse_args()
-+    if args.fail_on_diff and (args.table or args.script):
++    if args.fail_on_diff and (args.table is not None or args.script is not None):
 +        ap.error("--fail-on-diff compares every table and script: no --table or --script")
  
-     meta_a, a = parse(args.old)
-     meta_b, b = parse(args.new)
-@@ -65,6 +79,8 @@ def main():
+-    meta_a, a = parse(args.old)
+-    meta_b, b = parse(args.new)
++    meta_a, a, twice_a = parse(args.old)
++    meta_b, b, twice_b = parse(args.new)
+     print(
+         f"old: {args.old} (classes {meta_a.get('n_classes')}, "
+         f"cons {meta_a.get('n_cons')})"
+@@ -65,6 +82,9 @@ def main():
      hdr = f"{'table':<20} {'only-old':>9} {'only-new':>9} {'agree':>9} {'conflict':>9}"
      print(hdr)
      print("-" * len(hdr))
 +    failures = [f"{p} has no fact rows" for p, t in ((args.old, a), (args.new, b)) if not t]
++    failures += [f"{p} gives {row} twice" for p, rows in ((args.old, twice_a), (args.new, twice_b)) for row in rows]
 +    agreeing = 0
      for t in names:
          ta, tb = a.get(t, {}), b.get(t, {})
          keys_a, keys_b = set(ta), set(tb)
-@@ -80,6 +96,11 @@ def main():
+@@ -80,6 +100,11 @@ def main():
              f"{t:<20} {len(only_a):>9} {len(only_b):>9} "
              f"{len(agree):>9} {len(conflict):>9}"
          )
@@ -1582,7 +2049,7 @@ passes.
          if args.show:
              for label, keys in (
                  ("only-old", only_a),
-@@ -92,7 +113,13 @@ def main():
+@@ -92,7 +117,13 @@ def main():
                      else:
                          src = ta if label == "only-old" else tb
                          print(f"    {label} {t} {k}: [{src[k]}]")
@@ -1599,25 +2066,25 @@ passes.
  if __name__ == "__main__":
 ````
 
-Measured green: `Ran 6 ... OK`.
+Measured green: `Ran 7 ... OK`.
 
-**Mutants** (measured):
+**Controls** (measured from the green suite, after the table count in the "identical" test
+was corrected to 16; test names without `test_`):
 
-| # | Mutant | Failed |
-|---|---|---|
-| D1 | always exit 0 | `a_row_or_a_table_on_one_side_fails`, `an_input_without_rows_fails`, `one_differing_row_fails` |
-| D2 | empty inputs accepted | `an_input_without_rows_fails` |
-| D3 | only the old input checked for rows | `an_input_without_rows_fails` |
-| D4 | conflicts ignored | `one_differing_row_fails` |
-| D5 | only-new ignored | `a_row_or_a_table_on_one_side_fails` |
-| D6 | only-old ignored | `a_row_or_a_table_on_one_side_fails` |
-| D7 | filters accepted with the flag | `filters_are_rejected_in_the_mode` |
-| D8 | `--script` accepted with the flag | `filters_are_rejected_in_the_mode` |
-| D9 | the mode is on without the flag | `without_the_mode_a_difference_still_only_reports` |
-
-(The mutant runs were made while the "identical" test still expected a wrong table count, so
-that test failed in every run and is left out of the table; re-run them against the
-corrected test.)
+| # | Mutant | Failed | First diagnostic |
+|---|---|---|---|
+| D1 | always exit 0 | `a_row_given_twice_fails`, `a_row_or_a_table_on_one_side_fails`, `an_input_without_rows_fails`, `one_differing_row_fails` | `(0, ['diff-facts: FAIL: ... twice']) != (1, [...])` |
+| D2 | empty inputs accepted | `an_input_without_rows_fails` | `'diff-facts: FAIL: .../empty.dump has no fact rows' not found` |
+| D3 | only the old input checked for rows | the same | the same line, for the new input |
+| D4 | conflicts ignored | `one_differing_row_fails` | `(0, ['diff-facts: ok: 16 tables, 18 rows agree']) != (1, ['diff-facts: FAIL: ctor_nslots: only-old 0, only-new 0, conflict 1'])` |
+| D5 | only-new ignored | `a_row_or_a_table_on_one_side_fails` | `(0, ['diff-facts: ok: ...']) != (1, ['... arg_types: only-old 0, only-new 1, conflict 0'])` |
+| D6 | only-old ignored | the same | `... != (1, ['... arg_types: only-old 1, only-new 0, conflict 0'])` |
+| D7 | filters accepted with the flag | `filters_are_rejected_in_the_mode` | `0 != 2` |
+| D8 | `--script` accepted with the flag | the same | `0 != 2` |
+| D9 | the mode is on without the flag | `a_row_given_twice_fails`, `without_the_mode_a_difference_still_only_reports` | `(1, [...]) != (0, [])` |
+| D10 | an empty filter argument accepted (revision 1's truthiness test) | `filters_are_rejected_in_the_mode` | `0 != 2` |
+| D11 | a row given twice accepted | `a_row_given_twice_fails` | `(0, ['diff-facts: ok: 16 tables, 19 rows agree']) != (1, ['diff-facts: FAIL: ... gives ctor_nslots 11 twice'])` |
+| D12 | only the old input checked for repeats | the same | the same |
 
 ---
 
@@ -1626,28 +2093,16 @@ corrected test.)
 Machine: 4 cores, 15 GB RAM; one heavy job at a time. Every command prints its own exit
 status; with a pipe, `set -o pipefail` or `${PIPESTATUS[0]}`.
 
-**Disk.** About 6 GB is free. A CMake build directory configured with
-`-DNIGHT_CARGO_TARGET_DIR` pointing at an existing cargo directory is about 90 MB; a full one
-is 1.9 GB; a debug `cargo test` target is about 1.6 GB. Check `df -h /home/user` before each
-build. The prototype's scratch directories are still on disk (the `rm` guard): ask the
-coordinator to remove
-`/tmp/claude-0/-home-user/8ff1d07d-7613-59f2-8974-8d4676fbe28e/scratchpad` if space is short.
+**Disk.** Check `df -h /home/user` before each build. A full CMake build directory is about
+1.9 GB plus its cargo directory; a debug `cargo test` target is about 1.6 GB.
 
 ```sh
 cd /home/user/nightmonkey/.worktrees/pr-t
 R=/home/user/nm-engine/rel161-5
-BASE=/home/user/nm-engine/build-prk        # base reference: pr-k's head has 0172c25's non-doc tree
+BASE=/home/user/nm-engine/build-prk        # base reference, see delta 11
 B=/home/user/nm-engine/build-prt           # this branch, NIGHT_TEST_HOOKS=ON
 BOFF=/home/user/nm-engine/build-prt-off    # this branch, option off
 L=/home/user/nm-logs/pr-t; mkdir -p "$L"
-```
-
-Confirm the base reference before relying on it (`build-prh` is at `bf5cae7` and is not the
-base for T):
-
-```sh
-git -C /home/user/nightmonkey/.worktrees/pr-k diff --quiet 0172c25 HEAD -- . ':!docs'; echo "exit $?"   # 0
-grep -c "SPIDERMONKEY_DIST:PATH=$R/spidermonkey" "$BASE/CMakeCache.txt"                                # 1
 ```
 
 **Rust** (all four):
@@ -1661,126 +2116,174 @@ grep -E '^test result' "$L/test.log"
 ```
 
 `night-compiler`'s lib line is `139 passed; 0 failed` (base 137); every other line keeps the
-base's counts. Clippy was not run on the prototype.
+base's counts. On the prototype `cargo fmt --check` and clippy exit 0.
 
-**Builds** (two: the option on, and off):
+**Builds** (two: the option on, and off; both with this branch's own Rust):
 
 ```sh
 cmake -S . -B "$B" -DSPIDERMONKEY_DIST="$R/spidermonkey" -DNIGHT_TOOLCHAIN_ROOT="$R/toolchain/clang" \
   -DNIGHT_SYSROOT="$R/toolchain/sysroot-wasm32-wasi" -DNIGHT_TEST_HOOKS=ON > "$L/configure.log" 2>&1; echo "exit $?"
 cmake --build "$B" -j4 > "$L/build.log" 2>&1; echo "exit $?"; test -x "$B/bin/inproc-shell.sh"; echo "exit $?"
-# the same into "$BOFF" without -DNIGHT_TEST_HOOKS=ON
-cmp "$B/bin/js" "$BASE/bin/js"; echo "exit $?"            # 0: js unchanged   (only if Task 1 leaves js alone: see note)
-cmp "$BOFF/bin/js-inproc" "$BASE/bin/js-inproc"; echo "exit $?"
+# the same into "$BOFF" without -DNIGHT_TEST_HOOKS=ON, sharing the cargo directory:
+#   add -DNIGHT_CARGO_TARGET_DIR="$B/cargo"
+cmp "$B/bin/js" "$BOFF/bin/js"; echo "exit $?"        # 0: the option does not reach js
+cmp "$B/bin/js" "$BASE/bin/js"; echo "exit $?"        # expected 0 (js links no guest compiler); report if not
 ```
 
-Note on the two `cmp` lines: in the prototype the Rust artifacts were K's, so the C++ and
-CMake changes alone were compared. If `js` or `js-inproc` links the Rust printer, Task 1
-changes their bytes and the comparison must be made on the commit before Task 1's green
-commit is included, or between `$B/bin/js` and `$BOFF/bin/js` (always 0) plus the name scan
-of `test_no_test_hooks.py`. State in the PR which one was run.
+**The real dump** (Task 1; record the count, the build path and the exit status in the PR):
+
+```sh
+NIGHT_TEST_LANE=aot NIGHT_OPTIONS=--dump-mir "$B/bin/inproc-shell.sh" "$PWD/tests/jit-test/night/mir-stamps.js" > "$L/dump.log" 2>&1; echo "exit $?"
+grep -c 'restamp v[0-9]* [0-9]*, L[0-9]*, [0-9]*, 0x[0-9a-f]*, \[' "$L/dump.log"; grep -c 'restamp v' "$L/dump.log"
+```
+
+The two counts are equal and above 0 (0, or a smaller first count, means a real restamp was
+printed without its entry: stop).
 
 **Script tests** (the hosted `scripts` job runs the first line):
 
 ```sh
 python3 -m unittest discover -s scripts/tests -v > "$L/scripts.log" 2>&1; echo "exit $?"; tail -4 "$L/scripts.log"
-NIGHT_TEST_BUILD="$B"    python3 -m unittest -v scripts/tests/test_no_test_hooks.py scripts/tests/test_census_check.py; echo "exit $?"
-NIGHT_TEST_BUILD="$BOFF" python3 -m unittest -v scripts/tests/test_no_test_hooks.py; echo "exit $?"
+NIGHT_TEST_BUILD="$B"    python3 -m unittest -v scripts/tests/test_no_test_hooks.py scripts/tests/test_census_check.py > "$L/hooks-on.log" 2>&1; echo "exit $?"
+NIGHT_TEST_BUILD="$BOFF" python3 -m unittest -v scripts/tests/test_no_test_hooks.py > "$L/hooks-off.log" 2>&1; echo "exit $?"
+grep -E '^Ran|^OK|^FAILED|skipped' "$L/hooks-on.log" "$L/hooks-off.log"
 scripts/check-engine-release.sh; echo "exit $?"
-bash -n scripts/run-night-tests.sh; echo "exit $?"
+bash -n scripts/run-night-tests.sh scripts/run-aot-differential.sh; echo "exit $?"
 ```
 
 Totals to read, not exit codes alone: discovery at base is `Ran 199` (here `failures=22,
-skipped=2`, the `rm` guard); T adds 3 + 4 + 2 + 9 + 6 = 24 tests, so `Ran 223`, with the same
-22 failures here and 4 + 2 more skipped without `NIGHT_TEST_BUILD` (`skipped=8`); on a
-machine with `rm`, 0 failures. With `NIGHT_TEST_BUILD="$B"` the second line is `Ran 13 ...
-OK` with no skip; the third `Ran 4 ... OK` (the OFF half, local only, recorded in the PR;
-spec `:810-812`).
+skipped=2`, the `rm` guard); T adds 3 + 6 + 2 + 2 + 10 + 7 = 30 tests, so `Ran 229`, with the
+same 22 failures here and 6 + 2 more skipped without `NIGHT_TEST_BUILD` (`skipped=10`); on a
+machine with `rm`, 0 failures. `hooks-on.log`: `Ran 16 tests`, `OK`, no `skipped` line.
+`hooks-off.log`: `Ran 6 tests`, `OK (skipped=2)`, the two skips naming the OFF option (the
+OFF half, local only, recorded in the PR; spec `:810-812`).
 
-**Night tests** (both lanes, then the two tiers hosted CI runs):
+**Night tests** (both lanes, then the two tiers hosted CI runs; all against `$B`):
 
 ```sh
 NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS=--strict-coverage scripts/run-night-tests.sh "$B" > "$L/night-aot.log" 2>&1; echo "exit $?"
 NIGHT_INPROCESS_OFF=1 scripts/run-night-tests.sh "$B" > "$L/night-interp.log" 2>&1; echo "exit $?"
-for o in "--pipeline baseline --strict-coverage" "--pipeline mir --mir-stress 3 --strict-coverage"; do
-  NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS="$o" scripts/run-night-tests.sh "$B"; echo "exit $?"; done
-scripts/run-night-tests.sh "$BOFF"; echo "exit $?"     # 2, with the -DNIGHT_TEST_HOOKS=ON message
-scripts/ci-suite.sh local differential                 # as hosted CI runs it; see delta 4
+NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS="--pipeline baseline --strict-coverage" scripts/run-night-tests.sh "$B" > "$L/night-baseline.log" 2>&1; echo "exit $?"
+NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS="--pipeline mir --mir-stress 3 --strict-coverage" scripts/run-night-tests.sh "$B" > "$L/night-stress.log" 2>&1; echo "exit $?"
+tail -n1 "$L"/night-*.log                                  # each: night tests: 148 passed, 0 failed
+grep -c 'night/test-hooks.js' tests/night-tests-excludes-*.txt   # 0 in each list: the fixture is in every run
+scripts/run-night-tests.sh "$BOFF"; echo "exit $?"         # 2, with the -DNIGHT_TEST_HOOKS=ON message
 ```
 
-Each summary reads `148 passed, 0 failed`. jit-tests and jstests: T changes no runtime or
-compiler behaviour; run the `JIT_SUBSET` that hosted CI runs on a PR in both lanes
-(`scripts/ci-suite.sh jit`) to show the extra globals disturb nothing, and state the counts.
+**Differential smoke and jit-tests.** `scripts/ci-suite.sh` always uses `<repo>/build` and
+needs `RUNNER_TEMP`, so call the harnesses it calls, with `$B` (round 1, low 3):
+
+```sh
+NIGHT_DIFF_OUT="$L/diff" scripts/run-aot-differential.sh smoke "$B" > "$L/diff.log" 2>&1; echo "exit $?"
+grep -c 'not compared, it needs the night-test lane marker: night/test-hooks.js' "$L/diff.log"   # 1
+tail -n3 "$L/diff.log"
+scripts/run-jit-tests.sh "$R/testsrc" "$B" -- warp/ baseline/ sunspider/ > "$L/jit-aot.log" 2>&1; echo "exit $?"
+NIGHT_INPROCESS_OFF=1 scripts/run-jit-tests.sh "$R/testsrc" "$B" -- warp/ baseline/ sunspider/ > "$L/jit-interp.log" 2>&1; echo "exit $?"
+```
+
+(`warp/ baseline/ sunspider/` is `JIT_SUBSET`, `engine-release.yml:66`; `$L/diff` must not
+exist before the run.) Record for each: the build path, the executed and passed totals from
+the log, and the exit status. T changes no runtime or compiler behaviour; the jit-tests show
+that three more globals in `js-inproc` disturb nothing.
 
 **Snapshot flow** (AGENTS.md asks for it on shell changes): covered by
-`test_snapshot_image_and_aot_module_have_no_hooks`, which builds an image with `nightmonkey
---shell js` and runs the snapshot and the AOT module.
+`test_snapshot_image_and_aot_module_have_no_hooks`, which makes an image with `nightmonkey
+--shell` for both shells and runs the snapshot and the AOT module.
 
 **Where each check runs**
 
 | Check | Local | Hosted |
 |---|---|---|
 | Rust tests (Task 1) | `cargo test --workspace` | `ci.yml` Rust jobs (`:82-92`) |
+| a real restamp in a real dump | the `grep` counts above, and `mir-stamps.js` in the AOT-lane night tests | the `mir-has` directive of `mir-stamps.js`, in `ci-suite.sh local` (AOT lane) |
 | `test_cmake_dist.py` scope tests | discovery | `ci.yml:156` (`scripts` job; needs `cmake`, as its existing tests do) |
-| `test_no_test_hooks.py`, option ON | `NIGHT_TEST_BUILD=$B` | new step in `engine-release.yml`, both lanes' jobs |
+| `test_no_test_hooks.py`, option ON | `NIGHT_TEST_BUILD=$B` | the new step of `engine-release.yml`, once per engine-workflow run; a skip fails it |
 | `test_no_test_hooks.py`, option OFF | `NIGHT_TEST_BUILD=$BOFF` | **not in CI** (needs a second build); recorded in the PR |
-| runner unit tests | discovery | `ci.yml:156` |
-| `test-hooks.js` | the four runner invocations above | `ci-suite.sh local` (both lanes) and the two tier steps; the differential smoke runs it without marker or directives, where it throws identically in both lanes and proves nothing |
+| runner and smoke-corpus unit tests | discovery | `ci.yml:156` |
+| `test-hooks.js` | the four runner invocations above | `ci-suite.sh local` (both lanes) and the two tier steps; **not** the differential smoke, which names it as not compared |
 | census unit tests | discovery | `ci.yml:156` |
 | census live tests | `NIGHT_TEST_BUILD=$B` | the same new step |
 | `test_diff_facts.py` | discovery | `ci.yml:156` |
 | pinned configure line | `check-engine-release.sh` | `ci.yml:154` |
 
 In the `scripts` job the build-level tests print `skipped 'NIGHT_TEST_BUILD is not set ...'`;
-that skip is expected there and only there. The step in `engine-release.yml` sets the
-variable, and with it set nothing skips.
+that skip is expected there and only there.
 
 ## Estimates
 
-| | Lines added (prototype, `git diff --numstat`) |
+Prototype, `git diff --numstat` against `0172c25` (lines added):
+
+| | Added | Without comments and blank lines |
+|---|---|---|
+| `shell/nightshell.cpp` | 110 | 81 |
+| `compiler/src/mir/parse.rs`, `print.rs` | 52 + 15 (2 removed) | 43 + 11 |
+| `CMakeLists.txt` | 9 | 7 |
+| `runtime/Night.h`, `runtime/NightRuntime.cpp` | 5 + 10 | 1 + 9 |
+| **Production total** | **201** | **152** |
+
+Against the spec's 60-85:
+
+| | vs 60 | vs 85 |
+|---|---|---|
+| 152 (code lines) | 2.5x | 1.8x |
+| 201 (all added lines) | 3.4x | 2.4x |
+
+**This is past the 2x line of org.md "Proportion" on three of the four readings**, so it is
+a decision for the user, not something the plan settles. Planned (spec): 60-85. Revision 1:
+153 added, about 120 code. Revision 2: 201 added, 152 code. Where the growth over the spec
+is, in code lines:
+
+| Part | Code lines | Why |
+|---|---|---|
+| `nightTestStamp` with its argument validation, and the runtime accessor | about 45 | round 1, H1: the hook is a trust boundary |
+| `nightTestLane` | about 20 | the spec has the shell "pass the marker through"; here it validates once for all tests |
+| the parser's entry reader, limit and presence set | 43 | the spec counted "read back by the parser" as a few lines; round 1, H2 added the limit and the set |
+| the snapshot guard, the configure-time refusal | about 6 | round 1, M4; delta 9 |
+
+The round-1 reviewers accept a size over the estimate where security earns it and asked to
+keep the argument checks, the refusal and the duplicate detection. What could still be cut,
+if the user wants it smaller: `nightTestLane`'s cross-check could move into a JS prelude
+(about 12 lines out of C++, at the price of a second owner of the lane rule).
+
+Not counted by the spec (`:1266-1267`):
+
+| | Lines added |
 |---|---|
-| Production: `shell/nightshell.cpp` | 81 (about 60 without comments and blank lines) |
-| Production: `compiler/src/mir/parse.rs`, `print.rs` | 42 + 21 = 63, 2 removed |
-| Production: `CMakeLists.txt` | 9 |
-| **Production total** | **153 added; about 120 without comments** |
-| Tooling (not counted by the spec): `census-check.py` 121, `diff-facts.py` 28, `run-night-tests.sh` 13, workflow and pinned line 9 | 171 |
-| Tests: Rust 97; Python 173 + 76 + about 125 + 34 + 57; `test-hooks.js` 69 | about 630 |
+| Tooling: `census-check.py` 131, `diff-facts.py` 35, `run-night-tests.sh` 15, `run-aot-differential.sh` 8, workflow and pinned line 9 | 198 |
+| Tests: Rust 127; Python 186 + 159 + 87 + 59 + 53 + 34 = 578; `test-hooks.js` 89; one directive line | 795 |
 | Fixtures: census 7, facts dumps 44 | 51 |
 
-**The production size is over the spec's estimate (60-85): 1.4x of its upper bound without
-comments, 1.8x with them.** It is under the 2x line of org.md "Proportion", and is reported
-here so the user can decide. Where it went: the parser's entry reader with its three refusals
-(42 lines; the spec counted "read back by the parser" as a few lines), the third hook
-(`nightTestLane`, 24 lines; the spec has the shell "pass the marker through"), and argument
-checking in `nightTestStamp`. Five tasks (spec: six).
-
-Test lines are about four times the production lines. What that surface is: five independent
-instruments, each with its own negative controls (scope: 3 configure tests and 4 build
-tests; runner: 2; census: 7 recorded and 2 live; facts: 6; dump: 2).
+Five tasks (spec: six). Test lines are about four times the production lines: six
+independent instruments, each with its own negative controls (dump: 2 tests; scope: 3
+configure and 6 build tests; runner and smoke: 4; census: 8 recorded and 2 live; facts: 7;
+the fixture). Revision 2 removed one transcript assertion and the variable-length prefix
+cases; the tests added since revision 1 each kill a mutant listed in the tables (R6, R10,
+A3, H8 to H12, N2, X1 to X3, C13 to C15, D10 to D12).
 
 ## Spec deltas (found by reading `0172c25` and by the prototype; none is silently adopted)
 
 1. **Line references.** The spec's are from `330ea26`. At `0172c25`: the census print is
-   `NightRuntime.cpp:4963-4986` (spec `5005-5015`); `nightTierEnabled` and `DefineGlobals`
+   `NightRuntime.cpp:4963-4980` (spec `5005-5015`); `nightTierEnabled` and `DefineGlobals`
    are `nightshell.cpp:110-119`; the `js` / `js-inproc` block is `CMakeLists.txt:362-375`.
 2. **Where the absence test runs.** The spec puts it in `scripts/tests/` and in hosted CI
    "from that same build". `scripts/tests/` is discovered by the `scripts` job, which has no
    build. Plan: the test is gated on `NIGHT_TEST_BUILD` (the existing pattern of
-   `test_debug_env.py`) and a new step in `engine-release.yml` runs it on the build. The
-   image is run under `wasm-jit-runner`, so no `wasmtime` is needed.
-3. **Three hook names, and the probe does not spell them.** The spec says "`typeof` of both
-   names". There are three globals (`nightTestLane`, delta 4), and the test enumerates the
-   globals whose names start with `night`, because a program that spells a name puts it in
-   the snapshot image.
+   `test_debug_env.py`) and a new step in `engine-release.yml` runs it on the build and
+   fails on any skip. The image is run under `wasm-jit-runner`, so no `wasmtime` is needed.
+3. **Three hook names, and the test lists globals instead of asking `typeof`.** The spec
+   says "`typeof` of both names". There are three globals (`nightTestLane`, delta 4), and
+   the test lists the own globals whose names start with `night`, because a program that
+   spells a name puts it in the snapshot image.
 4. **Lane marker.** The spec: the runner sets it, "the shell passes it through", a test throws
    when it is missing or unknown or "the lane is compiled and the tier is not active". Plan:
    the marker is the environment variable `NIGHT_TEST_LANE` (`wasm-jit-runner` passes the
    environment on, `wasm-jit-runner/src/main.rs:156`); `nightTestLane()` does the three
    checks in the shell, once, instead of in every test, and also refuses "interpreter" with
-   the tier active. Consequence: `scripts/aot-differential.py` runs every file of
-   `tests/jit-test` in both lanes with no marker and no directive (`:123-132`), so a
-   probe test throws the same error in both lanes there and compares `same`. The smoke
-   proves nothing for such tests and ignores `setpref`; 1b must not count it as coverage.
+   the tier active. `scripts/aot-differential.py` runs every file of `tests/jit-test` in
+   both lanes with no marker and no directive (`:123-132`), so a probe test would throw the
+   same error in both lanes and compare `same`. **T excludes such tests from the smoke and
+   says so in its output** (Task 3; round 1, M3). The smoke still ignores `setpref`
+   directives for the tests it does run; that is as before and not changed here.
 5. **Words depend on the tier.** Measured on one class: MIR and baseline/`--mir-stress 3`
    give different mid-construction words (`0x800b0003` and `0x800a0003`). Hosted CI runs the
    night tests in four configurations and the marker has two values. 1b's probe assertions
@@ -1795,42 +2298,123 @@ tests; runner: 2; census: 7 recorded and 2 live; facts: 6; dump: 2).
    and live on `exits.js`; the unmapped-id, empty-output and wrong-count cases are unit
    tests as the spec says.
 8. **Restamp text details the spec leaves open:** the entry is optional in the text (index
-   alone when the table has none); `*` for an empty slot before a used one; an entry that no
+   alone when the table has none); always four prefix slots, `*` for none; an entry that no
    instruction names is not printed and so does not round-trip; one entry given twice with
-   different words is a parse error.
+   different words is a parse error; an entry's index is limited to 65,535.
 9. **Configure-time refusal (not in the spec).** `NIGHT_TEST_HOOKS=ON` with
-   `NIGHT_INPROCESS=OFF` or `NIGHT_INPROC_HOST=yurt` is a `FATAL_ERROR`. Three lines; it
-   keeps the hooks out of a Yurt-hosted shell and turns a useless ON into an error.
+   `NIGHT_INPROCESS=OFF` or `NIGHT_INPROC_HOST=yurt` is a `FATAL_ERROR`.
 10. **The presence check changes who can run the night tests.** A default build can no longer
-    run `scripts/run-night-tests.sh` (it stops with the message), so the `AGENTS.md` build
-    example gets the option, and the eight unit-test fakes of the runner answer the probe.
-    `yurt-firefox` runs `ci-suite.sh jit` and the snapshot round trip, not the local suite
-    (checked at its `8d1d951`); its `baseline/qualification.md` mentions a manual
-    `ci-suite.sh local both`, which will need the option.
-11. **Base reference build.** `/home/user/nm-engine/build-prh` is at `bf5cae7`. T's base
-    reference is `/home/user/nm-engine/build-prk` (`pr-k`'s head has `0172c25`'s tree
-    outside `docs/`).
+    run `scripts/run-night-tests.sh` (it stops with the message), so the `AGENTS.md` and
+    `README.md` build examples get the option, and the unit-test fakes of the runner answer
+    the probe. `yurt-firefox` runs `ci-suite.sh jit` and the snapshot round trip, not the
+    local suite (checked at its `8d1d951`); its `baseline/qualification.md` mentions a manual
+    `ci-suite.sh local both`, which will need the option. **Follow-up:** an issue on
+    YurtOS/yurt-firefox to add `-DNIGHT_TEST_HOOKS=ON` to that manual recipe, filed when T
+    merges (search for an existing one first).
+11. **Base reference build.** `/home/user/nm-engine/build-prh` is at `bf5cae7`.
+    `/home/user/nm-engine/build-prk` was built from `pr-k`'s head, whose tree outside `docs/`
+    equals `0172c25`'s, against the same engine release with default options. A byte
+    comparison proves something only between builds of the same source, engine pin and
+    flags: the plan's primary comparison is ON against OFF at the same commit; the
+    comparison with `build-prk` is secondary and its preconditions are stated in Task 2.
 12. **`--fail-on-diff` ignores `meta` lines** (`n_classes`, `n_cons`): the spec names tables
-    only. "No tables or no rows" is implemented as "no fact rows". The `private_inits`
-    allowance is 1b's.
-13. **`docs/agents/org.md` is an older copy** of the organisation rules (it lacks "Review
-    before you push"); the spec's open question 5 already records the copy problem. This
-    plan follows the stricter text.
+    only. "No tables or no rows" is implemented as "no fact rows". A row given twice fails
+    (not in the spec). The `private_inits` allowance is 1b's.
+13. **Hook hardening the spec does not ask for** (round 1): `nightTestStamp` validates its
+    arguments against the installed rows, which needs one read-only runtime accessor; the
+    hooks are not defined in a shell that is making a snapshot; the census checker
+    reconciles the header's record count.
+
+Process note (not a delta): this plan follows the checked-in `AGENTS.md` and
+`docs/agents/org.md`. Whether that copy matches the organisation's current rules is the
+spec's open question 5 and belongs to yurtos-rules.
 
 ## Open choices for the user
 
-1. Production size, 1.4x to 1.8x of the estimate's upper bound (see Estimates): accept, or
-   cut (candidates: drop delta 9's refusal, 3 lines; drop the parser's "given twice" check).
-2. Lane marker as planned (runner exports, shell validates), or derived by the shell from
-   its own flags with no runner part. The plan follows the spec's "the runner sets".
-3. Delta 9's configure-time refusal: keep or drop.
-4. The differential smoke ignores directives and the marker (delta 4): leave for 1b, fix in
-   its own PR, or exclude probe tests from the smoke.
-5. Tier-dependent words (delta 5): decide in 1a/1b's plans whether probe tests assert per
-   pipeline.
-6. The hooks reach the scheduled jstests builds too (one engine workflow): accept, or give
-   that workflow an input to leave the option off.
+Each with the round-1 reviewers' recommendation (three reviewers; the user decides):
+
+1. **Production size** over the estimate (see Estimates). Recommendation: accept; keep the
+   argument checks, the configure-time refusal and the duplicate detection; the trims made
+   in revision 2 are in the review log.
+2. **Lane marker** owned by the runner and validated by the shell, as planned, or derived by
+   the shell from its own flags. Recommendation: keep the runner-owned marker.
+3. **Configure-time refusal** (delta 9). Recommendation: keep.
+4. **Differential smoke and probe tests.** Recommendation (two of three): exclude them in T.
+   Done in revision 2 (Task 3). The remaining gap, the smoke ignoring `setpref`, is not
+   addressed.
+5. **Tier-dependent words** (delta 5). Recommendation: 1a/1b assert relations, with
+   per-pipeline values only where unavoidable.
+6. **The hooks reach the scheduled jstests builds** (one engine workflow). Recommendation:
+   accept the shared test build.
+7. New in revision 2: **an image made with the hooked `js-inproc` has no hook globals but
+   still holds their code and names** (Task 2). The alternative is for `nightmonkey` to
+   refuse a shell built with the option, which needs a marker the tool can read. Not
+   planned; say if it is wanted.
 
 ## Review log
 
-(empty)
+### Round 1 — plan at `65824e3` — Claude, Codex, Astra: CHANGES REQUIRED
+
+Every finding was checked against `0172c25` before it was acted on. None was rebutted; two
+were adopted in a different form than suggested (H2's bound, low 5), stated below.
+
+High:
+
+- **H1 `nightTestStamp` must validate its arguments.** Confirmed: `NightClosedIfExact`
+  (`NightRuntime.cpp:5625-5634`) builds `(layoutId + 1) | (w0 & keepBits & ~CLOSED)` with no
+  mask, and `ToUint32` wraps. Fixed in the hook (Task 2 table): exact integers, installed
+  target and prefixes, `nFields` within the row, keepable bits only. The installed-row
+  question needs the runtime's table, which is file-static, so one read-only accessor is
+  added (`NightInstalledLayoutFields`); `js` stays byte-identical. The fixture uses real
+  rows only and asserts exception and unchanged word for 25 refused calls (`-1`, `NaN`,
+  `1.5`, `2**32 + id`, an id that is not installed, and the same for the other arguments).
+  Mutants H8 to H13.
+- **H2 parser: unbounded allocation, ambiguous all-zero entry.** Confirmed. Fixed: presence
+  is tracked in the parser; an entry's index is limited (65,536 entries, a parse error
+  beyond). A fixed limit was chosen over "bounded by the input" because the printer may
+  print only the instructions that survive, so the largest index is not bounded by the
+  number of entries in the text. The fixed four-slot prefix format was adopted (it removed
+  the hole logic and the prefix-count check). Mutants R6, R10.
+- **H3 the census checker discarded N.** Confirmed against `:4963-4980`. Fixed: N must equal
+  the number of count lines of kinds other than 98. The deletion control, the valid `sites
+  0` case with block counts, and a record of another kind are in
+  `test_rule_1_the_header_counts_the_records`; the synthetic taken-exit sample carries
+  `sites 1`. Mutants C13, C14.
+
+Medium:
+
+- **M1** probe exit status: fixed (`if ! answer=$(...) || [ "$answer" != ... ]`), with the
+  "prints the line, exits 3" fake, the real question run with each hook deleted, and mutants
+  N1 to N3.
+- **M2** the round trip parses the printer's output: fixed; mutants R3, R4, R5.
+- **M3** exclude the probe fixture from the smoke: done in T (Task 3), observable in the
+  output and unit-tested (X1 to X3); delta 4 and open choice 4 revised.
+- **M4** snapshot with a hooked shell: confirmed that `nightmonkey --shell js-inproc` works
+  today. Fixed with the `!enableNightSnapshot` guard and tests on both shells (mutant A3);
+  the shard and jstests tarballs are documented in Task 2. Open choice 7 records what the
+  guard does not remove.
+- **M5** reds that do not establish the failure: each task now separates "feature absent"
+  from "controls"; the census usage test asserts the argparse message; mutant A2 is exact
+  and mandatory; behaviour and byte scan are separate subtests (on mutant A the byte scan
+  fails alone on the images, because the snapshot guard already hides the globals); D1 to
+  D12 were re-run from the green suite; the R, A/H, C, D, N and X tables carry per-mutant
+  diagnostics.
+
+Low: (1) repeated row and empty filter arguments fail in the mode, with tests (D10 to D12).
+(2) the hosted step fails on any skip; the OFF-build tests use `skipTest`; totals corrected.
+(3) local commands call the harnesses with `$B`. (4) `README.md` updated in Task 3. (5) a
+Rust test that compiles a module with a delegate restamp is not possible in the crate's unit
+tests (they have no bytecode source); instead `mir-stamps.js` gets a `mir-has` directive,
+which checks the real dump in hosted CI and was shown failing on the old printer (Task 1). (6) delta 11 reworded; ON against OFF at one commit is the primary comparison. (7)
+delta 13 removed; a process note replaces it.
+
+Nits: `--count` must be above 0 (C15); the `NIGHT_WARMUP` note is in the hook comment and the
+`AGENTS.md` sentence; C12 added; the test's description says it lists names; "both lanes'
+jobs" corrected; the `cmp` note corrected (`js` links no guest library); the yurt-firefox
+follow-up is in delta 10.
+
+Size: see Estimates. Trimmed: the forty-line transcript assertion of the doubled census
+output (now two `assertIn`), the variable-length prefix list and its count check in the
+parser, the prefix-count mutant. Added by the findings: the hook's validation and the
+accessor, the snapshot guard, the parser's limit and presence set, the header rule, the
+smoke exclusion and their tests.
