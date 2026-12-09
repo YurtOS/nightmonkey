@@ -418,27 +418,33 @@ void parse_rejects_trailing_bytes() {
 // that reads its input after its own allocations hands back a block that is
 // not the table it checked. The allocator's own bookkeeping for the parser's
 // allocations may land on claim words (never checked, so any value is a
-// valid table), so those are not compared. Reading and writing the freed
-// chunk is deliberate (wasm32, dlmalloc); the precondition shows the reuse
-// happens.
-void* volatile gSink;
+// valid table), so those are not compared.
+//
+// Like a snapshot, the case names the memory by its linear-memory address,
+// taken while the chunk is live, and after the free reaches it only through
+// that integer (LinMem and memcpy), as production does: no C++ pointer to the
+// freed object is used. On wasm32 every address below the memory size is
+// backed, and this file is built with the runtime's flags (CMakeLists.txt,
+// night_engine_target). The precondition shows the reuse happens.
+uint32_t volatile gSink;  // keeps the compiler from eliding the allocations
 void parse_input_in_reused_heap() {
   Table tab{{{{1}}, {{2}}, {{3}}}};
   Bytes t = tab.bytes();
-  auto* chunk = static_cast<uint8_t*>(malloc(4000));
+  void* chunk = malloc(4000);
   void* guard = malloc(16);  // keeps the chunk from merging with the top
-  gSink = chunk;  // stores keep the compiler from eliding the allocations
-  gSink = guard;
+  uint32_t chunkAddr = Addr(chunk);
+  gSink = chunkAddr;
+  gSink = Addr(guard);
   free(chunk);
   void* probe = malloc(40);
-  gSink = probe;
-  CHECK(probe == chunk);
+  gSink = Addr(probe);
+  CHECK(Addr(probe) == chunkAddr);
   free(probe);
-  uint8_t* in = chunk + 24;
-  memcpy(in, t.b.data(), t.len());
+  uint32_t in = chunkAddr + 24;
+  memcpy(LinMem<void>(in), t.b.data(), t.len());
   if (!gCaseFailed) {
     NightLayoutBlock b;
-    EXPECT_ACCEPTED(NightParseLayoutTable({Addr(in), t.len()}, Cells(3), kAtoms, &b));
+    EXPECT_ACCEPTED(NightParseLayoutTable({in, t.len()}, Cells(3), kAtoms, &b));
     CheckBlockMatches(b, t, tab, /* claims = */ false);
   }
   free(guard);
