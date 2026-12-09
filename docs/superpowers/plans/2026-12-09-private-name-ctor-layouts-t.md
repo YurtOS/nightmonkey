@@ -1677,9 +1677,11 @@ are per compiler process, so the lines of another invocation (a separate
 --dump-mir run, say) must not be mixed in.
 
 Fails closed. Rules:
-  1. Complete join. One `night: census sites` line; static lines of both
-     kinds; every static id once; every exit or block count once, and each
-     with n > 0 names exactly one static line.
+  1. Complete join. One `night: census sites N` line, with N the number of
+     count lines of every kind but 98 (the runtime's primary map; block
+     counts are printed apart from it); static lines of both kinds; every
+     static id once; every exit or block count once, and each with n > 0
+     names exactly one static line.
   2. No exit. No exit count with n > 0, but for the (script, pc) pairs given
      with --allow-exit; an allowance nothing used fails too.
   3. The path ran. The counts of the blocks whose ops include MNEMONIC sum
@@ -2249,7 +2251,7 @@ Not counted by the spec (`:1266-1267`):
 
 | | Lines added |
 |---|---|
-| Tooling: `census-check.py` 131, `diff-facts.py` 35, `run-night-tests.sh` 15, `run-aot-differential.sh` 8, workflow and pinned line 9 | 198 |
+| Tooling: `census-check.py` 133, `diff-facts.py` 35, `run-night-tests.sh` 15, `run-aot-differential.sh` 8, workflow and pinned line 9 | 200 |
 | Tests: Rust 127; Python 186 + 159 + 87 + 59 + 53 + 34 = 578; `test-hooks.js` 89; one directive line | 795 |
 | Fixtures: census 7, facts dumps 44 | 51 |
 
@@ -2366,7 +2368,7 @@ High:
   target and prefixes, `nFields` within the row, keepable bits only. The installed-row
   question needs the runtime's table, which is file-static, so one read-only accessor is
   added (`NightInstalledLayoutFields`); `js` stays byte-identical. The fixture uses real
-  rows only and asserts exception and unchanged word for 25 refused calls (`-1`, `NaN`,
+  rows only and asserts exception and unchanged word for 27 refused calls (`-1`, `NaN`,
   `1.5`, `2**32 + id`, an id that is not installed, and the same for the other arguments).
   Mutants H8 to H13.
 - **H2 parser: unbounded allocation, ambiguous all-zero entry.** Confirmed. Fixed: presence
