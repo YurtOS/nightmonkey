@@ -195,6 +195,12 @@ class SnapshotRoundtripTests(unittest.TestCase):
             AOT_OUTPUT="night-tier: true\n" + self.expected.replace("6765", "6766"))
         self.assert_fails(result, 1, "restored AOT module output differs", True)
 
+    def test_output_missing_only_its_final_newline_fails(self):
+        self.assertTrue(self.expected.endswith("\n"))
+        result = self.run_script(
+            AOT_OUTPUT="night-tier: true\n" + self.expected[:-1])
+        self.assert_fails(result, 1, "restored AOT module output differs", True)
+
     def test_runner_failure_with_matching_output_fails(self):
         result = self.run_script(RUNNER_STATUS="3")
         self.assert_fails(result, 1, "exited with status 3", True)
