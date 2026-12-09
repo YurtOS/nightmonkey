@@ -1162,6 +1162,35 @@ void inproc_header_regressions() {
         "environment descriptor truncated");
   }
 }
+// A block accepted by one call is not left accepted by a later call that
+// fails, at whichever check it fails: the first (descriptor too short), a
+// raw-range one, or the last (string table truncated).
+void inproc_reuse_failure_clears_block() {
+  NightEnvDesc env;
+  NightLayoutBlock t;
+  {
+    Desc d;
+    EXPECT_ACCEPTED(d.prepare(&env, &t));
+    CHECK(t.accepted());
+    EXPECT_REJECTED_BLOCK(
+        t, NightInprocPrepare(d.b.data(), kHeaderBytes - 1, k4GiB, &env, &t),
+        "environment descriptor too short");
+  }
+  {
+    Desc d;
+    EXPECT_ACCEPTED(d.prepare(&env, &t));
+    d.region(NightEnvRegion::atomLen, d.size() - d.off[Desc::Atoms] + 1);
+    EXPECT_REJECTED_BLOCK(t, d.prepare(&env, &t),
+                          "atom table outside the descriptor");
+  }
+  {
+    Desc d;
+    EXPECT_ACCEPTED(d.prepare(&env, &t));
+    d.set(3, d.len[Desc::Strlit] + 1);
+    EXPECT_REJECTED_BLOCK(t, d.prepare(&env, &t),
+                          "environment descriptor string table truncated");
+  }
+}
 
 struct Case {
   const char* name;
@@ -1257,6 +1286,7 @@ const Case kCases[] = {
     CASE(inproc_strlit_len_past_desc),
     CASE(inproc_strlit_empty_is_no_write),
     CASE(inproc_header_regressions),
+    CASE(inproc_reuse_failure_clears_block),
 };
 #undef CASE
 
