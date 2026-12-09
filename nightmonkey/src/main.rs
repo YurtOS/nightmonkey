@@ -669,20 +669,20 @@ fn main() -> Result<()> {
     img.write_bytes(strlit_addr, &strlit_bytes)?;
     patch_const(&mut m, strlit_patches, strlit_addr, 1);
 
-    // Fill the ctor-nslots region: per compiled ctor (keyed by its
-    // funcref-table index) the likelier's full-layout slot count in the
-    // low half and the ctor's stamp key + 1 in the high half, so a
-    // dynamically-classified construct site can both size `this` and seed
-    // the keyed alloc word (SLOTS-checkable adds on the generic path).
+    // Fill the ctor-nslots region: one u32 per compiled ctor, at its
+    // funcref-table index, with the likelier's full-layout slot count in
+    // the low half and the ctor's early key in the high half. Neither tier
+    // emits a reader today (their `ctor_nslots_patches` are empty); the
+    // entry is the stored format a dynamically-classified construct site
+    // would use to size `this` and to key its allocation word.
     let mut n_sized = 0usize;
     for (sid, &idx) in &sid_to_index {
         let script = night_compiler::ids::ScriptId::new(*sid);
         if let Some(&n) = env.ctor_nslots_tx.get(&script) {
-            // An id with no early key gets a zero key half, matching the
-            // keyless allocation word the emitter builds for that id. The
-            // key MUST be the emitter's: this half is shifted straight into
-            // the early-key region, where a spilling key would set the
-            // RANGES bit.
+            // The key half is the emitter's `early_key`, so it agrees with
+            // the allocation word the emitter builds for the same id: zero
+            // (keyless) when the id has no early key, never a value wider
+            // than the early-key field.
             let key = env.stamp_ctors_tx.get(&script).map_or(0, |si| {
                 night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0)
             });
