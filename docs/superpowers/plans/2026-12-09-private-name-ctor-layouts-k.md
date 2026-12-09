@@ -4,7 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-k` (branch `pr-k`).
 
-Revision 3 (after plan review rounds 1 and 2; see the review log at the end).
+Revision 4 (after plan review rounds 1 to 3, all three reviewers approving at round 3; see
+the review log at the end).
 
 **Goal:** One function, `early_key(layout_id) -> Option<u32>`, is the only conversion from a
 layout id to its 12-bit early key. It fails for an id whose key (`id + 1`) is above
@@ -52,7 +53,13 @@ change, no wire change, no new file other than this plan.
 - **The `guard.ctor` refusal (site 3) never lands, and is never verified, without the builder
   fixes (sites 5 and 6).** They are one commit (Task 2.2). A tree with the refusal and an
   unchecked hint would turn every standalone constructor with an unrepresentable id into a
-  `BUG:` decline.
+  `BUG:` decline. This is about the unmutated candidate only: mutant M12 deliberately
+  restores the hint on top of the refusal, and its failing run is evidence, not a tree to
+  ship or to verify as K.
+- **Scratch edits never reach a commit.** Mutants and the `K-ENTRY` print are applied to the
+  working tree, built, and reverted with `git checkout -- <file>`; `git diff --quiet; echo
+  "exit $?"` must print 0 after each scratch build and again before every commit. Task 2
+  edits `nightmonkey/src/main.rs` for real, so check its staged diff line by line there.
 - No amend, no force-push, no `--no-verify`. Do not push until the review loop says so
   (org.md "Review before you push"). Before opening the PR, search open and closed issues and
   PRs again (`gh api 'repos/YurtOS/nightmonkey/pulls?state=all&per_page=100'`; `gh` porcelain
@@ -92,8 +99,12 @@ grep -rn 'layout_id + 1\|GuardCtor\|ctor_hint\|Ty::Ctor(\|ctor_of_word' --includ
 grep -rn 'EarlyKey\|>> 18\|<< 18\|0x0FFF\|0x3FFC0000' runtime shell
 ```
 
-Re-run them before Task 1 and before the PR is opened; a hit in code that is not in one of
-the four tables below is a missed site. Hits in comments are not sites: at `bf5cae7` the
+Re-run them before Task 1 and before the PR is opened, and **classify every hit**: a
+conversion site, a derived producer, a decode, an identity use, or neither (a declaration
+such as `EARLY_KEY_MAX` itself at `mir/abi.rs:94`, an import, a mask, a comment). A missed
+site is a hit that converts a layout id to an early key, or produces a hint, a `guard.ctor`
+or a constructing type, and is in none of the four tables below; a hit of another class is
+not. Comments are not sites: at `bf5cae7` the
 `layout_id + 1` pattern also matches the comments at `compiler/src/wasm/mod.rs:1264` and
 `compiler/src/wasm/translate.rs:1451`, and `EARLY_KEY` matches the comment at
 `compiler/src/likelier/emit.rs:419`.
@@ -349,7 +360,7 @@ they print for the aliasing samples).**
 
 | Mutant | Must go red, and what the report must show |
 |---|---|
-| M1 `early_key` without the range test (`Some(layout_id + 1)`) | all five. `early_key_alloc_word` fails at `0x1000` (bit 30, RANGES: `c0020000`), `0x2001` and `0x4001` (key 1: `80060000`) **only**: at `0x2000` the shift gives bit 31, which the sentinel already sets, and at `0x4000` it gives 0, so both produce the expected keyless word `80020000` and do not kill. In its every-`k` part 28,669 of 28,672 fail (the survivors are `0x2000`, `0x4000`, `0x6000`). The stamp and restamp lines of 1.1 reappear at all five samples. `early_key_boundaries` panics on `u32::MAX` in a debug build, which also counts |
+| M1 `early_key` without the range test (`Some(layout_id + 1)`) | all five. `early_key_alloc_word` fails at `0x1000` (bit 30, RANGES: `c0020000`), `0x2001` and `0x4001` (key 1: `80060000`) **only**: at `0x2000` the shift gives bit 31, which the sentinel already sets, and at `0x4000` it gives 0, so both produce the expected keyless word `80020000` and do not kill. In its every-`k` part 28,669 of 28,672 fail (the survivors are `0x2000`, `0x4000`, `0x6000`). The stamp and restamp lines of 1.1 reappear at all five samples. `early_key_boundaries` fails at its first unrepresentable case, `early_key(0x0FFF)` giving `Some(0x1000)`; that is the failure credited to M1 (the run stops there and prints no overflow panic; M3b covers the overflow path) |
 | M2 `<` replaced so `0x0FFF` is lost (`layout_id + 1 < EARLY_KEY_MAX`) | `early_key_boundaries` and every `K_OK` control |
 | M3 one too many (`layout_id <= EARLY_KEY_MAX`) | `early_key_boundaries` and every test at `k = 0x1000` only |
 | M3b the addition before the comparison (`Some(layout_id + 1).filter(..)`) | `early_key_boundaries` at `u32::MAX` (overflow panic, debug build). The four lowering tests stay green: this is why the case exists |
@@ -593,8 +604,8 @@ it). The packed-entry check below is what covers site 7.
 
 ### Can K change emitted code for a real program?
 
-**By construction, no, for a module whose layout ids are all below `0x0FFF`** (every assigned
-key at most 4,094): at each site `early_key(id)` is `Some(id + 1)`, the constant is the same
+**By construction, no, for a module whose layout ids are all below `0x0FFF`** (every layout id
+at most 4,094, so every early key at most 4,095): at each site `early_key(id)` is `Some(id + 1)`, the constant is the same
 number, and the operators are emitted in the same order (site 2 keeps `km`, `key`, `mine`,
 `ours`, then `z`, `none`, `or`; site 4 keeps the loop order target, then prefixes; site 3
 adds no operator; sites 1, 5, 6, 7 compute the same values). **For a module that assigns a
@@ -625,9 +636,12 @@ included.
 - Eligibility, per input, from a **fresh** facts dump of the base tool on the same snapshot
   (`--dump-facts` to a path in a new empty directory; require the file and the line
   `likelier: facts dump written to <path>` from this invocation): the number of
-  `class_layouts` rows is at most 4,095 (so every id is at most 4,094), and the largest value
-  over the `ctor_stamps`, `deleg_restamps`, `construct_site_keys` and `lit_stamps` lines is
-  at most 4,094. An input that is not eligible is outside the identity claim: name it and
+  `class_layouts` rows is at most 4,095, their keys are exactly `0..N-1`, and the largest
+  value over the `ctor_stamps`, `deleg_restamps`, `construct_site_keys` and `lit_stamps`
+  lines is at most 4,094. (The facts print class keys; a `layout_id` is the key's **rank**
+  among the sorted class keys, `wasm/mod.rs:1190-1196`, `:1320`. With keys exactly `0..N-1`
+  rank and key are the same number, so every layout id is at most 4,094. If the keys are not
+  dense, the input is not eligible by this rule: say so and compute ranks.) An input that is not eligible is outside the identity claim: name it and
   inspect its diff by hand. Report the corpus maximum (expected: a few hundred at most).
 - Pass: both tools agree on success or failure for every snapshot; at least 147 inputs
   compiled on both sides and were eligible (fewer is a failure of the check, not a pass);
@@ -655,7 +669,9 @@ included.
     `tests/jit-test/night/mir-ctor-types.js` (5 `restamp`). Require: both sides compile; the
     mutant's output **is valid Wasm** (`"$W" compile <out.wasm> -o <scratch>.cwasm` exits 0:
     the walker checks framing only, and a difference in a module that does not validate is
-    a broken build, not evidence); the files differ; the walker shows the code section
+    a broken build, not evidence; control of that command: it also exits 0 on the unmutated
+    counterpart's output and on one output of the CMake-built `$B/bin/nightmonkey`, measured
+    at `bf5cae7` on `mir-new.js` with `build-prh`: exit 0 in 3 s); the files differ; the walker shows the code section
     (id 10) differing. Record which op;
   - (iv) **M14** on `tests/jit-test/night/mir-new.js`, which reaches `ctor_of_word`
     (`new_this.init` comes only through `ctor_prefill`): both sides compile, the mutant's
@@ -696,8 +712,13 @@ one-line patch is applied to every host tool built for this section, each with `
 `RUSTFLAGS=-Cdebuginfo=0` (as `CMakeLists.txt:300-301`), one shared `CARGO_TARGET_DIR`, the
 binary copied out after each build:
 
-- `T_base`: the unmodified tree plus the patch, **built before Task 1** (the tree is then
-  still `bf5cae7`);
+- `T_base`: the production sources of `bf5cae7` plus the scratch print. **Preflight, before
+  Task 1:** `git diff --quiet bf5cae7 HEAD -- compiler nightmonkey; echo "exit $?"` must print
+  0 (the branch head is not `bf5cae7`, it carries this plan, but those two directories are
+  unchanged: checked at `1d24d5c`); apply the print, build, copy the binary out, revert,
+  `git diff --quiet`. Fallback if Task 1 has already started: a detached worktree,
+  `git worktree add --detach .worktrees/pr-k-base bf5cae7`, built there the same way and
+  removed afterwards (`git worktree remove`; it is this task's own);
 - `T_k`: the branch head plus the patch;
 - `T_16`: `T_k` plus M16 (site 7 writes key 0 always, slot count kept);
 - `T_17`: `T_k` plus M17 (site 7 unchecked: `si.layout_id + 1` without `early_key`).
@@ -711,7 +732,15 @@ outputs differ), it reads the little-endian word at `addr` and requires both hal
 
 - low half `== min(ctor_nslots[sid], 16)` from the facts dump (`wasm/mod.rs:1476-1479`);
 - high half `== ctor_stamps[sid] + 1` if that is at most `0x0FFF`, else `0`; `0` if the
-  script has no `ctor_stamps` line.
+  script has no `ctor_stamps` line. This reads the printed class key as the layout id, which
+  holds only when the class keys are dense (`layout_id` is the key's rank,
+  `wasm/mod.rs:1190-1196`, `:1320`): the verifier first requires the `class_layouts` keys of
+  the dump to be exactly `0..N-1` and fails otherwise.
+
+The facts dump given to the verifier comes from **the same tool run** as the output it
+checks (`T_k`'s for `T_k`, `T_base`'s for `T_base`, each mutant's for the mutant; K changes
+no fact, so they are expected to be identical files, and the verifier's caller `cmp`s them
+and reports).
 
 The join is **by script id**: the `K-ENTRY` line ties the address (`ctor_nslots_base +
 4 * funcref index`, `main.rs:694-698`) to the script, and the facts tie the script to its
@@ -721,7 +750,9 @@ line; the number of `K-ENTRY` lines equals the `<n> ctor-nslots entries` count o
 the addresses are distinct, each `base + 4 * idx` for one base, and inside the declared
 memory.
 
-Snapshot `big.js` once with `T_base`; all runs below compile that snapshot.
+Snapshot `big.js` once: `T_base --shell "$BASE/bin/js" big.js -o <out> --keep-snapshot
+<snap>` (the base build's shell; K changes no C++, so `$B/bin/js` is the same source). All
+runs below compile that snapshot.
 
 1. `T_k --strict-coverage --dump-tiers`: exit 0 (the gate is `wasm/mod.rs:2223`, fed by
    `tier.rs:115`), a tier summary with the base's counts (expected: every constructor still
@@ -881,3 +912,20 @@ checked against `bf5cae7`. None was rebutted. The one production effect is item 
 | 7 | The step-3 join was by key and funcref index, not by script | **confirmed** | superseded by item 1: the join is now by script id, and the plan says so |
 | 8 | Generated-input acceptance: a successful nonempty dump, a positive representable count, zero unrepresentable; the base's 105 as the selector's positive control; `--stats` explicit; host compilation only, first unrepresentable range only | accepted | step 2 and the paragraph before the steps |
 | 9 | Optional: `pub use mir::abi::EARLY_KEY_MAX` has no external user after site 7 | **confirmed** (outside `compiler/`, only `main.rs:689` names it, and site 7 removes that); agreed | becomes a private `use` (`wasm/mod.rs:1275-1280` still need the name) |
+
+### Round 3 — plan at `1d24d5c` — Claude, Codex, Astra: APPROVED with nits (nothing above Low)
+
+Each item was checked against `bf5cae7`; all are folded in. Wording and scratch-verification
+text only; no production change.
+
+| # | Finding | Checked | Disposition |
+|---|---|---|---|
+| 1 | Claude: the high-half check, and the eligibility rule, read a class key as the layout id; `layout_id` is the key's rank | **confirmed** (`wasm/mod.rs:1190-1196`, `:1320`) | assumption stated in both places; the verifier and the eligibility rule require the keys to be exactly `0..N-1` |
+| 2 | Claude, Codex: `T_base` as an explicit preflight, "production sources at `bf5cae7` plus the scratch print"; a detached-worktree fallback; `git diff --quiet` before and after scratch builds | **confirmed**: the head is not `bf5cae7` (plan commits), `compiler` and `nightmonkey` are unchanged | preflight with the diff check; fallback; a global constraint that no scratch edit reaches a commit |
+| 3 | Claude: a control for `wasmtime compile` | measured: exit 0 in 3 s on a `build-prh` output of `mir-new.js` | required on the unmutated counterpart and on one CMake-built output |
+| 4 | Codex: the ban on checking the refusal without the builder fixes is about the unmutated candidate; M12 restores the hint on purpose | accepted | stated in the constraint |
+| 5 | Codex, Astra: M1 does not reach the overflow panic; the boundary test fails first at `early_key(0x0FFF)` | **confirmed** from the test's stated order | M1 is credited with that failure; M3b keeps the overflow path |
+| 6 | Codex: every grep hit is classified; a missed site is an unclassified conversion or producer, not any code hit | accepted (`EARLY_KEY_MAX`'s own declaration is a hit) | rule restated |
+| 7 | Astra: "every assigned key at most 4,094" | **confirmed** wrong by one | "every layout id at most 4,094, so every early key at most 4,095" (the one place it stood) |
+| 8 | Nit: name the shell of the single `big.js` snapshot | accepted | `$BASE/bin/js`, with the command |
+| 9 | Nit: the step-3 facts dump from `T_k`, or show the facts identical | accepted | each verifier run uses the dump of the same tool run; the dumps are also `cmp`'d |
