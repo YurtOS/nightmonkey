@@ -1155,3 +1155,12 @@ Wording and test-procedure text only; no design change. All nits folded in.
 | 5 | The search finds no *writer*; it also finds the producer call sites (Codex) | delta 14 reworded, call sites named |
 | 6 | The seed allocation must be explicit (Astra) | `alloc(cells_total.next_multiple_of(8) + 8)` |
 
+
+### Code review round 3 — code at `a955345` — Claude, Astra: APPROVED with nits; Codex: one Medium, rebutted
+
+| # | Finding (who) | Disposition |
+|---|---|---|
+| 1 | Medium (Codex): the atom copy's allocation can reuse freed heap that the layout input names, so the layout bytes can change before the parser copies them | Rebutted, no code change (coordinator). Any allocation made before both copies can do this. Whatever bytes the parser copies are the bytes it validates and the bytes install reads, so memory safety and the checked-equals-installed property hold. |
+| 2 | Nit (Astra): the move tests do not check the atom copy | Both tests now check that the destination gets the source's `atoms()` range and that the source's range becomes empty. Mutants that drop `atoms_` in either move turn the matching case red; reverted. |
+| 3 | Nit (Claude): a comment line in `NightLayoutTable.h` is longer than 80 columns | Reflowed, together with the two other lines over 80 in that file |
+| 4 | Nit, optional (Claude): name the atom-copy overlap "the accepted block" | Left as is. The reason string is shared with the layout words, so changing it is more than a one-line change. |

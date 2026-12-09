@@ -450,9 +450,9 @@ inline const char* NightCheckWrites(const NightEnvDesc& env,
 }
 
 // The one pre-install sequence, for both entry paths: the input ranges, the
-// atom copy and its count, the parse, then the writes. extraProtected: a further range no
-// write may touch (in-process: the descriptor). extraWrite: the
-// string-literal destination, when there is one. Pure: writes nothing but
+// atom copy and its count, the parse, then the writes. extraProtected: a
+// further range no write may touch (in-process: the descriptor). extraWrite:
+// the string-literal destination, when there is one. Pure: writes nothing but
 // *out, which it resets first and marks accepted only when every check
 // passed.
 inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
@@ -556,10 +556,11 @@ inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
   uint32_t strlitOff = word(2);
   uint32_t strlitLen = word(3);
   uint32_t strlitAddr = word(4);
-  NightRange strlit = strlitAddr && strlitLen ? NightRange{strlitAddr, strlitLen}
-                                              : NightRange{};
-  if (const char* why =
-          NightAcceptLayout(*env, memBytes, {descBase, descLen}, strlit, table)) {
+  NightRange strlit = strlitAddr && strlitLen
+                          ? NightRange{strlitAddr, strlitLen}
+                          : NightRange{};
+  if (const char* why = NightAcceptLayout(*env, memBytes, {descBase, descLen},
+                                          strlit, table)) {
     return why;
   }
   if (strlit.len) {
