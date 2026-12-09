@@ -473,6 +473,7 @@ inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
     memcpy(&w, desc + 4 * i, sizeof(w));
     return w;
   };
+  *table = NightLayoutBlock();
   if (descLen < NightEnvDescHeaderWords * sizeof(uint32_t)) {
     return "environment descriptor too short";
   }
@@ -520,7 +521,7 @@ inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
   }
   if (strlit.len) {
     if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
-      *table = NightLayoutBlock();  // a failure never leaves an accepted block
+      *table = NightLayoutBlock();  // accepted above; a failure leaves none
       return "environment descriptor string table truncated";
     }
     memcpy(LinMem<void>(strlitAddr), desc + strlitOff, strlitLen);
