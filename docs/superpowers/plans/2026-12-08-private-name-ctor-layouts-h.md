@@ -1058,11 +1058,18 @@ limit of 7.
     allocate-last reason no longer applies. After check 1 the parser now copies the input
     once (`memmove`, since the range may overlap the new buffer) into the buffer that
     becomes the block, and checks 2-7 read only that copy; `fieldsOf` aborts on a count over
-    16. Red: `parse_input_in_reused_heap`. The atom input has the same exposure between
-    acceptance and install: `BuildAtoms` re-walks it at install, bounded on its own by
-    `NightWalkAtoms`. The block now carries the accepted atom count; install reserves with
-    it and asserts that the walk built that many atoms, so a changed table cannot leave row
-    ids indexing past it.
+    16. Red: `parse_input_in_reused_heap`. The block carries the accepted atom count;
+    install reserves with it and asserts that the walk built that many atoms.
+16. **The block owns a copy of the atom table** (code review round 2, Codex and Astra; as
+    built). Install walked the atom input range itself, and its own allocations (the
+    reserve, each string) can reuse memory a snapshot's atom range names: payload bytes
+    could change mid-walk, and a copy could overlap its destination. The count assert
+    catches neither. `NightAcceptLayout` now copies the atom input first (`memmove`, sized
+    by the range-checked length; a failed allocation is `out of memory`), counts the copy,
+    and hands it to the block, which frees it with the layout words. `BuildAtoms` reads only
+    `atoms()`; the count assert stays. The write check protects the copy like the layout
+    words (reason `... the layout block`). Both entry paths take the copy; in-process the
+    input is the live descriptor, where it is harmless. Red: `accept_owns_atom_copy`.
 
 ## Review log
 
