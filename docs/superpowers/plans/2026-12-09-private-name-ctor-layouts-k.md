@@ -4,14 +4,15 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-k` (branch `pr-k`).
 
-Revision 2 (after plan review round 1; see the review log at the end).
+Revision 3 (after plan review rounds 1 and 2; see the review log at the end).
 
 **Goal:** One function, `early_key(layout_id) -> Option<u32>`, is the only conversion from a
 layout id to its 12-bit early key. It fails for an id whose key (`id + 1`) is above
 `EARLY_KEY_MAX = 0x0FFF`. Every place that turns an id into a key, a hint, a `guard.ctor`, a
 constructing type or a keyed stamp arm goes through it; for an unrepresentable id none of
 those is produced. This applies to each prefix key in the inline restamp loop as well as to
-the target. No change of emitted code for a module whose ids are all below `0x0FFF`.
+the target. No change of emitted code for a module whose ids are all below `0x0FFF`: the
+intended change starts at layout id 4,095, whose early key would be 4,096.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-private-name-ctor-layouts-design.md`: the D10 row
 of section 2 (`:66`); "D10: representable early keys (step K, its own PR)" in 6.3a
@@ -91,8 +92,11 @@ grep -rn 'layout_id + 1\|GuardCtor\|ctor_hint\|Ty::Ctor(\|ctor_of_word' --includ
 grep -rn 'EarlyKey\|>> 18\|<< 18\|0x0FFF\|0x3FFC0000' runtime shell
 ```
 
-Re-run them before Task 1 and before the PR is opened; a hit that is not in one of the four
-tables below is a missed site.
+Re-run them before Task 1 and before the PR is opened; a hit in code that is not in one of
+the four tables below is a missed site. Hits in comments are not sites: at `bf5cae7` the
+`layout_id + 1` pattern also matches the comments at `compiler/src/wasm/mod.rs:1264` and
+`compiler/src/wasm/translate.rs:1451`, and `EARLY_KEY` matches the comment at
+`compiler/src/likelier/emit.rs:419`.
 
 **Seven places convert an id to a key, not five.** The spec's five are right; two more hold
 their own copy of the rule and are correct today (spec delta 1). All seven delegate.
@@ -105,7 +109,7 @@ their own copy of the rule and are correct today (spec delta 1). All seven deleg
 | 4 | inline restamp: `restamp`, `mir/lower/stamps.rs:457-534`; the loop at `:484-488` over the target (`layout + 1`) and the nonzero prefixes (already `id + 1`) | shifts each unchecked | every key in the loop comes from `early_key` (target: `early_key(layout)`; prefix `p`: `early_key(p - 1)`); a `None` is dropped from the comparison. The `key == 0` term (`:483`), the `already` test (`:471-472`), the stored identity (`:514`) and the helper's arguments (`:525-529`) are unchanged: they are unshifted ids |
 | 5 | standalone constructor hint: `guard_this_layout`, `mir/build/guards.rs:169-187`; the insert at `:184` | no range test | the hint is given only if `early_key(key).is_some()` (tested before `ctor_layout`) |
 | 6 | inlined `new`: `ctor_of_word`, `mir/build/ctors.rs:190-206`; `:194` masks with the literal `0xFFF`, `:201` compares `early != key + 1` | correct: it reads the allocation word, which site 1 checks, and a 12-bit field can never equal an unrepresentable `key + 1` | `& EARLY_KEY_MAX` and `early_key(key) != Some(early)`. Same result for every input (proof in Task 2) |
-| 7 | snapshot tool, ctor-nslots key half: `nightmonkey/src/main.rs:682-693` | its own copy of the range test (`:689-693`) | `.map_or(0, \|si\| night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0))`; needs `pub use super::mir::stamp::early_key;` in `pub mod stamp` (`compiler/src/wasm/mod.rs:32-43`, beside `SLOTS`). Same value for every input |
+| 7 | snapshot tool, ctor-nslots key half: `nightmonkey/src/main.rs:682-693` | its own copy of the range test (`:689-693`) | `.map_or(0, \|si\| night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0))`; needs `pub use super::mir::stamp::early_key;` in `pub mod stamp` (`compiler/src/wasm/mod.rs:32-43`, beside `SLOTS`). `pub use mir::abi::EARLY_KEY_MAX;` at `:26` then has no user outside the crate and becomes a private `use` (`:1275-1280` still need the name). Same value for every input |
 
 **Derived producers (no conversion of their own; they carry a key that came through 5 or 6).**
 
@@ -345,7 +349,7 @@ they print for the aliasing samples).**
 
 | Mutant | Must go red, and what the report must show |
 |---|---|
-| M1 `early_key` without the range test (`Some(layout_id + 1)`) | all five; `early_key_alloc_word` at every `K_BAD` (at `0x1000` the word gets bit 30, RANGES); the stamp and restamp lines of 1.1 reappear. `early_key_boundaries` panics on `u32::MAX` in a debug build, which also counts |
+| M1 `early_key` without the range test (`Some(layout_id + 1)`) | all five. `early_key_alloc_word` fails at `0x1000` (bit 30, RANGES: `c0020000`), `0x2001` and `0x4001` (key 1: `80060000`) **only**: at `0x2000` the shift gives bit 31, which the sentinel already sets, and at `0x4000` it gives 0, so both produce the expected keyless word `80020000` and do not kill. In its every-`k` part 28,669 of 28,672 fail (the survivors are `0x2000`, `0x4000`, `0x6000`). The stamp and restamp lines of 1.1 reappear at all five samples. `early_key_boundaries` panics on `u32::MAX` in a debug build, which also counts |
 | M2 `<` replaced so `0x0FFF` is lost (`layout_id + 1 < EARLY_KEY_MAX`) | `early_key_boundaries` and every `K_OK` control |
 | M3 one too many (`layout_id <= EARLY_KEY_MAX`) | `early_key_boundaries` and every test at `k = 0x1000` only |
 | M3b the addition before the comparison (`Some(layout_id + 1).filter(..)`) | `early_key_boundaries` at `u32::MAX` (overflow panic, debug build). The four lowering tests stay green: this is why the case exists |
@@ -355,7 +359,7 @@ they print for the aliasing samples).**
 | M8 site 4 checks the target, shifts prefixes unchecked (the spec's prefix-only mutant, `:1003-1005`) | `early_key_inline_restamp` (a) only: got `[0, 40000, c0000, 140000]`. (b) and the property stay green, which is why (a) exists |
 | M9 site 4 checks prefixes, shifts the target unchecked | `early_key_inline_restamp` (b) at all five samples (from `0x1000`: `[0, 80000, 40000000]`), with `0x4001` -> `[0, 40000, 80000]` and `0x4000` -> `[0, 0, 80000]` shown as the aliasing ones; the property's `restamp` line |
 | M10 site 4 drops every prefix when the target is `None` | `early_key_inline_restamp` (b), the property (the arm `80000` is missing) |
-| M11 site 1 shifts unchecked (`(layout_id + 1) << EARLY_KEY_SHIFT`) | `early_key_alloc_word` |
+| M11 site 1 shifts unchecked (`(layout_id + 1) << EARLY_KEY_SHIFT`) | `early_key_alloc_word`, at `0x1000`, `0x2001`, `0x4001` and not at `0x2000`, `0x4000`, as for M1; no other test |
 
 ---
 
@@ -431,6 +435,9 @@ Predicted red:
   `let k = early_key(key.get()).ok_or("BUG: guard.ctor of a layout with no early key")?;`
   and `k << EARLY_KEY_SHIFT` at `:212`.
 - `compiler/src/wasm/mod.rs`, in `pub mod stamp` (`:32-43`): `pub use super::mir::stamp::early_key;`.
+  At `:26`, `pub use` becomes `use`: after site 7 nothing outside the crate names
+  `EARLY_KEY_MAX` (`grep -rn EARLY_KEY_MAX nightmonkey snapshot guest wasm-jit-runner` is then
+  empty).
 - `nightmonkey/src/main.rs:682-693`: `let key = env.stamp_ctors_tx.get(&script).map_or(0, |si| night_compiler::wasm::stamp::early_key(si.layout_id).unwrap_or(0));`,
   the `if key <= EARLY_KEY_MAX` block removed. The comment at `:685-688` is rewritten in the
   same edit: an id with no early key gets a zero key half (the object is then allocated
@@ -454,7 +461,7 @@ rewrite of correct code with no cheap Rust test (it needs an inlined `new` acros
 scripts with a `Source`): its evidence is the equivalence above, mutant M14 in the identity
 check on a named fixture, and the whole-file identity result. Site 7 is a behaviour-preserving
 rewrite inside the tool's `main`: its evidence is the equivalence above and the **direct check
-of the packed entries** in "Verification", with mutants M16 and M17. No production
+of the packed entries** in "Verification", at their guest-memory addresses and joined by script, with mutants M16 and M17. No production
 abstraction is added for either.
 
 **2.3 Green.**
@@ -475,8 +482,10 @@ Read `7 passed; 0 failed` with `130 filtered out`, then `137 passed; 0 failed`.
 | M12 site 5 without the `early_key` test | `early_key_standalone_hint` at all five `K_BAD`. The guard it would build aliases at `0x2000`, `0x4000`, `0x2001`, `0x4001` by M7's constants (spec `:996-998`); with site 3 in place the same mutant also turns the generated program of "Verification" into a `BUG:` decline |
 | M13 site 5 never hints (`false &&`) | `early_key_standalone_hint`, `K_OK` control |
 | M14 site 6 always returns `None` | no Rust test; identity check, control (iv) |
-| M15a, M15b small-id constants (sites 2 and 3: `(k ^ 1) << EARLY_KEY_SHIFT`) | every `K_OK` control in Rust; identity check, control (iii) |
-| M16, M17 site 7: zero key half; unchecked conversion | the packed-entry check |
+| M15a site 2 small-id constant (`(k ^ 1) << EARLY_KEY_SHIFT` in `ctor_stamp_inline`) | in Rust only `early_key_inline_stamp`, its two `K_OK` assertions: `ctor.stamp` got `[0, 3ff80000]` want `[0, 3ffc0000]`; `ctor.publish` got `[3ff80000]`. Identity check, control (iii) |
+| M15b site 3 small-id constant (`(k ^ 1) << EARLY_KEY_SHIFT` in `GuardCtor`) | in Rust only `early_key_guard_ctor`, its `K_OK` comparand: got `bffa0000` want `bffe0000`. Identity check, control (iii) |
+| M15c site 4 small-id constant (`(k ^ 1) << EARLY_KEY_SHIFT` in the restamp loop) | in Rust `early_key_inline_restamp`: the `K_OK` control (got `[0, c0000, 3ff80000]` want `[0, 80000, 3ffc0000]`), and (a), (b) through their representable keys; `early_key_every_k_lowering`'s `restamp` line (the prefix arm `80000` becomes `c0000`). Identity check, control (iii) |
+| M16, M17 site 7: zero key half; unchecked conversion | the packed-entry verifier, steps 4 and 5 of "Verification" (which entries fail is stated there) |
 
 ---
 
@@ -487,9 +496,8 @@ status; with a pipe, `set -o pipefail` or `${PIPESTATUS[0]}`.
 
 **Disk.** 19 GB is free now (the coordinator removed PR H's leftover build directories). A
 debug `cargo test --workspace` plus clippy leaves about 6 to 8 GB in the worktree's
-`target/`; a CMake build directory is 1.9 GB; the two cargo-built host tools of the mutant
-controls add about 1.5 GB each if given their own target directory (share one
-`CARGO_TARGET_DIR` for them). That fits. Keep the order anyway: Rust checks first, then the
+`target/`; a CMake build directory is 1.9 GB; the cargo-built host tools of the mutant
+controls and of the packed-entry check share one `CARGO_TARGET_DIR` (about 1.5 GB). That fits. Keep the order anyway: Rust checks first, then the
 CMake build. Check `df -h /home/user` before the CMake build and before the mutant builds;
 if less than 6 GB is free, remove this worktree's own `target/` first. Never delete another
 session's directory.
@@ -590,7 +598,7 @@ key at most 4,094): at each site `early_key(id)` is `Some(id + 1)`, the constant
 number, and the operators are emitted in the same order (site 2 keeps `km`, `key`, `mine`,
 `ours`, then `z`, `none`, `or`; site 4 keeps the loop order target, then prefixes; site 3
 adds no operator; sites 1, 5, 6, 7 compute the same values). **For a module that assigns a
-row the key 4,095 or higher, yes, on purpose:** such an id loses the dead or aliasing keyed
+row the layout id 4,095 or higher (early key 4,096 or higher), yes, on purpose:** such an id loses the dead or aliasing keyed
 arm, the hint and the guard. The thresholds are about **assigned keys**, not a count of
 constructors: `ordered_groups` gives the low keys to regions that contain a constructor row
 (`likelier/emit.rs:417-424`), and such a region can also hold literal-only groups, so "a
@@ -636,18 +644,23 @@ included.
   nightmonkey --no-default-features --features ff161 --features wizen,parallel` with
   `RUSTFLAGS=-Cdebuginfo=0`, as `CMakeLists.txt:300-301` does, from the branch head with and
   without the one mutation, and all consume the **same** snapshot):
-  - (i) base against base over the whole corpus first: `0 differing` (if not, stop: the
-    comparison means nothing);
+  - (i) determinism first: for every snapshot, **two independent compiles by the base tool**
+    (two processes, two output files; the tool is built with the `parallel` feature, so this
+    is what tests that rayon's scheduling does not reach the output): `0 differing` over the
+    whole corpus. If not, stop: the comparison means nothing;
   - (ii) one input's output against another's: reported as differing;
   - (iii) **small-id lowering constants** on `tests/jit-test/night/mir-new.js` (its dump has
     2 `ctor.stamp`, 2 `ctor.publish`, 7 `guard.ctor`, 2 `new_this.init`, measured at
-    `bf5cae7`): M15a (site 2) and M15b (site 3), each alone. Require: both sides compile, the
-    files differ, and the walker shows the code section (id 10) differing. Record which op.
-    For site 4 the same with `(k ^ 1)` in the restamp loop on
-    `tests/jit-test/night/mir-ctor-types.js` (5 `restamp`);
+    `bf5cae7`): M15a (site 2) and M15b (site 3), each alone, and M15c (site 4) on
+    `tests/jit-test/night/mir-ctor-types.js` (5 `restamp`). Require: both sides compile; the
+    mutant's output **is valid Wasm** (`"$W" compile <out.wasm> -o <scratch>.cwasm` exits 0:
+    the walker checks framing only, and a difference in a module that does not validate is
+    a broken build, not evidence); the files differ; the walker shows the code section
+    (id 10) differing. Record which op;
   - (iv) **M14** on `tests/jit-test/night/mir-new.js`, which reaches `ctor_of_word`
-    (`new_this.init` comes only through `ctor_prefill`): both sides compile, the code section
-    differs, and the mutant's `--dump-mir` has no `new_this.init`.
+    (`new_this.init` comes only through `ctor_prefill`): both sides compile, the mutant's
+    output validates as above, the code section differs, and the mutant's `--dump-mir` has
+    no `new_this.init`.
 - Limit, stated in the report: this covers the host tool. The in-process lane runs the same
   compiler source built for wasm32; it is covered by the strict night and jit-test lanes
   (behaviour), not by a byte comparison.
@@ -659,50 +672,98 @@ included.
 generated input, not committed: `big.js` with 4,200 lines of
 `function C<i>(){this.f<i>=1}` / `var o<i>=new C<i>();` and an empty `main`. Measured at
 `bf5cae7`: the host tool compiles it in 4.4 s, the facts dump has 4,200 `ctor_stamps` with
-keys up to 4,199, the tool reports `4200 ctor-nslots entries`, the tier summary is `mir=4223
-baseline=1 interp=0`, and the MIR dump has `guard.ctor` for ids 4,095 to 4,199 (the defect,
-on a real program). Snapshot it once with the base tool; then, with the branch tool on that
-snapshot:
+keys up to 4,199, the tool (with `--stats`) reports `4200 ctor-nslots entries`, the tier
+summary is `mir=4223 baseline=1 interp=0`, and the MIR dump has `guard.ctor` for ids 4,095 to
+4,199 (the defect, on a real program).
 
-1. `--strict-coverage --dump-tiers`: exit 0 (the gate is `wasm/mod.rs:2223`, fed by
+What this input is and is not: it checks **host compilation only** (its `main` is empty;
+nothing here runs the module), and it reaches the **first unrepresentable range** (early
+keys 4,096 to 4,200, where the unchecked shift can never match), not the aliasing range (a
+`guard.ctor` first aliases a keyless word at `k = 0x2000` and a nonzero live key at
+`k = 0x2001`). The aliasing range is covered by the Rust tests only.
+
+**Scratch instrumentation (uncommitted, never in a commit).** The entries are verified at
+their guest-memory addresses, not by comparing file bytes: the tool re-segments the image at
+runs of zeros and merges gaps of up to 4 bytes (`snapshot_memory`,
+`nightmonkey/src/image.rs:87-140`, called from `image::update`, `main.rs:775`), so zeroing a
+key half moves segment boundaries and shifts later file offsets. The verifier therefore
+needs each entry's address. One scratch line inside the writer's `if let Some(&n)` block
+(`main.rs:680-699`),
+`eprintln!("K-ENTRY sid={sid} idx={idx} addr={}", u32::try_from(ctor_nslots_base).unwrap() + 4 * idx);`,
+prints the script, its funcref index and the address, and **not** the word written. The same
+one-line patch is applied to every host tool built for this section, each with `cargo build
+--release -p nightmonkey --no-default-features --features ff161 --features wizen,parallel`,
+`RUSTFLAGS=-Cdebuginfo=0` (as `CMakeLists.txt:300-301`), one shared `CARGO_TARGET_DIR`, the
+binary copied out after each build:
+
+- `T_base`: the unmodified tree plus the patch, **built before Task 1** (the tree is then
+  still `bf5cae7`);
+- `T_k`: the branch head plus the patch;
+- `T_16`: `T_k` plus M16 (site 7 writes key 0 always, slot count kept);
+- `T_17`: `T_k` plus M17 (site 7 unchecked: `si.layout_id + 1` without `early_key`).
+
+**Scratch verifier (Python, uncommitted).** Input: an output module, that run's `K-ENTRY`
+lines, and a fresh facts dump of the same snapshot. It decodes the data section's active
+segments (memory index, which must be 0; an `i32.const` offset expression; the bytes) onto
+a zero-filled memory, failing on a passive segment, any other offset expression, or a
+segment past the declared memory size. Then, **for every `K-ENTRY`** (not only where two
+outputs differ), it reads the little-endian word at `addr` and requires both halves:
+
+- low half `== min(ctor_nslots[sid], 16)` from the facts dump (`wasm/mod.rs:1476-1479`);
+- high half `== ctor_stamps[sid] + 1` if that is at most `0x0FFF`, else `0`; `0` if the
+  script has no `ctor_stamps` line.
+
+The join is **by script id**: the `K-ENTRY` line ties the address (`ctor_nslots_base +
+4 * funcref index`, `main.rs:694-698`) to the script, and the facts tie the script to its
+slot count and key. So two constructors' keys swapped fail the check even though the
+multiset of words is the same. It also requires: every `K-ENTRY` script has a `ctor_nslots`
+line; the number of `K-ENTRY` lines equals the `<n> ctor-nslots entries` count of `--stats`;
+the addresses are distinct, each `base + 4 * idx` for one base, and inside the declared
+memory.
+
+Snapshot `big.js` once with `T_base`; all runs below compile that snapshot.
+
+1. `T_k --strict-coverage --dump-tiers`: exit 0 (the gate is `wasm/mod.rs:2223`, fed by
    `tier.rs:115`), a tier summary with the base's counts (expected: every constructor still
    compiles in MIR, without the hint), no `BUG:` in the output.
    (With M12, the builder still hinting, this run must fail with the `BUG: guard.ctor`
    decline: that is the real-path proof that the marker works.)
-2. `--dump-mir`: `guard.ctor v<n> L<id>` appears for ids up to 4,094 and for none from 4,095;
-   count both (prototype on the base: 105 guards for ids 4,095 to 4,199).
-3. **Packed entries.** Each entry is one little-endian word, `(nslots & 0xFFFF) | (key <<
-   16)`, at `ctor_nslots_base + 4 * index` (`main.rs:694-698`). They are read by difference,
-   with no production change: build M16 (site 7 writes key 0 always, slot count kept) and
-   compile the same snapshot. The code is identical, so the two outputs differ only in the
-   data section, only in entry words, and only where the branch wrote a nonzero key. For
-   every differing word: the mutant's word is `nslots` alone; the branch's word decodes to a
-   pair `(nslots, key)` with `1 <= key <= 0x0FFF`, and `(nslots, key - 1)` is a
-   `(ctor_nslots, ctor_stamps)` pair of one script in the facts dump (here: `nslots = 1`,
-   keys 1 to 4,095). Require exactly **4,095** differing words on `big.js` (ids 0 to 4,094;
-   the 105 entries of ids 4,095 to 4,199 are equal on both sides, that is, already zero in
-   the key half on the branch), and on `mir-ctor-init-prop.js` (4 entries, `nslots` 2, 2, 2,
-   3) the differing words match its facts the same way. The low half is checked in both
-   directions: equal between branch and mutant in every differing word, and equal to
-   `ctor_nslots`.
-4. **M17** (site 7 unchecked: `si.layout_id + 1` without `early_key`): against the branch
-   output on `big.js`, exactly **105** differing words, each `nslots = 1` with a key half of
-   4,096 to 4,200 in the mutant and 0 on the branch; on `mir-ctor-init-prop.js`, no
-   difference. So the unchecked conversion is visible only for unrepresentable ids, and the
-   zero-key writer for representable ones; both fail the check.
-5. Base against branch on `big.js` is **expected to differ** (ids from 4,095 lose the hint
-   and the guard): record the walker's output; it is the intended change, not a failure.
+2. `--dump-mir`, selector `guard\.ctor v[0-9]+ L<id>,` with the id parsed as a number.
+   **Positive control of the selector, on `T_base`:** exit 0, a nonempty dump (record the
+   number of `func @s` headers), a positive count for ids at most 4,094, and exactly **105**
+   for ids from 4,095 (the prototype's count on the base). Then on `T_k`: exit 0, the same
+   number of `func @s` headers, the **same positive** count for ids at most 4,094, and
+   **zero** from 4,095. An empty or failed dump is a failure, never "zero guards".
+3. **Packed entries on the branch.** `T_k --stats` on `big.js`: 4,200 `K-ENTRY` lines; the
+   verifier passes on all 4,200: `nslots = 1` everywhere, key half `id + 1` for the 4,095
+   scripts with ids 0 to 4,094, and `0` for the 105 with ids 4,095 to 4,199. And on
+   `tests/jit-test/night/mir-ctor-init-prop.js` (its own snapshot): 4 entries, low halves
+   2, 2, 2, 3 and key halves from its facts.
+4. **M16** (`T_16`): the verifier **fails** on `big.js` at exactly the 4,095 representable
+   entries (key half 0, low half still 1) and passes at the other 105; on
+   `mir-ctor-init-prop.js` it fails at every entry whose script has a `ctor_stamps` line.
+5. **M17** (`T_17`): the verifier **fails** on `big.js` at exactly the 105 unrepresentable
+   entries (key half 4,096 to 4,200) and passes at the other 4,095; on
+   `mir-ctor-init-prop.js` it passes. So the unchecked conversion is visible only for
+   unrepresentable ids and the zero-key writer for representable ones; both fail.
+6. **Base against branch, same method.** The verifier passes on `T_base`'s output of
+   `big.js` at all 4,200 entries, each at `T_base`'s own addresses (they may differ from
+   `T_k`'s: the code changes on purpose here), and per script the word equals `T_k`'s. That
+   is site 7's "same value for every input", on representable and unrepresentable ids. The
+   two modules as a whole are **expected to differ** (ids from 4,095 lose the hint and the
+   guard): record the walker's output; it is the intended change, not a failure.
 
-If the difference in step 3 or 4 is not confined to such words (a different count, bytes
-outside 4-byte entries, a low half that changes), stop and report; do not adjust the
-expectation.
+Secondary checks, kept because they are cheap: decoded onto memory, `T_k` and `T_16` differ
+in exactly 4,095 words and `T_k` and `T_17` in exactly 105, all at `K-ENTRY` addresses and
+nowhere else in memory; the code sections of `T_k`, `T_16` and `T_17` are identical. If any
+count, address or half is not as stated, stop and report; do not adjust the expectation.
 
 **What each check would show if K were wrong:** a keyed arm or guard changed for a small id:
 the identity check reports a differing code section (controls iii, iv show it can). A
 `guard.ctor` refused for a small id: a `BUG:` decline, failing the `--strict-coverage`
 lanes. A wrong boundary: `early_key_boundaries` and the `K_OK` controls. An unrepresentable
 id still keyed: the `K_BAD` and every-`k` tests, and steps 1 and 2 on `big.js`. A wrong key
-half from the tool: steps 3 and 4.
+half from the tool: steps 3 to 6.
 
 **Hosted:** the PR tier runs fmt, check, test, clippy, the script checks, the engine build,
 local regressions and the `JIT_SUBSET` jit-tests in both lanes. Check live branch protection
@@ -720,9 +781,9 @@ above stand in, and the merge tier runs all shards on push to `yurt`.
 | site 4 (restamp loop) | 6 |
 | site 5 | 2 |
 | site 6 | 2 |
-| site 7 with its comment, and the re-export | 6 |
+| site 7 with its comment, the re-export, the now private `use` | 7 |
 | `use` in `lower.rs` | 1 |
-| **Production, added or changed** | **about 49** (spec: 40-60) |
+| **Production, added or changed** | **about 50** (spec: 40-60) |
 | Test helpers (`lower_mir_into`, `i32_const`, `masked_eq_consts`, `i32_stores`, the failure collector, the MIR texts) | about 85 |
 | Seven tests | about 215 |
 | **Tests** | **about 300** |
@@ -747,11 +808,12 @@ this plan.
    id. The builder then builds none; a `guard.ctor` that reaches the lowering anyway is
    refused with a `BUG:` error, which the strict coverage gate fails on. The spec does not
    say this; it is the plan's choice, accepted in round 1.
-3. **Reach: assigned keys 4,095 and 8,191, not 16,384 layouts.** Section 10 (`:1339`) says
+3. **Reach: layout ids 4,095 and 8,191, not 16,384 layouts.** Section 10 (`:1339`) says
    the wrap needs more than 16,383 layouts. By the spec's own table (`:666-673`), confirmed
-   in emitted constants by the prototype: behaviour changes from id `0x0FFF` (speed only),
-   and `guard.ctor`'s false proof starts at `k = 0x2000`, a constructor whose row is assigned
-   id 8,191, because the standalone hint is unchecked today. 16,384 is the threshold for the
+   in emitted constants by the prototype: the intended change starts at layout id 4,095
+   (early key 4,096; speed only up to `k = 0x1FFF`); `guard.ctor` first aliases a keyless
+   word at `k = 0x2000` (layout id 8,191) and a nonzero live key at `k = 0x2001`, because the
+   standalone hint is unchecked today. 16,384 is the threshold for the
    inline stamp and restamp only. These are thresholds on assigned row keys (regions with a
    constructor row are keyed first), not exact constructor counts. No JavaScript fixture is
    added for K; the host tool is shown the first threshold on a generated, uncommitted input.
@@ -777,7 +839,8 @@ this plan.
 10. **A JavaScript-reachable demonstration exists for the host tool.** The spec calls a
     program at the limit impractical as a jit-test (`:1006`). As a test it still is (K adds
     none), but a generated 4,200-constructor input compiles in 4.4 s with the host tool and
-    reaches ids up to 4,199, which is what the real-path steps use.
+    reaches ids up to 4,199, which is what the real-path steps use. It checks host
+    compilation only and reaches the first unrepresentable range, not the aliasing one.
 
 ## Review log
 
@@ -801,3 +864,20 @@ change. None was rebutted.
 | 9 | Claude Low: the "not conversions" list must include the unshifted identity uses, or the grep rule be narrowed | **confirmed**, each line read | both: a second "not conversions" paragraph with those lines (`inst_construct.rs` is `:247`), and the PR-description rule narrowed to the key field |
 | 10 | Nits: M9 goes red at `0x1000`; the "Today" column; optionally re-export from `pub mod stamp`; the site 7 limit line | **confirmed** | M9 and "Today" restated; re-export moved into `pub mod stamp`; the snapshot-flow line says the packed-entry check is what covers site 7 |
 | - | Disk: 19 GB free now | measured | "Disk" paragraph rewritten: both fit; order kept; threshold given |
+
+### Round 2 — plan at `1baaa7b` — Claude: APPROVED with nits; Codex, Astra: CHANGES REQUIRED
+
+All three accept the production design; every finding is about verification. Each was
+checked against `bf5cae7`. None was rebutted. The one production effect is item 9 (one word).
+
+| # | Finding | Checked | Disposition |
+|---|---|---|---|
+| 1 | All, Medium: the M16/M17 packed-entry check must read guest-memory addresses, not file bytes; "the pair matches one script" plus counts would accept swapped keys | **confirmed**: `snapshot_memory` re-segments at zero runs and merges gaps of at most 4 bytes (`image.rs:87-140`, `MIN_ACTIVE_SEGMENT_OVERHEAD`), so a zeroed key half moves later file offsets; and the old join was by value | scratch only: a one-line `K-ENTRY` print (script, index, address; not the word) in every host tool built for the check; a verifier that decodes active segments onto zeroed memory and checks **both halves at every expected entry**, joined by script id to the facts; counts and addresses kept as secondary checks; the same method for base against branch (step 6, with `T_base` built before Task 1) |
+| 2 | Astra Medium, Codex Low: M1 and M15 pass criteria | **confirmed** by computing `(k << 18) mod 2^31` over the range: zero only at `0x2000`, `0x4000`, `0x6000` | M1 and M11 state the killing samples (`0x1000`, `0x2001`, `0x4001`) and the every-`k` count (28,669 of 28,672); M15a and M15b name their one failing test and assertion with values; the site 4 mutant is M15c in 2.4 |
+| 3 | Low: validate a mutant's output before crediting a section-10 difference | accepted (the walker checks framing only) | `wasmtime compile` must exit 0, controls (iii) and (iv) |
+| 4 | Low: control (i) must be two independent base compiles of one snapshot | accepted (the tool is built with `parallel`) | restated |
+| 5 | Wording: the change starts at layout id 4,095 / early key 4,096; the guard first aliases a keyless word at `k = 0x2000` and a live key at `k = 0x2001` | **confirmed** | goal, emitted-code section, delta 3 |
+| 6 | The grep also hits comments (`wasm/mod.rs:1264`, `translate.rs:1451`) | **confirmed** | comment hits are named and excluded |
+| 7 | The step-3 join was by key and funcref index, not by script | **confirmed** | superseded by item 1: the join is now by script id, and the plan says so |
+| 8 | Generated-input acceptance: a successful nonempty dump, a positive representable count, zero unrepresentable; the base's 105 as the selector's positive control; `--stats` explicit; host compilation only, first unrepresentable range only | accepted | step 2 and the paragraph before the steps |
+| 9 | Optional: `pub use mir::abi::EARLY_KEY_MAX` has no external user after site 7 | **confirmed** (outside `compiler/`, only `main.rs:689` names it, and site 7 removes that); agreed | becomes a private `use` (`wasm/mod.rs:1275-1280` still need the name) |
