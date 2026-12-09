@@ -4,8 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-t` (branch `pr-t`).
 
-Revision 3 (after plan review rounds 1 and 2, all three reviewers CHANGES REQUIRED both
-times; see the review log at the end).
+Revision 4 (after plan review rounds 1 to 3, all three reviewers CHANGES REQUIRED each
+time; see the review log at the end).
 
 **Goal:** The instruments PR 1a and 1b need to prove their claims, each shown able to fail,
 and no change of behaviour for any program:
@@ -108,10 +108,10 @@ re-measures every predicted output.
 |---|---|---|
 | Which target has the hooks | the `if(NIGHT_TEST_HOOKS)` block in the `js-inproc` section of `CMakeLists.txt`, plus the configure-time refusal next to the option | `nightshell.cpp` only tests the macro; no other file defines it |
 | What the hooks are, and when a shell has them | the `#ifdef NIGHT_TEST_HOOKS` blocks of `shell/nightshell.cpp`; `DefineGlobals` decides (not while making a snapshot) | tests call them; the runner only asks whether they exist |
-| What `nightTestStamp` accepts | `NightTestStamp` in `shell/nightshell.cpp` (the trust boundary: script to compiled-code helpers) | the helpers stay as they are; the runtime, which owns the table, hands out an installed row (`NightInstalledLayoutRow`); "is a prefix" is `LayoutRowIsPrefix`, its existing owner |
+| What `nightTestStamp` accepts | `NightTestStamp` in `shell/nightshell.cpp` (the trust boundary: script to compiled-code helpers) | the helpers stay as they are; the runtime, which owns the table, hands out an installed row (`NightInstalledLayoutRow`); "is a prefix" is `LayoutRowIsPrefix`, its existing owner, and "proper and nonempty" is the compiler's rule for a delegate's prefixes (`wasm/mod.rs:1307-1316`), applied to the hook's input |
 | Which lane a night-test run is in | `scripts/run-night-tests.sh` (it already owns the lane: `NIGHT_INPROCESS_OFF`), which exports `NIGHT_TEST_LANE` once | `nightTestLane()` validates and cross-checks; a test asks `nightTestLane()` and nothing else |
 | "The shell has hooks" before the suite | the one probe in `scripts/run-night-tests.sh` | `ci-suite.sh` and the tier steps call the runner and inherit it |
-| Which night tests need the lane marker | the test itself, by the directive `// \|night-test\| lane-marker=required`; `scripts/run-night-tests.sh` owns the directive syntax and fails a test that names `nightTestLane` without it | the corpus loop of `scripts/run-aot-differential.sh` leaves declared tests out |
+| Which night tests need the lane marker | the test itself, by the directive `// \|night-test\| lane-marker=required`. `scripts/night-test-directives.sh` is the one reading of a test's directives (the leading block, CR removed); `scripts/run-night-tests.sh` owns what each means and fails a test that names `nightTestLane` without this one | the corpus loop of `scripts/run-aot-differential.sh` asks the same reader and leaves declared tests out |
 | The text of a restamp entry | `print.rs` (writer) and `parse.rs::restamp_entry` (reader), tied by the round-trip test | |
 | Census verdict | `tools/census-check.py` | tests pass it one output and options |
 | Facts-diff verdict | `tools/diff-facts.py --fail-on-diff` | 1b's gate script calls it |
@@ -124,7 +124,7 @@ re-measures every predicted output.
 | `compiler/src/mir/tests/mod.rs`, `tests/jit-test/night/mir-stamps.js` (one directive line) | 1 | test |
 | `CMakeLists.txt`, `shell/nightshell.cpp`, `runtime/Night.h`, `runtime/NightRuntime.cpp` | 2 | production |
 | `scripts/tests/test_cmake_dist.py` (extended), `scripts/tests/test_no_test_hooks.py` (new) | 2 | test |
-| `scripts/run-night-tests.sh`, `scripts/run-aot-differential.sh` | 3 | tooling |
+| `scripts/run-night-tests.sh`, `scripts/run-aot-differential.sh`, `scripts/night-test-directives.sh` (new) | 3 | tooling |
 | `scripts/tests/test_run_night_tests.py` (extended), `scripts/tests/test_run_aot_differential.py` (new), `tests/jit-test/night/test-hooks.js` (new) | 3 | test |
 | `AGENTS.md`, `README.md`, `.github/workflows/engine-release.yml` (configure line), `scripts/check-engine-release.sh` | 3 | docs, CI |
 | `tools/census-check.py` (new) | 4 | tooling |
@@ -161,7 +161,9 @@ and the parser accepts the index alone.
   the plan takes the simpler: the round-trip guarantee is narrowed to modules with at most
   65,536 restamp entries. A module with more still prints (the printer is total); its dump
   does not parse back, with the error naming the entry. Both sides of the boundary are
-  tested (index 65,535 round-trips into a table of 65,536; index 65,536 is refused). A real
+  tested as a boundary of the parser (index 65,535 parses into a table of 65,536; index
+  65,536 is refused); that entry is not printed and read back, which the round-trip test
+  does for small indices. A real
   module is far below it: one entry per restamp site, and the
   layout table itself holds fewer than 32,767 rows.
 - Which indices have been given is kept in the parser (`restamps_given`), not read off the
@@ -175,7 +177,7 @@ and the parser accepts the index alone.
 ````diff
 --- a/compiler/src/mir/tests/mod.rs
 +++ b/compiler/src/mir/tests/mod.rs
-@@ -102,6 +102,133 @@ fn parse_errors() {
+@@ -102,6 +102,135 @@ fn parse_errors() {
      }
  }
  
@@ -292,7 +294,9 @@ and the parser accepts the index alone.
 +        }
 +    }
 +    assert!(failures.is_empty(), "{}", failures.join("\n"));
-+    // The limit is on entries; an index alone allocates nothing.
++    // The limit is on entries; an index alone allocates nothing. The last
++    // index below it parses (a boundary of the parser only: this entry is
++    // not printed and read back).
 +    assert!(parse_ok(&restamp_src("  restamp v1 4294967295\n"))
 +        .restamps
 +        .is_empty());
@@ -522,22 +526,35 @@ tests (AOT lane; the directive is not evaluated in the interpreter lane,
   | `layoutId` | below `0xFFFF`, and an **installed** row (`NightInstalledLayoutRow(cx, id)` is not null) |
   | `nFields` | **equal** to that row's field count |
   | `keepBits` | a subset of `SLOTS \| TYPES \| RANGES \| CLOSED` (`0x400B0000`): not the sentinel, not the early-key bits, not the low half |
-  | each prefix | 0, or at most `0xFFFF` with `prefix - 1` an installed row that **is a prefix of the target row** (`LayoutRowIsPrefix`) |
+  | each prefix | 0, or at most `0xFFFF` with `prefix - 1` an installed row that is a **proper, nonempty prefix** of the target row: not empty, shorter than the target, and `LayoutRowIsPrefix` |
 
   In the interpreter lane no layout is installed, so every call is refused.
 
-  `LayoutRowIsPrefix` is not strict: the target row itself and an empty row pass it, while
-  compiled code lists only proper nonempty prefixes. The hook uses the runtime's one
-  definition of "prefix" as it is and adds no second one; what such a call does is the
-  helper's decision.
+  The prefix rule is the compiler's own (round 3, medium 1): it lists as a delegate's
+  prefixes the rows that are nonempty, shorter than the target and equal to its start
+  (`wasm/mod.rs:1307-1316`), and the hook accepts exactly those. `LayoutRowIsPrefix` alone
+  is not strict, and the two cases it lets through are not harmless: an installed empty row
+  (the table parser accepts `nfields = 0`, `NightLayoutTable.h:327-330`) would let an object
+  advance to any row its slots cover, and an equal row under another id would let a stamped
+  object move to an unrelated row and keep `TYPES`.
 
-  **What this does not check** (named here, in the hook's comment and in delta 13): that the
-  row is the row of the object's class. The helpers themselves decide that from the word: a
-  constructing word with an early key takes only that key's row or a row it is a prefix
-  of; a stamped word advances only through a listed prefix. The gap is an object under the
-  sentinel with **no early key** (key 0): it takes any installed row of its own size. The
-  hook cannot know the intended class. This is contained, not validated: the hooks exist
-  only in the test lane's shell (spec `:786-794`, the round-7 decision).
+  **What is not checked, in the hook or in the helpers** (named here, in the hook's comment
+  and in delta 13): the receiver's property names. The helpers test the receiver's word (the
+  early key under the sentinel, or the stamped id against the listed prefixes) and that its
+  slots cover the row; `NightSlotsCovered` is satisfied by a span at least as large as the
+  row, not only an equal one (`NightRuntime.cpp:7699-7702`). So two things stay possible
+  for a script:
+
+  - an object under the sentinel with **no early key** (key 0) takes any installed row its
+    slots cover (both forms; `NightRuntime.cpp:5649-5655`, `:5688-5696`);
+  - an object that really is stamped with prefix row X is restamped to a row that extends
+    X whatever the property it added is called.
+
+  Both are covered by containment, not by a check: the hooks exist only in the test lane's
+  shell (spec `:786-794`, the round-7 decision). Receiver validation was considered and is
+  not added: it would walk the receiver's shape and map each property key to the row's
+  atom ids, which needs the runtime's atom table behind a second accessor, some 25 to 30
+  lines of production code for a test-only entry point.
 - `const std::vector<uint32_t>* js::night::NightInstalledLayoutRow(JSContext*, uint32_t
   layoutId)` (`runtime/Night.h`, defined in `runtime/NightRuntime.cpp` next to `RtLayouts`):
   the installed row (its field atoms in slot order), null when the tier is not active or
@@ -859,7 +876,7 @@ Red, feature absent:
  #include "shell/jsoptparse.h"
  #include "shell/jsshell.h"
  #include "vm/JSContext.h"
-@@ -113,7 +118,119 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
+@@ -113,7 +118,125 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
    return true;
  }
  
@@ -899,12 +916,16 @@ Red, feature absent:
 +// none), the restamp helper. The helpers trust their callers (compiled
 +// code), so a script may pass only what compiled code passes: integers in
 +// range, `layoutId` an installed row and `nFields` its field count, each
-+// prefix an installed row that is a prefix of it, and only bits a stamp may
++// prefix an installed row that is a proper nonempty prefix of it (the
++// compiler's rule for a delegate's prefixes), and only bits a stamp may
 +// keep. A refused call throws and changes nothing. An accepted one is still
-+// the helper's decision: read the word. What this does not check is that
-+// the row is the object's class's: an object under the sentinel with no
-+// early key takes any installed row of its size. That is why the hooks
-+// exist in the test lane's shell only.
++// the helper's decision: read the word.
++// Not checked, here or in the helpers: the object's property names. The
++// helpers test the word and that the object's slots cover the row. So an
++// object under the sentinel with no early key takes any installed row its
++// slots cover, and an object stamped with a prefix row takes a row that
++// extends it whatever the properties it added are called. That is why the
++// hooks exist in the test lane's shell only.
 +static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
 +  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 +  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordTypes |
@@ -921,11 +942,13 @@ Red, feature absent:
 +    const std::vector<uint32_t>* p =
 +        a[i] && a[i] <= 0xFFFF ? night::NightInstalledLayoutRow(cx, a[i] - 1) : nullptr;
 +    ok = a[i] == 0 ||
-+         (p && js::night::LayoutRowIsPrefix(p->data(), p->size(), row->data(), row->size()));
++         (p && !p->empty() && p->size() < row->size() &&
++          js::night::LayoutRowIsPrefix(p->data(), p->size(), row->data(), row->size()));
 +  }
 +  if (!ok) {
 +    JS_ReportErrorASCII(cx, "nightTestStamp: (obj, layoutId, nFields, keepBits[, 4 prefixes]): "
-+                            "integers, an installed layout and its field count, prefixes of it, keepable bits");
++                            "integers, an installed layout and its field count, proper prefixes of it, "
++                            "keepable bits");
 +    return false;
 +  }
 +  uint64_t bits = args[0].asRawBits();
@@ -1022,15 +1045,19 @@ baseline` and in the interpreter lane):
 | H2 | a missing marker means "interpreter" | the same test (`marker=None`) | `AssertionError: 0 == 0 : interpreter` |
 | H6 | only "compiled but not active" is checked | the same test (AOT run marked `interpreter`) | `AssertionError: 0 == 0 : interpreter` |
 | H3 | `nightClassWord` returns 0 | fixture, AOT lane and baseline | `Error: nightTestStamp: (obj, layoutId, ...)` (the row read from the word is no row) |
-| H4 | the eight-argument form calls the stamp helper | fixture, AOT and baseline | `test-hooks.js:98` `got 196610, expected 131073` |
-| H5 | the four-argument form calls nothing | fixture, **baseline only** (under MIR the word is already published and the stamp changes nothing) | `:85` `got 2148401159, expected 131075` |
-| H8 | **no range check**: arguments converted with wrapping, no integer test | fixture, AOT and baseline | `:57` `got false, expected true: [null,2,131072,2,0,0,0]` (the `NaN` target was accepted) |
-| H9 | a `layoutId` that is not installed is accepted | fixture, **interpreter lane** | `:57` `... [60000,2,131072,0,0,0,0]` (in the AOT lane the mutant compares against a null row and happens to refuse) |
-| H10 | `nFields` not compared with the row | fixture, AOT and baseline | `:57` `... [0,1,131072,2,0,0,0]` |
-| H14 | a short `nFields` accepted (revision 2's rule: at most the row's) | fixture, AOT and baseline | `:57` `... [0,1,131072,2,0,0,0]` |
-| H11 | keep bits not limited | fixture, AOT and baseline | `:57` `... [0,2,393216,2,0,0,0]` (`SLOTS \| 0x40000`) |
-| H12 | prefixes not checked at all | fixture, AOT and baseline | `:57` `... [0,2,131072,60001,0,0,0]` |
-| H15 | a prefix need only be installed (revision 2's rule) | fixture, AOT and baseline | `:57` `... [0,2,131072,3,0,0,0]` (`P`'s row, which is no prefix of `B`'s) |
+| H4 | the eight-argument form calls the stamp helper | fixture, AOT and baseline | `test-hooks.js:103` `got 196611, expected 131073` |
+| H5 | the four-argument form calls nothing | fixture, **baseline only** (under MIR the word is already published and the stamp changes nothing) | `:90` `got 2148663303, expected 131076` |
+| H8 | **no range check**: arguments converted with wrapping, no integer test | fixture, AOT and baseline | `:58` `got false, expected true: [null,2,131072,3,0,0,0]` (the `NaN` target was accepted) |
+| H9 | a `layoutId` that is not installed is accepted | fixture, **interpreter lane** | `:58` `... [60000,2,131072,0,0,0,0]`. In the AOT lane and baseline the fixture passes on this mutant, which proves nothing: there the mutant reads through a null row, undefined behaviour in the mutant, not a refusal |
+| H10 | `nFields` not compared with the row | fixture, AOT and baseline | `:58` `... [0,1,131072,3,0,0,0]` |
+| H14 | a short `nFields` accepted (revision 2's rule: at most the row's) | fixture, AOT and baseline | `:58` `... [0,1,131072,3,0,0,0]` |
+| H11 | keep bits not limited | fixture, AOT and baseline | `:58` `... [0,2,393216,3,0,0,0]` (`SLOTS \| 0x40000`) |
+| H12 | prefixes not checked at all | fixture, AOT and baseline | `:58` `... [0,2,131072,60001,0,0,0]` |
+| H15 | a prefix need only be installed (revision 2's rule) | fixture, AOT and baseline | `:58` `... [0,2,131072,4,0,0,0]` (`P`'s row, which is no prefix of `B`'s) |
+| H19 | a prefix need not be proper (revision 3's rule: `LayoutRowIsPrefix` alone) | fixture, AOT and baseline | `:58` `... [0,2,131072,1,0,0,0]` (`B`'s own row) |
+| H16 | only the target row itself is also accepted as its prefix | fixture, AOT and baseline | `:58` `... [0,2,131072,1,0,0,0]` |
+| H17 | only an equal row under another id is also accepted | fixture, AOT and baseline | `:58` `... [2,1,131072,2,0,0,0]` (`A2`'s row as a prefix of `A`'s) |
+| H18 | an empty row accepted as a prefix (`!p->empty()` removed) | **nothing: not reachable from JavaScript** | no script can name an installed empty row: a class without fields gets no layout (measured, and asserted by the fixture). The clause is the compiler's rule and guards against a table that has such a row |
 | H13 | the two 16-bit bounds removed (`layoutId < 0xFFFF`, prefix `<= 0xFFFF`), the installed-row checks kept | **nothing: equivalent by construction** | the table parser refuses a table of `0x7FFF` rows or more (`runtime/NightLayoutTable.h:258`, `:308-310`), so every value the bounds refuse is also "not installed". The bounds are kept as the word's width (16 bits for the id). Measured as surviving on revision 2's hook; not run again |
 
 On A and A2 the image's *behaviour* subtests pass and its *bytes* subtests fail: the
@@ -1038,13 +1065,15 @@ snapshot guard already keeps the globals out of a shell that is wizening, so on 
 byte scan is the observation that catches a leak into `js`, and it is shown doing so alone.
 On A3 it is the other way round, for the `js-inproc` image (whose bytes are not scanned).
 
-Every mutant but H13 is killed; H13 cannot be. Each row of the acceptance table has its
-mutant: integers H8, `layoutId` H9, `nFields` H10 and H14, keep bits H11, prefixes H12 and
-H15.
+Every mutant but H13 and H18 is killed; those two cannot be, for the reasons in their rows.
+Each row of the acceptance table has its mutant: integers H8, `layoutId` H9, `nFields` H10
+and H14, keep bits H11, prefixes H12, H15, H16, H17 and H19. H3 to H19 except H13 were run on
+revision 4's hook and fixture; A, A2, A3, H1, H2 and H6 on revision 3's, and the code they
+change is the same in revision 4.
 
 A2 is mandatory at execution: it is the control for the source guards, which
 `test_cmake_dist.py` cannot see. H1, H2 and H6 are killed by the lane-marker test of this
-task; H3 to H15 by Task 3's fixture, so run those after Task 3.
+task; H3 to H19 by Task 3's fixture, so run those after Task 3.
 
 **Artifacts that carry the hooked shell.** Hosted CI packs `build/bin` (with `js-inproc`)
 into the jit-test and jstests shard inputs (`engine-release.yml:200-247`). After this PR
@@ -1076,14 +1105,21 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
   spelling of the call, also in a comment) without it:
   `FAIL <file>: it names nightTestLane without the directive lane-marker=required`.
   So a missing directive cannot pass.
+- **One reading of the directives** (round 3, medium 3). New `scripts/night-test-directives.sh
+  FILE` prints a test's directives: its leading `// |night-test|` lines up to the first
+  other line, with a CR line end removed (what the runner's loop did inline). The runner
+  reads them from it and the smoke asks it too, so a CRLF test and a directive further down
+  the file mean the same in both: the first is declared, the second is not a directive.
 - `scripts/run-aot-differential.sh smoke` leaves out every night test that has that
-  directive line and prints one line per file,
+  directive and prints one line per file,
   `run-aot-differential: not compared, it needs the night-test lane marker: <path>` (round
   1, M3). Without that, such a test throws the same error in both lanes and is recorded as
   `same`: coverage that is not there. The fixture stays mandatory where it means something:
   every `scripts/run-night-tests.sh` run executes it (the file is in no
   `tests/night-tests-excludes-*.txt`), in the interpreter lane, the default MIR lane,
-  `--pipeline baseline` and `--pipeline mir --mir-stress 3`.
+  `--pipeline baseline` and `--pipeline mir --mir-stress 3`. A file that declares the
+  directive and never calls `nightTestLane` is left out of the smoke as well, with its line
+  printed: harmless and visible.
 
 **Red commit** (`test: the night-test runner marks the lane and needs the test hooks`):
 
@@ -1105,7 +1141,17 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
  class NightTestHarnessTests(unittest.TestCase):
      def setUp(self):
          self.directory = tempfile.TemporaryDirectory()
-@@ -22,7 +27,7 @@ class NightTestHarnessTests(unittest.TestCase):
+@@ -14,15 +19,13 @@ class NightTestHarnessTests(unittest.TestCase):
+         self.root = Path(self.directory.name)
+         (self.root / "scripts").mkdir()
+         (self.root / "tests/jit-test").mkdir(parents=True)
+-        shutil.copyfile(
+-            Path(__file__).resolve().parents[1] / "run-night-tests.sh",
+-            self.root / "scripts/run-night-tests.sh",
+-        )
++        for script in ("run-night-tests.sh", "night-test-directives.sh"):
++            shutil.copy(Path(__file__).resolve().parents[1] / script, self.root / "scripts" / script)
+ 
      def shell(self):
          wrapper = self.root / "build/bin/inproc-shell.sh"
          wrapper.parent.mkdir(parents=True, exist_ok=True)
@@ -1114,7 +1160,7 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
          wrapper.chmod(0o755)
  
      def run_harness(self):
-@@ -86,7 +91,7 @@ class NightTestHarnessTests(unittest.TestCase):
+@@ -86,7 +89,7 @@ class NightTestHarnessTests(unittest.TestCase):
          wrapper = self.root / "build/bin/inproc-shell.sh"
          wrapper.parent.mkdir(parents=True, exist_ok=True)
          wrapper.write_text(
@@ -1123,7 +1169,7 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
              '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && printf \'%s\\n\' "$NIGHT_DUMP"\n'
              'exit 0\n')
          wrapper.chmod(0o755)
-@@ -135,13 +140,81 @@ class NightTestHarnessTests(unittest.TestCase):
+@@ -135,13 +138,83 @@ class NightTestHarnessTests(unittest.TestCase):
          self.directive_shell("func @s1 {}")
          wrapper = self.root / "build/bin/inproc-shell.sh"
          wrapper.write_text(
@@ -1184,6 +1230,8 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
 +                self.assertEqual(self.log.read_text().splitlines(), ["probe lane=aot off=1"])
 +                ok = self.run_directives(declared + body)
 +                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
++        crlf = self.run_directives("// |night-test| lane-marker=required\r\nnightTestLane();\r\n")
++        self.assertEqual(crlf.returncode, 0, crlf.stdout + crlf.stderr)
 +        # The directive has one value, and counts only among the leading lines.
 +        self.assertEqual(self.run_directives("// |night-test| lane-marker=maybe\n").returncode, 2)
 +        self.assertEqual(self.run_directives("var x;\n" + declared + "nightTestLane();\n").returncode, 1)
@@ -1234,7 +1282,8 @@ class SmokeCorpusTests(unittest.TestCase):
             root = Path(tmp)
             for d in ("scripts", "build/bin", "tests/differential/corpus", "tests/jit-test/night"):
                 (root / d).mkdir(parents=True)
-            shutil.copyfile(REPO / "scripts/run-aot-differential.sh", root / "scripts/run-aot-differential.sh")
+            for script in ("run-aot-differential.sh", "night-test-directives.sh"):
+                shutil.copy(REPO / "scripts" / script, root / "scripts" / script)
             # The comparison itself is replaced: it lists the files it is given.
             (root / "scripts/aot-differential.py").write_text(
                 "import sys\nif sys.argv[1] == 'files':\n    print('\\n'.join(['compared:'] + sys.argv[3:]))\n")
@@ -1246,18 +1295,25 @@ class SmokeCorpusTests(unittest.TestCase):
             (night / "plain.js").write_text("assertEq(1, 1);\n")
             (night / "probe.js").write_text(
                 "// |night-test| setpref=a.b=true\n// |night-test| lane-marker=required\nnightTestLane ();\n")
-            # The declaration decides, not how the file spells anything.
-            (night / "words.js").write_text("// nightTestLane() and lane-marker=required, in prose\n")
+            # The directive is read as the runner reads it: a CR line end is
+            # not part of it,
+            (night / "crlf.js").write_text("// |night-test| lane-marker=required\r\nnightTestLane();\r\n")
+            # and it counts only in the leading block, as a whole line.
+            (night / "late.js").write_text("var x;\n// |night-test| lane-marker=required\n")
+            (night / "words.js").write_text(
+                "// |night-test| setpref=note=// |night-test| lane-marker=required\n"
+                "// nightTestLane() and // |night-test| lane-marker=required, in prose\n")
             run = subprocess.run(["bash", root / "scripts/run-aot-differential.sh", "smoke", root / "build"],
                                  capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             lines = run.stdout.splitlines()
             self.assertEqual([l for l in lines if l.startswith("run-aot-differential: not compared")],
-                             ["run-aot-differential: not compared, it needs the night-test lane marker: night/probe.js"])
+                             ["run-aot-differential: not compared, it needs the night-test lane marker: night/" + n
+                              for n in ("crlf.js", "probe.js")])
             compared = lines[lines.index("compared:") + 1:]
             compared = [l for l in compared if l.startswith(str(root))]
-            self.assertEqual(compared, [str(root / "tests/differential/corpus"), str(night / "plain.js"),
-                                        str(night / "words.js")])
+            self.assertEqual(compared, [str(root / "tests/differential/corpus"), str(night / "late.js"),
+                                        str(night / "plain.js"), str(night / "words.js")])
 
     def test_the_checked_in_probe_fixture_is_one(self):
         lines = (REPO / "tests/jit-test/night/test-hooks.js").read_text().splitlines()
@@ -1288,10 +1344,16 @@ if __name__ == "__main__":
 4. new `tests/jit-test/night/test-hooks.js`. Every stamp uses what compiled code would pass
    (round 2, M1): the constructor's own row with its field count, after the last field; and
    for the restamp a real prefix pair, `A`'s row `[a]` and `B`'s row `[a, b]`, on an `A`
-   that was given `b` (the add keeps its stamp: measured `0x30002` before and after).
+   that was given `b` (the add keeps its stamp: measured `0x30003` before and after).
    Every refusal is that accepted restamp with one argument changed, and asserts the
-   exception **and** the unchanged word; among them a short and a long `nFields` and an
-   installed row that is not a prefix (`P`'s). The stamp form's success depends on the
+   exception **and** the unchanged word; among them a short and a long `nFields`, an
+   installed row that is not a prefix (`P`'s), `B`'s own row as its own prefix, and, with
+   `A`'s row as the target, the equal row of a second class `A2` (measured: `A` and `A2`
+   get different ids for the same field list: words `0x30003` and `0xb0002`). There is no
+   empty-row refusal: a class without fields gets no layout (measured: its instances' word
+   is 0 in both pipelines, and the fixture asserts it), so a script has no installed empty
+   row to name; the `!p->empty()` clause stands as the compiler's rule and its mutant (H18)
+   cannot be killed from JavaScript. The stamp form's success depends on the
    tier, and the fixture asserts each case: where the constructor still holds the sentinel
    after its last field (the baseline pipeline, measured `0x80120007`) the own row is
    stamped; where the row was already published at the last field (MIR) the helper leaves
@@ -1335,10 +1397,11 @@ class P {
   }
 }
 class A { constructor(a) { this.a = a; } }
+class A2 { constructor(a) { this.a = a; } }
 class B { constructor(a, b) { this.a = a; this.b = b; } }
-var p, q, bare, r;
-for (var i = 0; i < 300; i++) { p = new P(i, false); bare = q; q = new A(i); r = new B(i, i); }
-const wp = nightClassWord(p), wr = nightClassWord(r);
+var p, q, bare, r, s;
+for (var i = 0; i < 300; i++) { p = new P(i, false); bare = q; q = new A(i); r = new B(i, i); s = new A2(i); }
+const wp = nightClassWord(p), wr = nightClassWord(r), ws = nightClassWord(s);
 rowA = id(nightClassWord(q)) - 1;
 rowP = id(wp) - 1;
 const rowB = id(wr) - 1;
@@ -1364,8 +1427,11 @@ for (var bad of [-1, NaN, 1.5, 2 ** 32 + Math.max(rowB, 0), 0xffff, 60000, "1", 
 // Not the row's field count: short, long, wrapped.
 for (var bad of [-1, 1.5, 1, 3, 17, 2 ** 32 + 2]) refused(q, ...change(1, bad));
 for (var bad of [-1, SLOTS + 0.5, SLOTS | SENTINEL, SLOTS | 0x40000, SLOTS | 1, 2 ** 32 + SLOTS]) refused(q, ...change(2, bad));
-// Not a row, or (P's) not a prefix of the target row.
-for (var bad of [-1, 1.5, 60001, 0x10000, 2 ** 32 + id(wq), id(wp)]) refused(q, ...change(3, bad));
+// Not a row, or not a proper prefix of the target row: P's row, and B's own.
+for (var bad of [-1, 1.5, 60001, 0x10000, 2 ** 32 + id(wq), id(wp), id(wr)]) refused(q, ...change(3, bad));
+// A2's row has A's fields under another id: equal, so not a proper prefix.
+refused(q, rowA, 1, SLOTS, id(ws), 0, 0, 0);
+// (No empty row to try: a class without fields gets no layout.)
 refused(q, rowB);
 refused(q, rowB, 2, SLOTS, 0);
 refused(1, rowB, 2, SLOTS);
@@ -1374,9 +1440,10 @@ try { nightClassWord(1); } catch (e) { threw = true; }
 assertEq(threw, true);
 
 if (aot) {
-  // Finished instances: a stamped id and SLOTS; three classes, three ids.
-  for (var w of [wp, wq, wr]) assertEq(!constructing(w) && id(w) !== 0 && (w & SLOTS) !== 0, true);
-  assertEq(new Set([id(wp), id(wq), id(wr)]).size, 3);
+  // Finished instances: a stamped id and SLOTS; four classes, four ids.
+  for (var w of [wp, wq, wr, ws]) assertEq(!constructing(w) && id(w) !== 0 && (w & SLOTS) !== 0, true);
+  assertEq(new Set([id(wp), id(wq), id(wr), id(ws)]).size, 4);
+  assertEq(nightClassWord(new (class { constructor() {} })()), 0);
   // The stamp helper in the constructor: never the foreign row; its own row
   // exactly when the word was still constructing.
   assertEq(foreign, last);
@@ -1399,7 +1466,7 @@ if (aot) {
   assertEq(nightClassWord(q), id(wr) | SLOTS);
   assertEq(q.a + q.b, 304);
 } else {
-  for (var v of [last, foreign, own, wp, wq, wr]) assertEq(v, 0);
+  for (var v of [last, foreign, own, wp, wq, wr, ws]) assertEq(v, 0);
   refused(q, ...good);
 }
 ````
@@ -1418,7 +1485,8 @@ Red, feature absent (measured unless marked):
   'NoneType' object is not subscriptable` (the runner has no `hooks='...'` line yet; derived).
 - `python3 -m unittest scripts/tests/test_run_aot_differential.py`: 1 failure, `Lists differ:
   [] != ['run-aot-differential: not compared, it needs the night-test lane marker:
-  night/probe.js']` (measured as control X1 below, which is the same state);
+  night/crlf.js', '... night/probe.js']` (measured as control X1 below, which is the same
+  state);
   `test_the_checked_in_probe_fixture_is_one` passes once the fixture is committed.
 - `scripts/run-night-tests.sh "$B"` on Task 2's ON build: exit 2 in both lanes with `unknown
   night-test directive in tests/jit-test/night/test-hooks.js: // |night-test|
@@ -1427,6 +1495,19 @@ Red, feature absent (measured unless marked):
   and exits 3, measured).
 
 **Green commit** (`feat: run-night-tests.sh marks the lane and requires the test hooks; the smoke leaves lane-marker tests out`):
+
+new `scripts/night-test-directives.sh` (executable):
+
+````bash
+#!/usr/bin/env bash
+# usage: night-test-directives.sh TEST.js
+#
+# The directives of a night test: its leading `// |night-test| key=value`
+# lines, up to the first other line, with a CR line end removed. The one
+# reading of them, for scripts/run-night-tests.sh (which owns what each
+# directive means) and scripts/run-aot-differential.sh.
+awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
+````
 
 ````diff
 --- a/scripts/run-night-tests.sh
@@ -1453,7 +1534,7 @@ Red, feature absent (measured unless marked):
  fail=0
  pass=0
  skipped=0
-@@ -48,6 +63,10 @@ while IFS= read -r -d '' t; do
+@@ -48,19 +63,27 @@ while IFS= read -r -d '' t; do
    # the file when the AOT lane's --dump-mir output (the default pipeline, not
    # the lane's NIGHT_OPTIONS) lacks or contains TEXT. A dump with no function
    # in it fails too, so an empty dump cannot satisfy mir-lacks.
@@ -1464,15 +1545,19 @@ Red, feature absent (measured unless marked):
    args=()
    lacks=()
    has=()
-@@ -57,10 +76,16 @@ while IFS= read -r -d '' t; do
+   while IFS= read -r line; do
+-    line=${line%$'\r'}
+     case $line in
        "// |night-test| mir-has="*) has+=("${line#*mir-has=}") ;;
        "// |night-test| setpref="*) args+=("--setpref=${line#*setpref=}") ;;
        "// |night-test| mir-lacks="*) lacks+=("${line#*mir-lacks=}") ;;
+-      "// |night-test|"*) echo "unknown night-test directive in ${t#$here/}: $line" >&2; exit 2 ;;
+-      *) break ;;
 +      "// |night-test| lane-marker=required") marker=1 ;;
-       "// |night-test|"*) echo "unknown night-test directive in ${t#$here/}: $line" >&2; exit 2 ;;
-       *) break ;;
++      *) echo "unknown night-test directive in ${t#$here/}: $line" >&2; exit 2 ;;
      esac
-   done < "$t"
+-  done < "$t"
++  done < <("$here/scripts/night-test-directives.sh" "$t")
 +  if [ "$marker" = 0 ] && grep -q 'nightTestLane' "$t"; then
 +    echo "FAIL ${t#$here/}: it names nightTestLane without the directive lane-marker=required"
 +    fail=$((fail + 1))
@@ -1483,17 +1568,19 @@ Red, feature absent (measured unless marked):
      if [ "$((${#lacks[@]} + ${#has[@]}))" -gt 0 ] && [ "${NIGHT_INPROCESS_OFF:-0}" != 1 ]; then
 --- a/scripts/run-aot-differential.sh
 +++ b/scripts/run-aot-differential.sh
-@@ -74,6 +74,16 @@ if [ "$mode" = smoke ]; then
+@@ -74,6 +74,18 @@ if [ "$mode" = smoke ]; then
      for s in ${skips[@]+"${skips[@]}"}; do
        if [ "$s" = "$rel" ]; then skip=1; fi
      done
 +    # A test that declares it needs the night-test runner's lane marker
-+    # (`// |night-test| lane-marker=required`; nightTestLane() in
-+    # shell/nightshell.cpp) has no lane here: it would throw the same error
++    # (the directive `// |night-test| lane-marker=required`, read as the
++    # runner reads it; nightTestLane() in shell/nightshell.cpp) has no lane
++    # here: it would throw the same error
 +    # in both runs and compare equal. Left out, and said so;
 +    # scripts/run-night-tests.sh runs it in each lane and fails a test that
 +    # names nightTestLane without the directive.
-+    if [ "$skip" = 0 ] && grep -Fxq '// |night-test| lane-marker=required' "$t"; then
++    if [ "$skip" = 0 ] && "$here/scripts/night-test-directives.sh" "$t" |
++        grep -Fxq '// |night-test| lane-marker=required'; then
 +      echo "run-aot-differential: not compared, it needs the night-test lane marker: $rel"
 +      skip=1
 +    fi
@@ -1501,6 +1588,11 @@ Red, feature absent (measured unless marked):
    done < <(find "$here/tests/jit-test" -name '*.js' -type f -print0 | sort -z)
  fi
 ````
+
+The two test files copy the reader next to the script they run. That loop (`for script in
+(..., "night-test-directives.sh")` in `setUp` of `test_run_night_tests.py` and in the smoke
+test) is committed here, with the file it copies; in the red commit each keeps its single
+`copyfile`, so the red tests fail for the missing behaviour and not for a missing file.
 
 Measured green, on a build with the option ON and this branch's own Rust:
 
@@ -1517,8 +1609,8 @@ Measured green, on a build with the option ON and this branch's own Rust:
 What the fixture pins. Measured words (AOT lane): `P` after its last field, default
 pipeline `0xb0004` (the row is already published, so the own-row stamp leaves it alone);
 under `--pipeline baseline` `0x80120007` (still constructing, early key set; the own-row
-stamp gives the id with `SLOTS`, and the finished instance is `0xa0004`); an `A` instance `0x30002`, before and after it
-is given `b`; a `B` instance `0xb0001`; the restamped `A` `0x20001` (`B`'s id with `SLOTS`).
+stamp gives the id with `SLOTS`, `0x20004`, and the finished instance is `0xa0004`); an `A` instance `0x30003`, before and after it
+is given `b`; an `A2` instance `0xb0002`; a `B` instance `0xb0001`; the restamped `A` `0x20001` (`B`'s id with `SLOTS`).
 Interpreter: all 0. The fixture asserts relations, not these numbers, so it holds in all
 four configurations (delta 5). The four-argument form changes a word only under the baseline
 pipeline, so that run is where it is shown to do something (mutant H5); hosted CI runs it in
@@ -1537,10 +1629,15 @@ the engine workflow's tier step.
 | N7 | a test may name `nightTestLane` without the directive | `test_a_lane_marker_test_must_declare_it` | `0 != 1 : night tests: 1 passed, 0 failed` |
 | N8 | only the spelling `nightTestLane()` needs the directive | the same test | `0 != 1 : night tests: 1 passed, 0 failed` (the body `nightTestLane ();`) |
 | N9 | any `lane-marker=` value is the directive | the same test | `0 != 2` (`lane-marker=maybe` must be an unknown directive) |
-| X1 | the smoke has no exclusion | `test_a_lane_marker_test_is_left_out_and_named` | `[] != ['run-aot-differential: not compared, ...: night/probe.js']` |
-| X2 | excluded by spelling (revision 2's rule) | the same test | names `night/words.js` (prose that spells the call), want `night/probe.js` (declared, and calling it as `nightTestLane ()`) |
+| N10 | the runner reads the file itself and keeps the CR | the same test | `2 != 0 : unknown night-test directive in tests/jit-test/d.js: // \|night-test\| lane-marker=required` (the CRLF test) |
+| X1 | the smoke has no exclusion | `test_a_lane_marker_test_is_left_out_and_named` | `[] != ['run-aot-differential: not compared, ...']` |
+| X2 | excluded by spelling (revision 2's rule) | the same test | names `night/words.js`, want `night/crlf.js` and `night/probe.js` |
 | X3 | excluded without saying so | the same test | `[] != ['run-aot-differential: not compared, ...']` |
-| X4 | the directive matched anywhere in a line | the same test | two "not compared" lines, want one |
+| X4 | the smoke greps the whole file (revision 3's rule) | the same test | names `night/late.js` (a directive after code) and not `night/crlf.js` |
+| X5 | the directive matched within a line | the same test | a third "not compared" line, for `night/words.js` (a `setpref` directive whose value contains the whole string) |
+| X6 | the reader keeps the CR | both tests | smoke: `night/crlf.js` is compared; runner: `2 != 0 : unknown night-test directive` |
+| X7 | the reader does not stop at the first other line | both tests | smoke: `night/late.js` left out; runner: `0 != 1` (a late directive counted) |
+| X8 | the reader prints every line | both tests | runner: `unknown night-test directive in tests/jit-test/d.js: nightTestLane();` |
 
 The runner's real question is also run in the real shell with one hook deleted at a time
 (`test_the_runners_question_needs_every_hook`, added to Task 2's file in this task's red
@@ -2007,8 +2104,10 @@ usage: test-build-level.py BUILD_DIR
 scripts/tests/test_no_test_hooks.py and test_census_check.py skip what they
 cannot run (no NIGHT_TEST_BUILD; a build without NIGHT_TEST_HOOKS). On the
 build hosted CI makes nothing may be skipped, so this fails unless exactly
-EXPECTED tests ran, none was skipped and all passed: a suite that did not
-load, ran nothing or skipped is not a pass.
+EXPECTED tests ran, none was skipped and all passed (an expected failure
+is not a pass either): a suite that did not load, ran nothing or skipped is
+not a pass. EXPECTED is a written number on purpose: adding a test without
+changing it fails here.
 """
 
 import os
@@ -2027,9 +2126,11 @@ def main():
     os.environ["NIGHT_TEST_BUILD"] = sys.argv[1]
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(MODULES))
-    ok = result.wasSuccessful() and result.testsRun == EXPECTED and not result.skipped
+    # An expected failure is a test that did not pass: not a pass here.
+    failed = len(result.failures) + len(result.errors) + len(result.expectedFailures) + len(result.unexpectedSuccesses)
+    ok = failed == 0 and result.testsRun == EXPECTED and not result.skipped
     print(f"build-level tests: {'ok' if ok else 'FAILED'}: ran {result.testsRun} of {EXPECTED}, "
-          f"{len(result.skipped)} skipped, {len(result.failures) + len(result.errors)} failed")
+          f"{len(result.skipped)} skipped, {failed} failed")
     return 0 if ok else 1
 
 
@@ -2059,10 +2160,11 @@ description line that contains "skipped"). Measured, each on its last line:
 | OFF build (the skip control) | `build-level tests: FAILED: ran 16 of 16, 2 skipped, 0 failed` | 1 |
 | ON build, `EXPECTED` set to 17 (the count control: one test fewer than expected) | `build-level tests: FAILED: ran 16 of 17, 0 skipped, 0 failed` | 1 |
 | ON build, one module name misspelt (a suite that does not load) | `build-level tests: FAILED: ran 11 of 16, 0 skipped, 1 failed` | 1 |
+| ON build, one test marked `@unittest.expectedFailure` and made to fail (round 3: `wasSuccessful()` counts that as success) | `build-level tests: FAILED: ran 16 of 16, 0 skipped, 1 failed` | 1 |
 | no argument | the usage text | 2 |
 
-When a test is added to either file, `EXPECTED` changes in the same commit; forgetting it
-fails the step. In the PR, quote the hosted log's last line of this step. The step runs once
+`EXPECTED = 16` is a written number on purpose: when a test is added to either file it
+changes in the same commit, and forgetting it fails the step (it fails closed). In the PR, quote the hosted log's last line of this step. The step runs once
 per engine-workflow run: in `ci.yml`'s call (`lane: both`) and in the `jstests.yml` and
 `jstests-aot.yml` calls.
 
@@ -2364,7 +2466,8 @@ python3 scripts/test-build-level.py "$B" > "$L/hooks-on.log" 2>&1; echo "exit $?
 python3 scripts/test-build-level.py "$BOFF" > "$L/hooks-off.log" 2>&1; echo "exit $?"      # 1: two skips
 tail -n1 "$L/hooks-on.log" "$L/hooks-off.log"; grep 'skipped' "$L/hooks-off.log"
 scripts/check-engine-release.sh; echo "exit $?"
-bash -n scripts/run-night-tests.sh scripts/run-aot-differential.sh; echo "exit $?"
+bash -n scripts/run-night-tests.sh scripts/run-aot-differential.sh scripts/night-test-directives.sh; echo "exit $?"
+test -x scripts/night-test-directives.sh; echo "exit $?"
 ```
 
 Totals to read, not exit codes alone: discovery at base is `Ran 199` (here `failures=22,
@@ -2434,25 +2537,27 @@ Prototype, `git diff --numstat` against `0172c25` (lines added):
 
 | | Added | Without comments and blank lines |
 |---|---|---|
-| `shell/nightshell.cpp` | 117 | 82 |
+| `shell/nightshell.cpp` | 123 | 84 |
 | `compiler/src/mir/parse.rs`, `print.rs` | 52 + 15 (2 removed) | 42 + 11 |
 | `CMakeLists.txt` | 9 | 7 |
 | `runtime/Night.h`, `runtime/NightRuntime.cpp` | 7 + 11 | 2 + 10 |
-| **Production total** | **211** | **154** |
+| **Production total** | **217** | **156** |
 
 Against the spec's 60-85:
 
 | | vs 60 | vs 85 |
 |---|---|---|
-| 154 (code lines) | 2.6x | 1.8x |
-| 211 (all added lines) | 3.5x | 2.5x |
+| 156 (code lines) | 2.6x | 1.8x |
+| 217 (all added lines) | 3.6x | 2.6x |
 
 **This is past the 2x line of org.md "Proportion" on three of the four readings.** The user
 has seen revision 2's size and accepted it, asking that round 2's fixes add little. Planned
 (spec): 60-85. Revision 1: 153 added, about 120 code. Revision 2: 201 added, 152 code.
 Revision 3: 211 added, 154 code; round 2 cost 10 added lines, 2 of them code (M1: the
 relation checks replace the existence checks nearly line for line, and the accessor returns
-the row; the rest is the comment that names the residual). Where the growth over the spec
+the row; the rest is the comment that names the residual). Revision 4: 217 added, 156 code; round 3
+cost 6 added lines, 2 of them code (the strict prefix rule; the rest is the residual's
+comment and a split string). Where the growth over the spec
 is, in code lines:
 
 | Part | Code lines | Why |
@@ -2471,12 +2576,13 @@ Not counted by the spec (`:1266-1267`):
 
 | | Lines added |
 |---|---|
-| Tooling: `census-check.py` 135, `diff-facts.py` 35, `test-build-level.py` 36, `run-night-tests.sh` 25, `run-aot-differential.sh` 10, workflow and pinned line 9 | 250 |
-| Tests: Rust 127; Python 193 + 159 + 87 + 76 + 55 + 34 = 604; `test-hooks.js` 103; one directive line | 835 |
+| Tooling: `census-check.py` 135, `diff-facts.py` 35, `test-build-level.py` 40, `run-night-tests.sh` 27, `run-aot-differential.sh` 12, `night-test-directives.sh` 8, workflow and pinned line 9 | 266 |
+| Tests: Rust 129; Python 193 + 159 + 87 + 80 + 63 + 34 = 616; `test-hooks.js` 108; one directive line | 854 |
 | Fixtures: census 7, facts dumps 44 | 51 |
 
 Round 2 added 52 tooling lines (the hosted step's script, the directive and its check, the
-repeat rule) and 40 test lines.
+repeat rule) and 40 test lines; round 3 added 16 tooling lines (the directive reader) and 19
+test lines.
 
 Five tasks (spec: six). Test lines are about four times the production lines: six
 independent instruments, each with its own negative controls (dump: 2 tests; scope: 3
@@ -2484,7 +2590,7 @@ configure and 6 build tests; runner and smoke: 3 and 2; census: 8 recorded and 2
 facts: 7; the fixture). Revision 2 removed one transcript assertion and the variable-length prefix
 cases; the tests added since revision 1 each kill a mutant listed in the tables (R6, R10,
 A3, H8 to H12, N2, X1 to X3, C13 to C15, D10 to D12), and round 2's likewise (H10, H14, H15,
-N7 to N9, X2, X4, C16).
+N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8).
 
 ## Spec deltas (found by reading `0172c25` and by the prototype; none is silently adopted)
 
@@ -2553,10 +2659,13 @@ N7 to N9, X2, X4, C16).
     only what compiled code passes (an installed row with its field count, real prefixes,
     keepable bits), which needs one read-only runtime accessor; the hooks are not defined in
     a shell that is making a snapshot; the census checker reconciles the header's record
-    count and refuses a repeated record. **Residual, not validated:** the hook cannot tell
-    whether the row is the object's class's; an object under the sentinel with no early key
-    takes any installed row of its size. That is covered by containment (the spec's round-7
-    decision, `:786-794`), not by a check.
+    count and refuses a repeated record. **Residual, not validated** (Task 2 has it in
+    full): neither the hook nor the helpers look at the receiver's property names, and the
+    helpers accept a receiver whose slots cover the row, not only one of the row's size. So
+    an object under the sentinel with no early key takes any installed row its slots cover,
+    and an object stamped with a prefix row takes a row extending it whatever its added
+    property is called. That is covered by containment (the test lane's shell only; the
+    spec's round-7 decision, `:786-794`), not by a check.
 
 Process note (not a delta): this plan follows the checked-in `AGENTS.md` and
 `docs/agents/org.md`. Whether that copy matches the organisation's current rules is the
@@ -2567,7 +2676,7 @@ spec's open question 5 and belongs to yurtos-rules.
 Each with the round-1 reviewers' recommendation (three reviewers; the user decides):
 
 1. **Production size** over the estimate (see Estimates). The user has accepted the size of
-   revision 2; revision 3 adds little (see Estimates).
+   revision 2; revisions 3 and 4 add little (see Estimates).
 2. **Lane marker** owned by the runner and validated by the shell, as planned, or derived by
    the shell from its own flags. Recommendation: keep the runner-owned marker.
 3. **Configure-time refusal** (delta 9). Recommendation: keep.
@@ -2708,3 +2817,44 @@ restamp would need a new runner directive and was not added. (4) the acceptance 
 "`js` is unchanged" is the matched-base `cmp`; ON against OFF is kept as the option's scope.
 
 Nit: the `! grep skipped` line is gone with M6.
+
+
+### Round 3 — plan at `d446cc5` — Claude, Codex, Astra: CHANGES REQUIRED
+
+Every finding was checked against `0172c25` before it was acted on. None was rebutted.
+
+Medium:
+
+- **1 the prefix check must be strict.** Confirmed: `LayoutRowIsPrefix` passes the row
+  itself and an empty row (`NightLayoutTable.h:72-77`), the table parser accepts
+  `nfields = 0` (`:327-330`), and the compiler lists only nonempty shorter rows
+  (`wasm/mod.rs:1307-1316`). Fixed: the hook requires `!p->empty() && p->size() <
+  row->size()` before `LayoutRowIsPrefix` (two more code lines). Fixture refusals: `B`'s own
+  id as its prefix (mutant H16), and `A2`'s row, equal to `A`'s under another id, as a
+  prefix of `A`'s (H17); revision 3's rule as a whole is H19. The empty-row case is absent,
+  for a measured reason: a class without fields gets no layout (its instances' word is 0
+  in both pipelines; the fixture asserts it), so no script can name an installed empty row.
+  Its mutant, H18, survives and is listed as such.
+- **2 the residual, stated exactly.** Confirmed against `NightRuntime.cpp:5638-5699` and
+  `:7699-7702`: the helpers test the word and slot coverage (a span at least the row's),
+  never the receiver's property names. Both consequences are now in the hook's comment,
+  Task 2 and delta 13, as covered by containment. Receiver validation is not added: it is
+  not a few lines (an estimated 25 to 30, with a second accessor into the runtime's atom
+  table). The `A` to `B` fixture is unchanged.
+- **3 one reading of the directive.** Confirmed: the runner read the leading block and
+  stripped the CR, the smoke grepped the whole file. Fixed: new
+  `scripts/night-test-directives.sh` is the one reader and both call it. Corpus controls: a
+  CRLF probe (left out of the smoke, accepted by the runner) and a directive after code
+  (compared by the smoke, not a directive for the runner). Mutants X4 to X8 and N10.
+
+Low: (Codex) the old X4 did survive; the corpus now has a `setpref` directive whose value
+contains the whole directive string, and the mutant, now X5, is killed. (Codex) the
+65,535 case is called a parse-boundary test, in the plan and in the test's comment; it is
+not printed and read back. (Astra) `test-build-level.py` counts expected failures and
+unexpected successes as failures; control in Task 4. (Claude) H9 in the AOT lane reads
+through a null row, which is undefined behaviour in the mutant, not a refusal; the table
+says so, and the mutant is killed in the interpreter lane.
+
+Nits: the smoke also leaves out a file that declares the directive without calling
+`nightTestLane`, and prints its line (noted in Task 3); `EXPECTED = 16` is a written
+number on purpose and fails closed (noted in Task 4 and in the script).
