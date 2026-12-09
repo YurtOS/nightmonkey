@@ -298,6 +298,7 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
   auto fieldsOf = [&](uint32_t off, uint32_t (&f)[16]) {
     uint32_t n = word(off);
     if (n > 16) {
+      fprintf(stderr, "night: layout row has %u fields after the check\n", n);
       abort();
     }
     memcpy(f, in + off + 4, 4 * size_t(n));
