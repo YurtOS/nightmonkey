@@ -4,8 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-t` (branch `pr-t`).
 
-Revision 4 (after plan review rounds 1 to 3, all three reviewers CHANGES REQUIRED each
-time; see the review log at the end).
+Revision 5 (after plan review rounds 1 to 4; round 4: one APPROVED with nits, two CHANGES
+REQUIRED; see the review log at the end).
 
 **Goal:** The instruments PR 1a and 1b need to prove their claims, each shown able to fail,
 and no change of behaviour for any program:
@@ -547,8 +547,18 @@ tests (AOT lane; the directive is not evaluated in the interpreter lane,
 
   - an object under the sentinel with **no early key** (key 0) takes any installed row its
     slots cover (both forms; `NightRuntime.cpp:5649-5655`, `:5688-5696`);
-  - an object that really is stamped with prefix row X is restamped to a row that extends
-    X whatever the property it added is called.
+  - an object stamped with prefix row X that added a property under another name can
+    still be restamped to a listed row extending X, in one case. The restamp has more gates
+    than the prefix id: the word must not be advance-ineligible (`:5692`), and while the
+    object carries `SLOTS` the add check marks it ineligible when no installed extension of
+    X predicts the added name at that slot (`NightAddPropCheck`, `:7725-7806`). What is
+    left is the existential case: **some** installed extension of X predicts the name at
+    that slot, and the restamp targets **another** listed extension that names the slot
+    differently. That is a property of the helper for compiled code too, already filed as
+    YurtOS/nightmonkey#83 ("Restamp can publish SLOTS for a row whose filled slots hold
+    different names"); T does not change it. (An object without `SLOTS` is not tracked by
+    the add check, and a restamp gives it none: the new word keeps only bits the old one
+    had.)
 
   Both are covered by containment, not by a check: the hooks exist only in the test lane's
   shell (spec `:786-794`, the round-7 decision). Receiver validation was considered and is
@@ -876,7 +886,7 @@ Red, feature absent:
  #include "shell/jsoptparse.h"
  #include "shell/jsshell.h"
  #include "vm/JSContext.h"
-@@ -113,7 +118,125 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
+@@ -113,7 +118,127 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
    return true;
  }
  
@@ -923,9 +933,11 @@ Red, feature absent:
 +// Not checked, here or in the helpers: the object's property names. The
 +// helpers test the word and that the object's slots cover the row. So an
 +// object under the sentinel with no early key takes any installed row its
-+// slots cover, and an object stamped with a prefix row takes a row that
-+// extends it whatever the properties it added are called. That is why the
-+// hooks exist in the test lane's shell only.
++// slots cover; and an object stamped with a prefix row, which the add check
++// (NightAddPropCheck) leaves eligible when some installed extension of that
++// row predicts the added name at its slot, takes any listed extension, also
++// one that names the slot differently (issue #83). That is why the hooks
++// exist in the test lane's shell only.
 +static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
 +  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 +  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordTypes |
@@ -1057,7 +1069,7 @@ baseline` and in the interpreter lane):
 | H19 | a prefix need not be proper (revision 3's rule: `LayoutRowIsPrefix` alone) | fixture, AOT and baseline | `:58` `... [0,2,131072,1,0,0,0]` (`B`'s own row) |
 | H16 | only the target row itself is also accepted as its prefix | fixture, AOT and baseline | `:58` `... [0,2,131072,1,0,0,0]` |
 | H17 | only an equal row under another id is also accepted | fixture, AOT and baseline | `:58` `... [2,1,131072,2,0,0,0]` (`A2`'s row as a prefix of `A`'s) |
-| H18 | an empty row accepted as a prefix (`!p->empty()` removed) | **nothing: not reachable from JavaScript** | no script can name an installed empty row: a class without fields gets no layout (measured, and asserted by the fixture). The clause is the compiler's rule and guards against a table that has such a row |
+| H18 | an empty row accepted as a prefix (`!p->empty()` removed) | **nothing: not reachable from JavaScript** | no script can name an installed empty row: the producer never mints one (`likelier/emit.rs:724-726`, `:792-809`, `:849-851`, `:904-906`, `:1437-1456`; one serializer, `wasm/mod.rs:189-199`), and a class without fields gets no layout (measured, and asserted by the fixture). The clause is the compiler's rule and guards against a table that has such a row |
 | H13 | the two 16-bit bounds removed (`layoutId < 0xFFFF`, prefix `<= 0xFFFF`), the installed-row checks kept | **nothing: equivalent by construction** | the table parser refuses a table of `0x7FFF` rows or more (`runtime/NightLayoutTable.h:258`, `:308-310`), so every value the bounds refuse is also "not installed". The bounds are kept as the word's width (16 bits for the id). Measured as surviving on revision 2's hook; not run again |
 
 On A and A2 the image's *behaviour* subtests pass and its *bytes* subtests fail: the
@@ -1067,13 +1079,20 @@ On A3 it is the other way round, for the `js-inproc` image (whose bytes are not 
 
 Every mutant but H13 and H18 is killed; those two cannot be, for the reasons in their rows.
 Each row of the acceptance table has its mutant: integers H8, `layoutId` H9, `nFields` H10
-and H14, keep bits H11, prefixes H12, H15, H16, H17 and H19. H3 to H19 except H13 were run on
-revision 4's hook and fixture; A, A2, A3, H1, H2 and H6 on revision 3's, and the code they
-change is the same in revision 4.
+and H14, keep bits H11, prefixes H12, H15, H16, H17 and H19. Which run each row is from:
+
+| Rows | Run on |
+|---|---|
+| H3, H4, H5, H8 to H12, H14 to H19 | revision 4's hook and fixture (the hook's code is the same in revision 5; only its comment changed) |
+| A, A2, A3, H1, H2, H6 | revision 3's; the code they change is the same since |
+| H13 | revision 2's hook; equivalent by construction, not run again |
 
 A2 is mandatory at execution: it is the control for the source guards, which
 `test_cmake_dist.py` cannot see. H1, H2 and H6 are killed by the lane-marker test of this
-task; H3 to H19 by Task 3's fixture, so run those after Task 3.
+task. After Task 3, run the fixture mutants and record them in two groups: killed by the
+fixture (H3, H4, H5, H8 to H12, H14 to H17, H19; H5 in the baseline run, H9 in the
+interpreter lane), and not killable (H18 survives, H13 is equivalent), each with the reason
+in its row. A survivor outside the second group is a finding.
 
 **Artifacts that carry the hooked shell.** Hosted CI packs `build/bin` (with `js-inproc`)
 into the jit-test and jstests shard inputs (`engine-release.yml:200-247`). After this PR
@@ -1110,6 +1129,14 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
   other line, with a CR line end removed (what the runner's loop did inline). The runner
   reads them from it and the smoke asks it too, so a CRLF test and a directive further down
   the file mean the same in both: the first is declared, the second is not a directive.
+  **A reader that fails stops the run** (round 4): both consumers call it as `bash
+  .../night-test-directives.sh FILE` (no dependence on the file's mode), capture its output
+  once per file, and on a nonzero status print `<script>: cannot read the directives of
+  <file>` and exit 2. Neither reads it through a process substitution or a pipe, where a
+  missing reader or a failing `awk` would look like a test without directives: every
+  `mir-has`, `mir-lacks` and `setpref` gone, and a declared probe back in the smoke. The
+  smoke matches the captured text with `case`, so there is no `grep -q` to close a pipe
+  early.
 - `scripts/run-aot-differential.sh smoke` leaves out every night test that has that
   directive and prints one line per file,
   `run-aot-differential: not compared, it needs the night-test lane marker: <path>` (round
@@ -1169,7 +1196,7 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
              '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && printf \'%s\\n\' "$NIGHT_DUMP"\n'
              'exit 0\n')
          wrapper.chmod(0o755)
-@@ -135,13 +138,83 @@ class NightTestHarnessTests(unittest.TestCase):
+@@ -135,13 +138,92 @@ class NightTestHarnessTests(unittest.TestCase):
          self.directive_shell("func @s1 {}")
          wrapper = self.root / "build/bin/inproc-shell.sh"
          wrapper.write_text(
@@ -1230,6 +1257,15 @@ workflow publishes a NightMonkey binary (the five workflows are `ci`, `engine-re
 +                self.assertEqual(self.log.read_text().splitlines(), ["probe lane=aot off=1"])
 +                ok = self.run_directives(declared + body)
 +                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
++        # A reader that fails stops the run: it does not mean "no directives".
++        reader = self.root / "scripts/night-test-directives.sh"
++        text = reader.read_text()
++        reader.write_text("echo '// |night-test| lane-marker=required'\nexit 1\n")
++        broken = self.run_directives(declared + "nightTestLane();\n")
++        self.assertEqual(broken.returncode, 2, broken.stdout + broken.stderr)
++        self.assertIn("run-night-tests: cannot read the directives of tests/jit-test/d.js", broken.stderr)
++        self.assertNotIn("night tests:", broken.stdout)
++        reader.write_text(text)
 +        crlf = self.run_directives("// |night-test| lane-marker=required\r\nnightTestLane();\r\n")
 +        self.assertEqual(crlf.returncode, 0, crlf.stdout + crlf.stderr)
 +        # The directive has one value, and counts only among the leading lines.
@@ -1314,6 +1350,14 @@ class SmokeCorpusTests(unittest.TestCase):
             compared = [l for l in compared if l.startswith(str(root))]
             self.assertEqual(compared, [str(root / "tests/differential/corpus"), str(night / "late.js"),
                                         str(night / "plain.js"), str(night / "words.js")])
+            # A reader that fails stops the run: it does not mean "not declared".
+            (root / "scripts/night-test-directives.sh").write_text(
+                "echo '// |night-test| lane-marker=required'\nexit 1\n")
+            run = subprocess.run(["bash", root / "scripts/run-aot-differential.sh", "smoke", root / "build"],
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("run-aot-differential: cannot read the directives of night/crlf.js", run.stderr)
+            self.assertNotIn("compared", run.stdout)
 
     def test_the_checked_in_probe_fixture_is_one(self):
         lines = (REPO / "tests/jit-test/night/test-hooks.js").read_text().splitlines()
@@ -1353,7 +1397,13 @@ if __name__ == "__main__":
    empty-row refusal: a class without fields gets no layout (measured: its instances' word
    is 0 in both pipelines, and the fixture asserts it), so a script has no installed empty
    row to name; the `!p->empty()` clause stands as the compiler's rule and its mutant (H18)
-   cannot be killed from JavaScript. The stamp form's success depends on the
+   cannot be killed from JavaScript. That no empty row is minted follows from the producer,
+   not only from this measurement: every place that makes a layout row skips an empty one
+   (`compiler/src/likelier/emit.rs:724-726`, `:737-757` (an extension is longer than its
+   nonempty base), `:792-809` ("No layout/stamp rows are minted"), `:849-851`, `:904-906`,
+   `:1437-1456`), and both drivers serialize the table through the one
+   `serialize_layout_table` (`wasm/mod.rs:189-199`; `wasm/inprocess.rs:493`,
+   `nightmonkey/src/main.rs:636`). The fixture's assertion is the run-time check of that. The stamp form's success depends on the
    tier, and the fixture asserts each case: where the constructor still holds the sentinel
    after its last field (the baseline pipeline, measured `0x80120007`) the own row is
    stamped; where the row was already published at the last field (MIR) the helper leaves
@@ -1496,7 +1546,8 @@ Red, feature absent (measured unless marked):
 
 **Green commit** (`feat: run-night-tests.sh marks the lane and requires the test hooks; the smoke leaves lane-marker tests out`):
 
-new `scripts/night-test-directives.sh` (executable):
+new `scripts/night-test-directives.sh` (its consumers run it with `bash`, so its mode does
+not matter; it is committed executable like the other scripts):
 
 ````bash
 #!/usr/bin/env bash
@@ -1534,7 +1585,7 @@ awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
  fail=0
  pass=0
  skipped=0
-@@ -48,19 +63,27 @@ while IFS= read -r -d '' t; do
+@@ -48,19 +63,33 @@ while IFS= read -r -d '' t; do
    # the file when the AOT lane's --dump-mir output (the default pipeline, not
    # the lane's NIGHT_OPTIONS) lacks or contains TEXT. A dump with no function
    # in it fails too, so an empty dump cannot satisfy mir-lacks.
@@ -1545,9 +1596,15 @@ awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
    args=()
    lacks=()
    has=()
++  # A reader that fails is not a test without directives.
++  if ! directives=$(bash "$here/scripts/night-test-directives.sh" "$t"); then
++    echo "run-night-tests: cannot read the directives of ${t#$here/}" >&2
++    exit 2
++  fi
    while IFS= read -r line; do
 -    line=${line%$'\r'}
      case $line in
++      "") ;; # no directive at all: the here-string's one empty line
        "// |night-test| mir-has="*) has+=("${line#*mir-has=}") ;;
        "// |night-test| setpref="*) args+=("--setpref=${line#*setpref=}") ;;
        "// |night-test| mir-lacks="*) lacks+=("${line#*mir-lacks=}") ;;
@@ -1557,7 +1614,7 @@ awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
 +      *) echo "unknown night-test directive in ${t#$here/}: $line" >&2; exit 2 ;;
      esac
 -  done < "$t"
-+  done < <("$here/scripts/night-test-directives.sh" "$t")
++  done <<< "$directives"
 +  if [ "$marker" = 0 ] && grep -q 'nightTestLane' "$t"; then
 +    echo "FAIL ${t#$here/}: it names nightTestLane without the directive lane-marker=required"
 +    fail=$((fail + 1))
@@ -1568,7 +1625,7 @@ awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
      if [ "$((${#lacks[@]} + ${#has[@]}))" -gt 0 ] && [ "${NIGHT_INPROCESS_OFF:-0}" != 1 ]; then
 --- a/scripts/run-aot-differential.sh
 +++ b/scripts/run-aot-differential.sh
-@@ -74,6 +74,18 @@ if [ "$mode" = smoke ]; then
+@@ -74,6 +74,25 @@ if [ "$mode" = smoke ]; then
      for s in ${skips[@]+"${skips[@]}"}; do
        if [ "$s" = "$rel" ]; then skip=1; fi
      done
@@ -1579,11 +1636,18 @@ awk '{ sub(/\r$/, "") } !/^\/\/ \|night-test\|/ { exit } { print }' "$1"
 +    # in both runs and compare equal. Left out, and said so;
 +    # scripts/run-night-tests.sh runs it in each lane and fails a test that
 +    # names nightTestLane without the directive.
-+    if [ "$skip" = 0 ] && "$here/scripts/night-test-directives.sh" "$t" |
-+        grep -Fxq '// |night-test| lane-marker=required'; then
-+      echo "run-aot-differential: not compared, it needs the night-test lane marker: $rel"
-+      skip=1
++    # A reader that fails is not a test without the directive.
++    if ! directives=$(bash "$here/scripts/night-test-directives.sh" "$t"); then
++      echo "run-aot-differential: cannot read the directives of $rel" >&2
++      exit 2
 +    fi
++    case $'\n'"$directives"$'\n' in
++      *$'\n// |night-test| lane-marker=required\n'*)
++        if [ "$skip" = 0 ]; then
++          echo "run-aot-differential: not compared, it needs the night-test lane marker: $rel"
++          skip=1
++        fi ;;
++    esac
      [ "$skip" = 1 ] || corpus+=("$t")
    done < <(find "$here/tests/jit-test" -name '*.js' -type f -print0 | sort -z)
  fi
@@ -1593,6 +1657,8 @@ The two test files copy the reader next to the script they run. That loop (`for 
 (..., "night-test-directives.sh")` in `setUp` of `test_run_night_tests.py` and in the smoke
 test) is committed here, with the file it copies; in the red commit each keeps its single
 `copyfile`, so the red tests fail for the missing behaviour and not for a missing file.
+Both tests end with the reader replaced by one that prints the directive and exits 1: the
+runner and the smoke must each exit 2 and name the file (round 4).
 
 Measured green, on a build with the option ON and this branch's own Rust:
 
@@ -1629,7 +1695,12 @@ the engine workflow's tier step.
 | N7 | a test may name `nightTestLane` without the directive | `test_a_lane_marker_test_must_declare_it` | `0 != 1 : night tests: 1 passed, 0 failed` |
 | N8 | only the spelling `nightTestLane()` needs the directive | the same test | `0 != 1 : night tests: 1 passed, 0 failed` (the body `nightTestLane ();`) |
 | N9 | any `lane-marker=` value is the directive | the same test | `0 != 2` (`lane-marker=maybe` must be an unknown directive) |
-| N10 | the runner reads the file itself and keeps the CR | the same test | `2 != 0 : unknown night-test directive in tests/jit-test/d.js: // \|night-test\| lane-marker=required` (the CRLF test) |
+| N10 | the runner reads the file itself, not through the reader | the same test | `0 != 2 : night tests: 1 passed, 0 failed` (the broken reader changes nothing) |
+| N11 | the reader's status is not checked (revision 4's code) | the same test | `0 != 2 : night tests: 1 passed, 0 failed` (a reader that prints the directive and exits 1) |
+| N12 | the message is printed but the run goes on | the same test | `0 != 2 : night tests: 1 passed, 0 failed` |
+| N13 | no case for a test without directives (the here-string's one empty line) | four tests | `2 != 1 : unknown night-test directive in ...` |
+| X9 | the smoke does not check the reader's status (revision 4's code) | `test_a_lane_marker_test_is_left_out_and_named` | `0 != 2 : run-aot-differential: not compared, ...: night/crlf.js` |
+| X10 | the smoke prints the message and goes on | the same test | `0 != 2` |
 | X1 | the smoke has no exclusion | `test_a_lane_marker_test_is_left_out_and_named` | `[] != ['run-aot-differential: not compared, ...']` |
 | X2 | excluded by spelling (revision 2's rule) | the same test | names `night/words.js`, want `night/crlf.js` and `night/probe.js` |
 | X3 | excluded without saying so | the same test | `[] != ['run-aot-differential: not compared, ...']` |
@@ -2157,7 +2228,7 @@ description line that contains "skipped"). Measured, each on its last line:
 | Run | Last line | Exit |
 |---|---|---|
 | ON build | `build-level tests: ok: ran 16 of 16, 0 skipped, 0 failed` | 0 |
-| OFF build (the skip control) | `build-level tests: FAILED: ran 16 of 16, 2 skipped, 0 failed` | 1 |
+| OFF build (the skip control; run again with revision 5's script) | `build-level tests: FAILED: ran 16 of 16, 2 skipped, 0 failed` | 1 |
 | ON build, `EXPECTED` set to 17 (the count control: one test fewer than expected) | `build-level tests: FAILED: ran 16 of 17, 0 skipped, 0 failed` | 1 |
 | ON build, one module name misspelt (a suite that does not load) | `build-level tests: FAILED: ran 11 of 16, 0 skipped, 1 failed` | 1 |
 | ON build, one test marked `@unittest.expectedFailure` and made to fail (round 3: `wasSuccessful()` counts that as success) | `build-level tests: FAILED: ran 16 of 16, 0 skipped, 1 failed` | 1 |
@@ -2466,8 +2537,8 @@ python3 scripts/test-build-level.py "$B" > "$L/hooks-on.log" 2>&1; echo "exit $?
 python3 scripts/test-build-level.py "$BOFF" > "$L/hooks-off.log" 2>&1; echo "exit $?"      # 1: two skips
 tail -n1 "$L/hooks-on.log" "$L/hooks-off.log"; grep 'skipped' "$L/hooks-off.log"
 scripts/check-engine-release.sh; echo "exit $?"
-bash -n scripts/run-night-tests.sh scripts/run-aot-differential.sh scripts/night-test-directives.sh; echo "exit $?"
-test -x scripts/night-test-directives.sh; echo "exit $?"
+# one file per call: `bash -n a b` checks only `a`, the rest are its arguments
+st=0; for f in scripts/run-night-tests.sh scripts/run-aot-differential.sh scripts/night-test-directives.sh; do bash -n "$f" || st=1; done; echo "exit $st"
 ```
 
 Totals to read, not exit codes alone: discovery at base is `Ran 199` (here `failures=22,
@@ -2537,18 +2608,18 @@ Prototype, `git diff --numstat` against `0172c25` (lines added):
 
 | | Added | Without comments and blank lines |
 |---|---|---|
-| `shell/nightshell.cpp` | 123 | 84 |
+| `shell/nightshell.cpp` | 125 | 84 |
 | `compiler/src/mir/parse.rs`, `print.rs` | 52 + 15 (2 removed) | 42 + 11 |
 | `CMakeLists.txt` | 9 | 7 |
 | `runtime/Night.h`, `runtime/NightRuntime.cpp` | 7 + 11 | 2 + 10 |
-| **Production total** | **217** | **156** |
+| **Production total** | **219** | **156** |
 
 Against the spec's 60-85:
 
 | | vs 60 | vs 85 |
 |---|---|---|
 | 156 (code lines) | 2.6x | 1.8x |
-| 217 (all added lines) | 3.6x | 2.6x |
+| 219 (all added lines) | 3.7x | 2.6x |
 
 **This is past the 2x line of org.md "Proportion" on three of the four readings.** The user
 has seen revision 2's size and accepted it, asking that round 2's fixes add little. Planned
@@ -2557,7 +2628,8 @@ Revision 3: 211 added, 154 code; round 2 cost 10 added lines, 2 of them code (M1
 relation checks replace the existence checks nearly line for line, and the accessor returns
 the row; the rest is the comment that names the residual). Revision 4: 217 added, 156 code; round 3
 cost 6 added lines, 2 of them code (the strict prefix rule; the rest is the residual's
-comment and a split string). Where the growth over the spec
+comment and a split string). Revision 5: 219 added, 156 code; round 4 cost 2 comment lines
+and no code. Where the growth over the spec
 is, in code lines:
 
 | Part | Code lines | Why |
@@ -2576,12 +2648,13 @@ Not counted by the spec (`:1266-1267`):
 
 | | Lines added |
 |---|---|
-| Tooling: `census-check.py` 135, `diff-facts.py` 35, `test-build-level.py` 40, `run-night-tests.sh` 27, `run-aot-differential.sh` 12, `night-test-directives.sh` 8, workflow and pinned line 9 | 266 |
-| Tests: Rust 129; Python 193 + 159 + 87 + 80 + 63 + 34 = 616; `test-hooks.js` 108; one directive line | 854 |
+| Tooling: `census-check.py` 135, `diff-facts.py` 35, `test-build-level.py` 40, `run-night-tests.sh` 33, `run-aot-differential.sh` 19, `night-test-directives.sh` 8, workflow and pinned line 9 | 279 |
+| Tests: Rust 129; Python 193 + 159 + 87 + 89 + 71 + 34 = 633; `test-hooks.js` 108; one directive line | 871 |
 | Fixtures: census 7, facts dumps 44 | 51 |
 
 Round 2 added 52 tooling lines (the hosted step's script, the directive and its check, the
 repeat rule) and 40 test lines; round 3 added 16 tooling lines (the directive reader) and 19
+test lines; round 4 added 13 tooling lines (the reader's status in both consumers) and 17
 test lines.
 
 Five tasks (spec: six). Test lines are about four times the production lines: six
@@ -2590,7 +2663,7 @@ configure and 6 build tests; runner and smoke: 3 and 2; census: 8 recorded and 2
 facts: 7; the fixture). Revision 2 removed one transcript assertion and the variable-length prefix
 cases; the tests added since revision 1 each kill a mutant listed in the tables (R6, R10,
 A3, H8 to H12, N2, X1 to X3, C13 to C15, D10 to D12), and round 2's likewise (H10, H14, H15,
-N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8).
+N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8) and round 4's (N11 to N13, X9, X10).
 
 ## Spec deltas (found by reading `0172c25` and by the prototype; none is silently adopted)
 
@@ -2663,8 +2736,10 @@ N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8).
     full): neither the hook nor the helpers look at the receiver's property names, and the
     helpers accept a receiver whose slots cover the row, not only one of the row's size. So
     an object under the sentinel with no early key takes any installed row its slots cover,
-    and an object stamped with a prefix row takes a row extending it whatever its added
-    property is called. That is covered by containment (the test lane's shell only; the
+    and an object stamped with a prefix row can take a listed row extending it although
+    the property it added has another name, in the one case the runtime's add check leaves
+    open: some other installed extension predicts that name at that slot
+    (YurtOS/nightmonkey#83, a property of the helper for compiled code too). That is covered by containment (the test lane's shell only; the
     spec's round-7 decision, `:786-794`), not by a check.
 
 Process note (not a delta): this plan follows the checked-in `AGENTS.md` and
@@ -2676,7 +2751,7 @@ spec's open question 5 and belongs to yurtos-rules.
 Each with the round-1 reviewers' recommendation (three reviewers; the user decides):
 
 1. **Production size** over the estimate (see Estimates). The user has accepted the size of
-   revision 2; revisions 3 and 4 add little (see Estimates).
+   revision 2; revisions 3 to 5 add little (see Estimates).
 2. **Lane marker** owned by the runner and validated by the shell, as planned, or derived by
    the shell from its own flags. Recommendation: keep the runner-owned marker.
 3. **Configure-time refusal** (delta 9). Recommendation: keep.
@@ -2858,3 +2933,32 @@ says so, and the mutant is killed in the interpreter lane.
 Nits: the smoke also leaves out a file that declares the directive without calling
 `nightTestLane`, and prints its line (noted in Task 3); `EXPECTED = 16` is a written
 number on purpose and fails closed (noted in Task 4 and in the script).
+
+
+### Round 4 — plan at `3f0c6b7` — Claude: APPROVED with nits; Codex, Astra: CHANGES REQUIRED
+
+Every item was checked against `0172c25` (and against revision 4's prototype for the
+scripts) before it was acted on. None was rebutted.
+
+Medium (all three):
+
+- **A failure of the directive reader meant "no directives".** Confirmed in revision 4's
+  code: the runner read the reader through `< <(...)`, which drops its status, and the
+  smoke piped it into `grep -Fxq`. Fixed in both consumers: `bash` the reader, capture its
+  output once per file, exit 2 with `cannot read the directives of <file>` on a nonzero
+  status, then parse (runner, here-string) or match (smoke, `case`) the captured text.
+  Control in each test file: a reader that prints the directive and exits 1; the runner
+  and the smoke each exit 2 and name the file. Mutants N11, N12, X9, X10; N13 covers the
+  here-string's empty line for a test without directives. The earlier N and X mutants were
+  run again on the new code.
+
+Low: the OFF-build skip control was run again with the current script (Task 4's table).
+The mutant accounting is a table of which rows ran on which revision, H6 with revision
+3's, and the execution instruction lists H18 and H13 apart from the fixture kills. The
+`bash -n` line runs once per file and carries a failure.
+
+Nits: H18's row and the fixture text cite the producer gates that never mint an empty row
+and the one serializer; the fixture assertion stays as the run-time check and the
+`!p->empty()` clause stays. The receiver-name residual is stated with its gates: the
+advance-ineligible bit set by `NightAddPropCheck`, leaving the existential-extension case
+of YurtOS/nightmonkey#83, linked in Task 2, delta 13 and the hook's comment.
