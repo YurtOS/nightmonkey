@@ -46,6 +46,7 @@
 #include "runtime/NightEnv.h"
 #include "runtime/NightHelperList.h"
 #include "runtime/NightInprocHost.h"
+#include "runtime/NightLayoutTable.h"  // NightInprocPrepare
 #include "runtime/NightRegistration.h"
 #include "runtime/NightSnapshotExtras.h"
 #include "snapshot/night-snapshot.h"
@@ -298,57 +299,19 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
   // must leave the reservation released and nothing leaked.
   const uint8_t* desc = night_inproc_env_desc_ptr(out);
   uint32_t descLen = night_inproc_env_desc_len(out);
-  auto word = [&](uint32_t i) {
-    uint32_t w;
-    memcpy(&w, desc + 4 * i, sizeof(w));
-    return w;
-  };
   auto failBeforeInstall = [&](const char* what) {
     night::InprocHostRelease();
     night_snapshot_walk_delete(walk);
     night_inproc_delete(out);
     return InprocFail(cx, what);
   };
-  if (descLen < night::NightEnvDescHeaderWords * sizeof(uint32_t)) {
-    return failBeforeInstall("environment descriptor too short");
-  }
-  if (word(0) != night::NightAotAbiVersion ||
-      word(1) != night::NightEnvRegionCount) {
-    fprintf(stderr,
-            "night: inprocess: environment descriptor is ABI v%u with %u "
-            "regions, engine expects v%u with %u\n",
-            word(0), word(1), night::NightAotAbiVersion,
-            night::NightEnvRegionCount);
-    return failBeforeInstall("environment descriptor ABI mismatch");
-  }
-  if (descLen < (night::NightEnvDescHeaderWords + night::NightEnvRegionCount) *
-                    sizeof(uint32_t)) {
-    return failBeforeInstall("environment descriptor truncated");
-  }
-  uint32_t descBase = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(desc));
-
-  // String-literal payload: copy into its reserved region before any
-  // compiled code runs (bodies read literals at absolute addresses).
-  uint32_t strlitOff = word(2);
-  uint32_t strlitLen = word(3);
-  uint32_t strlitAddr = word(4);
-  if (strlitAddr && strlitLen) {
-    if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
-      return failBeforeInstall("environment descriptor string table truncated");
-    }
-    memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(strlitAddr)),
-           desc + strlitOff, strlitLen);
-  }
-
   night::NightEnvDesc env;
-#define NIGHT_INPROC_REGION_WORD(name, kind)                                  \
-  env.name =                                                                  \
-      night::NightEnvRegionValue(night::NightEnvRegionKind::kind,             \
-                                 word(night::NightEnvDescHeaderWords +        \
-                                      uint32_t(night::NightEnvRegion::name)), \
-                                 descBase);
-  NIGHT_ENV_REGIONS(NIGHT_INPROC_REGION_WORD)
-#undef NIGHT_INPROC_REGION_WORD
+  night::NightLayoutBlock table;
+  if (const char* why =
+          night::NightInprocPrepare(desc, descLen, night::NightLinearMemoryBytes(),
+                                    &env, &table)) {
+    return failBeforeInstall(why);
+  }
 
   if (!night::InprocHostInstall(out, tableBase)) {
     // Install released the reservation itself.
@@ -362,7 +325,7 @@ static bool BuildBatchImpl(JSContext* cx, PreparedBatch& b) {
   // retained for its environment descriptor and script map only. The
   // compiler's blob/module buffers are released only now that both the
   // install and the environment install have succeeded.
-  if (!night_runtime_install_env(cx, env)) {
+  if (!night_runtime_install_env(cx, env, std::move(table))) {
     night_snapshot_walk_delete(walk);
     // `out` is deliberately not freed: the install may already have published
     // pointers into its descriptor (the environment, regex patterns) before it

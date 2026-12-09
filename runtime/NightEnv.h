@@ -59,7 +59,8 @@ namespace night {
   _(appendCachePtr, Addr)    \
   _(accessorCachePtr, Addr)  \
   _(methodCellsPtr, Addr)    \
-  _(methodCellsLen, Len)
+  _(methodCellsLen, Len)     \
+  _(layoutCellsLen, Len)
 
 enum class NightEnvRegion : uint32_t {
 #define NIGHT_ENV_REGION_ENUM(name, kind) name,
@@ -71,6 +72,8 @@ enum class NightEnvRegion : uint32_t {
 static constexpr uint32_t NightEnvRegionCount = uint32_t(NightEnvRegion::Count);
 
 enum class NightEnvRegionKind { Table, Len, Addr };
+
+class NightLayoutBlock;
 
 struct NightEnvDesc {
 #define NIGHT_ENV_REGION_FIELD(name, kind) uint32_t name = 0;
@@ -116,8 +119,11 @@ JSFunction* ResolveGlobalPath(JSContext* cx, const char* path, size_t len);
 // limit. Returns false with a pending/reported exception on failure.
 // C linkage to match the night_runtime_* ABI surface (not itself a wasm
 // export).
+// `table` is the layout table NightAcceptLayout accepted for `env`; install
+// takes it over and frees it when it returns.
 extern "C" bool night_runtime_install_env(JSContext* cx,
-                                          const js::night::NightEnvDesc& env);
+                                          const js::night::NightEnvDesc& env,
+                                          js::night::NightLayoutBlock&& table);
 
 // night_runtime_install_env captures builtins as the originals its inline
 // arms stand for (Array.prototype.push, Math.floor, Object.defineProperty,

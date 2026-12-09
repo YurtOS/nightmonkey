@@ -21,6 +21,7 @@
 #include "jsapi.h"   // JS_NewPlainObject, JS_DefineFunction
 #include "jsfriendapi.h"  // js::GetPropertyKeys, JSITER_*
 #include "runtime/NightEngineVersion.h"  // JSOP_SEMANTICS_VERSION
+#include "runtime/NightLayoutTable.h"   // ByteReader, LinMem, NightWalkAtoms
 #if JSOP_SEMANTICS_VERSION >= 2
 #  include "builtin/Math.h"    // js::math_sin_fdlibm_impl, js::ecmaPow
 #  include "builtin/Number.h"  // js::ToNumeric
@@ -118,16 +119,6 @@
 // Defined in vm/Interpreter.cpp (reactor build): resolve a global name exactly
 // as the interpreter's CASE(GetGName), against the global lexical environment.
 
-// Reinterpret a linear-memory byte offset as a typed host pointer. The reactor
-// identity-maps its linear memory, so the u32 offset IS the host address; this
-// centralizes the dozens of offset-to-typed-pointer casts. Taking `uintptr_t`
-// matches the original static_cast for any integer offset width (u32 offsets
-// widen; already-wide offsets pass through).
-template <typename T>
-static inline T* LinMem(uintptr_t addr) {
-  return reinterpret_cast<T*>(addr);
-}
-
 // The generic call helpers' record of the compiled frame making the call
 // (see night_runtime_call's `callerSp`): 159 only, where the engine can be
 // asked who called a native (ExternalCompilerHooks::innermostFrame).
@@ -145,24 +136,6 @@ class CallerFrameGuard {
   CallerFrameGuard(JSContext*, uint32_t) {}
 };
 #endif
-
-// Little-endian cursor over a merge-embedded byte table. `u32()` reads without
-// its own bounds check -- callers gate on `remaining()` exactly as the
-// hand-written parsers did; the raw `p`/`end` stay accessible for
-// variable-length byte fields.
-struct ByteReader {
-  const uint8_t* p;
-  const uint8_t* end;
-  ByteReader(uint32_t base, uint32_t len)
-      : p(LinMem<const uint8_t>(base)), end(p + len) {}
-  size_t remaining() const { return size_t(end - p); }
-  uint32_t u32() {
-    uint32_t v;
-    memcpy(&v, p, sizeof(v));
-    p += sizeof(v);
-    return v;
-  }
-};
 
 // memset a linear-memory region (u32 offset + byte length) to zero, for the GC
 // callbacks that blanket-invalidate the pointer-caching caches.
@@ -1574,30 +1547,20 @@ static void BuildBindingOfAtom() {
 }
 
 // Build the property-name atom table from the merge-embedded data (`u32 count`,
-// then `count` x (`u32 char_len`, `char_len` x LE `u16`)).
-static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
+// then `count` x (`u32 char_len`, `char_len` x LE `u16`)), read from the
+// accepted block's own copy. `accepted` is that copy's count, which the layout
+// rows' atom ids were checked against; the walk must find the same table.
+static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len, uint32_t accepted) {
   JSContext* cx = CurrentNightContext();
   RtNames(cx).atoms.clear();
   RtNames(cx).latin1.clear();
   RtNames(cx).latin1Ok.clear();
-  if (atom_len < sizeof(uint32_t)) {
-    return;
-  }
-  ByteReader br(atom_ptr, atom_len);
-  uint32_t count = br.u32();
-  RtNames(cx).atoms.reserve(count);
-  for (uint32_t i = 0; i < count; i++) {
-    if (br.remaining() < sizeof(uint32_t)) {
-      return;
-    }
-    uint32_t clen = br.u32();
-    if (br.remaining() < size_t(clen) * 2) {
-      return;
-    }
+  RtNames(cx).atoms.reserve(accepted);
+  js::night::NightWalkAtoms(atom_ptr, atom_len, [cx](const uint8_t* chars,
+                                                     uint32_t clen) {
     std::u16string s;
     s.resize(clen);
-    memcpy(s.data(), br.p, size_t(clen) * 2);  // LE u16 == char16_t on LE
-    br.p += size_t(clen) * 2;
+    memcpy(s.data(), chars, size_t(clen) * 2);  // LE u16 == char16_t on LE
     bool latin1 = true;
     for (char16_t c : s) {
       if (c > 0xFF) {
@@ -1615,7 +1578,9 @@ static void BuildAtoms(uint32_t atom_ptr, uint32_t atom_len) {
     RtNames(cx).latin1Ok.push_back(latin1 ? 1 : 0);
     RtNames(cx).latin1.push_back(std::move(l));
     RtNames(cx).atoms.push_back(std::move(s));
-  }
+  });
+  MOZ_RELEASE_ASSERT(RtNames(cx).atoms.size() == accepted,
+                     "atom table changed after acceptance");
 }
 
 int32_t night_runtime_regex_ci_compare(uint32_t a_ptr, uint32_t b_ptr,
@@ -1664,7 +1629,10 @@ static JSContext* gNightEnvContext = nullptr;
 JSContext* night_runtime_env_context() { return gNightEnvContext; }
 
 bool night_runtime_install_env(JSContext* cx,
-                               const js::night::NightEnvDesc& env) {
+                               const js::night::NightEnvDesc& env,
+                               js::night::NightLayoutBlock&& tableIn) {
+  MOZ_RELEASE_ASSERT(tableIn.accepted(), "layout table not accepted");
+  js::night::NightLayoutBlock table = std::move(tableIn);
   // Also reached by a second call after a failed install: that left partial
   // state (the GC slice callback, the atoms, the regions), so it is final.
   MOZ_RELEASE_ASSERT(!gNightEnvContext,
@@ -1689,7 +1657,7 @@ bool night_runtime_install_env(JSContext* cx,
   MOZ_RELEASE_ASSERT(sizeof(js::NativeObject) == 16 && sizeof(JS::Value) == 8,
                      "NativeObject fixed-slot layout drift (baked offsets)");
 #endif
-  BuildAtoms(env.atomPtr, env.atomLen);
+  BuildAtoms(table.atoms().base, table.atoms().len, table.atomCount());
   // AOT regex matcher table -> runtime nightData().regexTable (see
   // NightRuntime.h for the wire format). Pattern chars point directly into the
   // embedded segment (it is never reused).
@@ -1759,42 +1727,31 @@ bool night_runtime_install_env(JSContext* cx,
                 });
     }
   }
-  // Likely this-layout table: u32 count, then per layout u32 nfields +
-  // nfields x u32 atomId (predicted slot == position).
   {
-    ByteReader br(env.layoutPtr, env.layoutLen);
-    if (env.layoutLen >= 8) {
-      // Flags: bit 8, the field claims may keep TYPES (the any-type
-      // meaning of the MIR and baseline tiers).
-      RtLayouts(cx).anyTypes = (br.u32() & 0x100) != 0;
-      uint32_t count = br.u32();
-      for (uint32_t i = 0; i < count && br.p + 4 <= br.end; i++) {
-        uint32_t nf = br.u32();
-        std::vector<uint32_t> fields;
-        for (uint32_t j = 0; j < nf && br.p + 4 <= br.end; j++) {
-          fields.push_back(br.u32());
-        }
-        // The per-layout add-check bound (byte-offset form): fill the
-        // static bound table (read by the compiled unknown-receiver add
-        // arms) and keep the slot-index form for the engine hook's fast
-        // path.
-        uint32_t bound = br.p + 4 <= br.end ? br.u32() : 0;
-        if (RtEnv(cx).layoutCellsPtr) {
-          *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i) = bound;
-          // The row's second word: the layout's OWN byte bound, for the
-          // add checks' clear-vs-advance-ineligible split.
-          *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i + 4) =
-              16 + 8 * uint32_t(fields.size());
-        }
-        RtLayouts(cx).extLen.push_back(bound >= 16 ? (bound - 16) / 8
-                                              : uint32_t(fields.size()));
-        std::vector<uint32_t> claims;
-        for (uint32_t j = 0; j < nf && br.p + 4 <= br.end; j++) {
-          claims.push_back(br.u32());
-        }
-        RtLayouts(cx).claims.push_back(std::move(claims));
-        RtLayouts(cx).rows.push_back(std::move(fields));
+    // The accepted table (NightAcceptLayout): every row is complete and
+    // every bound is 16 + 8 * its clump's longest row.
+    // Flags: bit 8, the field claims may keep TYPES (the any-type
+    // meaning of the MIR and baseline tiers).
+    RtLayouts(cx).anyTypes = (table.flags() & 0x100) != 0;
+    js::night::NightLayoutBlock::Cursor rows = table.cursor();
+    for (uint32_t i = 0; i < table.rowCount(); i++) {
+      js::night::NightLayoutBlock::Row row = rows.next();
+      std::vector<uint32_t> fields(row.fields, row.fields + row.nfields);
+      // The per-layout add-check bound (byte-offset form): fill the
+      // static bound table (read by the compiled unknown-receiver add
+      // arms) and keep the slot-index form for the engine hook's fast
+      // path.
+      uint32_t bound = row.bound;
+      if (RtEnv(cx).layoutCellsPtr) {
+        *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i) = bound;
+        // The row's second word: the layout's OWN byte bound, for the
+        // add checks' clear-vs-advance-ineligible split.
+        *LinMem<uint32_t>(RtEnv(cx).layoutCellsPtr + 8 * i + 4) =
+            16 + 8 * uint32_t(fields.size());
       }
+      RtLayouts(cx).extLen.push_back((bound - 16) / 8);
+      RtLayouts(cx).claims.emplace_back(row.claims, row.claims + row.nfields);
+      RtLayouts(cx).rows.push_back(std::move(fields));
     }
   }
   JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
@@ -7622,7 +7579,8 @@ static const NightSlotTable& NightSlotTableFor(JSContext* cx, uint32_t layout) {
   std::vector<std::pair<uint64_t, uint32_t>> ext;
   for (const auto& cand : RtLayouts(cx).rows) {
     if (cand.size() <= atoms.size() ||
-        !std::equal(atoms.begin(), atoms.end(), cand.begin())) {
+        !js::night::LayoutRowIsPrefix(atoms.data(), atoms.size(), cand.data(),
+                                      cand.size())) {
       continue;
     }
     for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size()); i++) {
@@ -7819,7 +7777,8 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
     bool ext = false;
     for (const auto& cand : RtLayouts(cx).rows) {
       if (cand.size() <= atoms.size() ||
-          !std::equal(atoms.begin(), atoms.end(), cand.begin())) {
+          !js::night::LayoutRowIsPrefix(atoms.data(), atoms.size(),
+                                        cand.data(), cand.size())) {
         continue;
       }
       for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size());

@@ -547,6 +547,7 @@ pub fn build_inprocess_batch(
         accessorCachePtr: env.accessor_cache_base,
         methodCellsPtr: env.method_cells_base,
         methodCellsLen: env.method_cells_len,
+        layoutCellsLen: super::layout_cells_len(env.layout_ctors.len()),
     };
 
     let mut header = [0u32; ENV_DESC_WORDS];
@@ -838,6 +839,18 @@ mod tests {
         };
         // gslotsPtr is the fixed-region (first-allocation) base.
         assert_eq!(region("gslotsPtr"), 0x1000_0000);
+        // layoutCellsLen covers one cell per serialized layout row (the
+        // row-count word follows the flags word of the layout table).
+        let layout_off = region("layoutPtr") as usize;
+        let rows = u32::from_le_bytes(
+            out.env_desc[layout_off + 4..layout_off + 8]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(
+            region("layoutCellsLen"),
+            crate::wasm::layout_cells_len(rows as usize)
+        );
         // The strlit blob and every Table word (each followed by its Len)
         // stay inside the descriptor buffer.
         assert!((word(2) + word(3)) as usize <= out.env_desc.len());
@@ -858,6 +871,14 @@ mod tests {
 
         let reassembled = runner_wrap(&out.blobs, &out.extern_sigs);
         wasmparser::validate(&reassembled).expect("reassembled batch validates");
+    }
+
+    #[test]
+    fn layout_cells_len_is_one_cell_per_row() {
+        use crate::wasm::layout_cells_len;
+        assert_eq!(layout_cells_len(0), 0);
+        assert_eq!(layout_cells_len(1), 8);
+        assert_eq!(layout_cells_len(0x7FFE), 8 * 0x7FFE);
     }
 
     /// The runtime's X-macro (`NightHelperList.h`, which sizes the import
