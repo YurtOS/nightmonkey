@@ -6565,4 +6565,194 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         report("restamp", &|k| hex_list(&seen[&k].2), restamp);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
+
+    /// `function C() { this.a = 1 }` built through the builder's entry
+    /// point as the standalone constructor of the layout with early key
+    /// `k`: the printed module, and whether it has a layout row for the id.
+    fn built_standalone_ctor(
+        h: Helpers,
+        source: &Source,
+        opts: &Options,
+        names: &Names,
+        s: &Script,
+        a: NameId,
+        k: u32,
+    ) -> (String, bool) {
+        let sid = ScriptId::new(0);
+        let mut stamp_ctors = HashMap::default();
+        stamp_ctors.insert(
+            sid,
+            StampCtorIn {
+                cell_addr: 0,
+                layout_id: k - 1,
+                fields: vec![a],
+                masks: vec![Claim::NONE],
+                ranges: vec![None],
+                prefix_keys: Vec::new(),
+                ext_bound: 0,
+                closable: false,
+            },
+        );
+        let ctx = TranslateCtx {
+            stamp_ctors_in: &stamp_ctors,
+            ..empty_ctx(h, source, opts)
+        };
+        let (mut mm, f) =
+            crate::wasm::mir::build::build(&ctx, names, sid, s, false).expect("build");
+        let row = mm.layouts.contains_key(&crate::ids::LayoutKey::new(k - 1));
+        mm.funcs.push(f);
+        (crate::mir::print::print_module(&mm), row)
+    }
+
+    /// Site 5: a standalone constructor's `this` is hinted as under
+    /// construction (and so guarded with `guard.ctor`, its adds
+    /// `init_field`s) only for a layout with an early key.
+    #[test]
+    fn early_key_standalone_hint() {
+        const CTOR: [&str; 4] = [
+            "guard.ctor",
+            "init_field",
+            "constructing(",
+            "publish_layout",
+        ];
+        let (_, h) = module_with_helpers();
+        let source = Source {
+            objects: vec![SourceObject::String(JsString::from("a"))],
+            global_object: None,
+            selfhosted: Vec::new(),
+            regex_programs: Vec::new(),
+        };
+        let opts = Options::default();
+        let mut names = Names::default();
+        let a = names.intern_str("a");
+        // FunctionThis; One; StrictSetProp "a"; Pop; RetRval
+        let code = vec![
+            op_byte(JSOp::FunctionThis),
+            op_byte(JSOp::One),
+            op_byte(JSOp::StrictSetProp),
+            0,
+            0,
+            0,
+            0,
+            op_byte(JSOp::Pop),
+            op_byte(JSOp::RetRval),
+        ];
+        let mut s = script(code, 0);
+        s.gcthings = vec![SourceObjectId::new(0)];
+        let build = |k: u32| built_standalone_ctor(h, &source, &opts, &names, &s, a, k);
+        // What is wrong with the build for an unrepresentable `k`.
+        let wrong = |k: u32| -> Option<String> {
+            let (text, row) = build(k);
+            let mut why = Vec::new();
+            let emitted: Vec<&str> = CTOR.iter().copied().filter(|w| text.contains(w)).collect();
+            if !emitted.is_empty() {
+                why.push(format!("{} emitted", emitted.join(", ")));
+            }
+            if !text.contains("ctor.stamp v") {
+                why.push("no ctor.stamp".to_string());
+            }
+            if row {
+                why.push(format!("a layout row L{}", k - 1));
+            }
+            (!why.is_empty()).then(|| why.join("; "))
+        };
+        let mut failures = Vec::new();
+        let (text, _) = build(K_OK);
+        for want in ["guard.ctor v", "init_field", "constructing("] {
+            if !text.contains(want) {
+                failures.push(format!("standalone hint k={K_OK:#x}: no {want}"));
+            }
+        }
+        for k in K_BAD {
+            if let Some(why) = wrong(k) {
+                failures.push(format!("standalone hint k={k:#x}: {why}"));
+            }
+        }
+        let bad: Vec<u32> = (0x1000..=0x7FFFu32)
+            .filter(|&k| wrong(k).is_some())
+            .collect();
+        if let Some(&first) = bad.first() {
+            failures.push(format!(
+                "standalone hint every k: {} of 28672 fail, first k={first:#x}: {}",
+                bad.len(),
+                wrong(first).unwrap()
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// A `guard.ctor` of layout `id` on an unboxed `this`.
+    fn guard_ctor_mir(id: u32) -> crate::mir::Module {
+        crate::mir::parse(&format!(
+            "func @s1 (formals=0, locals=0, depths={{0:0}}) {{
+  root entry b0
+b0(v0: obj{{Function(s1)}}, v1: val):
+  guard.unbox.obj v1 -> ok b1(v2: obj), fail b9
+b1(v2: obj):
+  guard.ctor v2 L{id}, 0 -> ok b2(v3: obj{{L{id} slots constructing(0)}}), fail b9
+b2(v3: obj{{L{id} slots constructing(0)}}):
+  return v1
+b9:
+  exit pc=0 this=v1 args=[] locals=[] rval=v1 stack=[]
+}}
+"
+        ))
+        .expect("parse")
+    }
+
+    /// Site 3: `guard.ctor` of a layout with no early key is refused with a
+    /// `BUG:` error (the strict coverage gate fails on it), never lowered.
+    #[test]
+    fn early_key_guard_ctor() {
+        /// Sentinel, key field, SLOTS and the 16 field bits.
+        const MASK: u32 = 0xBFFE_FFFF;
+        const REFUSAL: &str = "BUG: guard.ctor of a layout with no early key";
+        let outcome = |m: &mut Module<'static>, h: Helpers, k: u32| -> Option<String> {
+            match lower_mir_into(m, h, &guard_ctor_mir(k - 1)) {
+                Ok(body) => Some(format!(
+                    "lowered, comparand {}",
+                    hex_list(&masked_eq_consts(&body, MASK))
+                )),
+                Err(e) if e == REFUSAL => None,
+                Err(e) => Some(format!("error {e:?}")),
+            }
+        };
+        let (mut m, mut h) = module_with_helpers();
+        let mut failures = Vec::new();
+        match lower_mir_into(&mut m, h, &guard_ctor_mir(K_OK - 1)) {
+            Ok(body) => {
+                let c = masked_eq_consts(&body, MASK);
+                if c != [0xBFFE_0000] {
+                    failures.push(format!(
+                        "guard.ctor k={K_OK:#x}: comparand {}, want [bffe0000]",
+                        hex_list(&c)
+                    ));
+                }
+            }
+            Err(e) => failures.push(format!("guard.ctor k={K_OK:#x}: error {e:?}")),
+        }
+        for k in K_BAD {
+            if let Some(o) = outcome(&mut m, h, k) {
+                failures.push(format!("guard.ctor k={k:#x} {o}"));
+            }
+        }
+        let (mut n, mut first) = (0, None);
+        for (i, k) in (0x1000..=0x7FFFu32).enumerate() {
+            // A fresh module every 1,024 values (a failed lowering may
+            // leave the shared one with stray functions).
+            if i % 1024 == 0 {
+                (m, h) = module_with_helpers();
+            }
+            if let Some(o) = outcome(&mut m, h, k) {
+                n += 1;
+                first.get_or_insert((k, o));
+            }
+        }
+        if let Some((k, o)) = first {
+            failures.push(format!(
+                "guard.ctor every k: {n} of 28672 fail, first k={k:#x} {o}"
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }
