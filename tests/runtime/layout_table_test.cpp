@@ -856,6 +856,25 @@ void accept_marks_block_accepted() {
   CHECK(b.range().len == f.layout.len);
   CHECK(b.atomCount() == 3);  // install builds and checks this many atoms
 }
+// The block owns a copy of the atom table taken at acceptance; install reads
+// that copy, so input bytes changed afterwards (heap reuse on the snapshot
+// path) do not reach it.
+void accept_owns_atom_copy() {
+  Fixture f;
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(f.accept(&b));
+  Bytes want = GoodAtoms();
+  NightRange a = b.atoms();
+  CHECK(a.len == want.len());
+  CHECK(a.base != 0);
+  CHECK(!NightRangesOverlap(a, f.atoms));
+  if (gCaseFailed) {
+    return;
+  }
+  memset(LinMem<void>(f.atoms.base), 0xEE, f.atoms.len);
+  CHECK(memcmp(LinMem<const uint8_t>(a.base), want.b.data(), want.len()) == 0);
+  CHECK(NightCountAtoms(a.base, a.len) == b.atomCount());
+}
 void accept_reuse_parser_failure() {
   Fixture good;
   NightLayoutBlock b;
@@ -1273,6 +1292,7 @@ const Case kCases[] = {
     CASE(accept_cells_on_layout_rejected),
     CASE(accept_null_cells_with_rows),
     CASE(accept_marks_block_accepted),
+    CASE(accept_owns_atom_copy),
     CASE(accept_reuse_parser_failure),
     CASE(accept_reuse_first_check_failure),
     CASE(accept_reuse_last_check_failure),

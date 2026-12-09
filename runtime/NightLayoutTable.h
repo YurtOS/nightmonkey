@@ -205,6 +205,8 @@ class NightLayoutBlock {
   bool accepted() const { return accepted_; }
   // The atom count the row ids were checked against (0 until accepted).
   uint32_t atomCount() const { return atomCount_; }
+  // The block's own copy of the atom table, which install reads (stub).
+  NightRange atoms() const { return {}; }
   Cursor cursor() const { return Cursor(*this); }
 
   // Takes ownership of `words` (malloc'd, `nwords` long); not accepted.
