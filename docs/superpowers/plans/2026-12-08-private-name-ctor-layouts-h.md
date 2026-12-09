@@ -189,8 +189,8 @@ inline uint32_t NightCountAtoms(uint32_t base, uint32_t len);
 class NightLayoutBlock;
 
 // Pure. nullptr = the table is consistent (and *out filled, not yet "accepted");
-// otherwise the reason, a static string. Checks 1-7 (Task 3) run on the input bytes; the
-// block is allocated and the words copied only after all of them passed.
+// otherwise the reason, a static string. After check 1 the input is copied once into the
+// buffer that becomes the block, and checks 2-7 (Task 3) read only that copy (delta 15).
 // onCompare is called once per row comparison of the bound recomputation (ordering and
 // prefix tests); production uses the default no-op, the work-bound test passes a counter.
 struct NightNoOp { void operator()() const {} };
@@ -365,7 +365,9 @@ tests).** Every count is checked before any arithmetic that uses it:
 
 1. `layout.len >= 8`, else `layout table has no header`.
 2. `rowCount < 0x7FFF` (`LayoutKey::LIMIT`, `compiler/src/ids.rs:132`), else
-   `row count out of range`. Nothing is allocated or multiplied by `rowCount` before this.
+   `row count out of range`. Nothing is allocated or multiplied by `rowCount` before this
+   (the one earlier allocation is the owned copy of the input, sized by the range-checked
+   `layout.len`; delta 15).
 3. Per row, in wire order, with a remaining-byte count:
    a. 4 bytes for `nfields`, else `partial row`;
    b. `nfields <= 16`, else `row has more than 16 fields`: **before** the row's extent
@@ -377,8 +379,8 @@ tests).** Every count is checked before any arithmetic that uses it:
 5. `uint64_t(8) * rowCount == cells.len`, else `cells length does not match the row count`.
 6. `cells.base % 8 == 0`, else `cells not aligned`.
 7. Each serialized bound equals the recomputed one, else `wrong bound`.
-8. Only now the block is allocated and the words copied; a failed allocation (of the
-   temporary row index, at most `0x7FFE` entries, or of the block) is `out of memory`.
+8. Only now the owned copy is published as the block; a failed allocation (of the copy,
+   or of the temporary row index, at most `0x7FFE` entries) is `out of memory`.
    The row index is a `malloc`'d array of `uint32_t` offsets sorted with `std::sort`, not a
    `std::vector`: exceptions are off in this build, so a failed vector allocation aborts
    instead of returning the reason.
@@ -432,15 +434,15 @@ tests).** Every count is checked before any arithmetic that uses it:
   rows are identical.) Each row's bound must equal `16 + 8 * max`.
   - Green: `layout-table tests: <N> passed, 0 failed`; update `EXPECTED`.
 - [ ] **3.3** Mutation check, recorded in the PR (each must turn a named test red, then
-  revert): `nfields <= 16` to `<= 17`; checks 3b and 3c swapped (red on the
-  `nfields = 17`, no payload case); check 3b removed (red on the **fully backed** 17-field
-  row with valid atom ids, a consistent bound and matching `cells.len`, which the mutant
-  accepts; run that one named case in isolation, by name: the test executable takes an
-  optional case-name argument and then runs only that case,
-  `"$B/bin/wasm-jit-runner" --dir / "$B/bin/night-layout-test" -- parse_rejects_17_fields_backed; echo "exit $?"`
-  (the wrapper and `EXPECTED` are unchanged: the wrapper passes no argument and always
-  runs every case), since the mutant is not safe on the
-  `0x2000_0000` fixture); the
+  revert): `nfields <= 16` to `<= 17`, and check 3b removed: both red on the
+  deterministic killers `parse_rejects_17_fields_no_payload` (`partial row`) and
+  `parse_rejects_order_row_before_trailing` (`trailing bytes`), each run by name (the test
+  executable takes an optional case-name argument; the wrapper and `EXPECTED` are
+  unchanged). As built (code review round 1): the fully backed 17-field case is an
+  exact-reason regression, not a mutant killer. Under a cap mutant it reaches the 16-word
+  scratch copy, which before delta 15 overran it (a verdict through undefined behaviour)
+  and now aborts in `fieldsOf`. Checks 3b and 3c swapped (red on the
+  `nfields = 17`, no payload case); the
   block allocated before check 1 (no test can see this: verify by reading, and say so); the
   bound comparison to
   `>=`; the pop-propagation removed; the recomputation replaced by the quadratic scan of
@@ -1044,6 +1046,23 @@ limit of 7.
     the real path the guard can only be shown with a seeded producer (Task 5.3), and its
     standing cover is the unit tests of Task 5.1. A fact for the PR description; no scope
     change.
+
+15. **The parser checks an owned copy of its input** (code review round 1, Astra; as built).
+    The plan allocated the block last, so that no allocation was sized from an extent not
+    yet known to be backed. But on the snapshot path the layout range is only known to be
+    inside linear memory, not owned: it can name free heap memory that the parser's own
+    allocations reuse. A scratch store could then change bytes already checked (a row's
+    `nfields` sized a copy into a 16-word stack array), and the final copy could hand install
+    bytes that differ from the checked ones. `NightAcceptLayout` checks the input range
+    before parsing, so a copy sized by `layout.len` is bounded by real memory and the
+    allocate-last reason no longer applies. After check 1 the parser now copies the input
+    once (`memmove`, since the range may overlap the new buffer) into the buffer that
+    becomes the block, and checks 2-7 read only that copy; `fieldsOf` aborts on a count over
+    16. Red: `parse_input_in_reused_heap`. The atom input has the same exposure between
+    acceptance and install: `BuildAtoms` re-walks it at install, bounded on its own by
+    `NightWalkAtoms`. The block now carries the accepted atom count; install reserves with
+    it and asserts that the walk built that many atoms, so a changed table cannot leave row
+    ids indexing past it.
 
 ## Review log
 
