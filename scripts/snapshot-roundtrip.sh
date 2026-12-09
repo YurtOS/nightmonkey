@@ -5,7 +5,11 @@
 # `nightmonkey --shell <build>/bin/js` wizens the program (its top level runs
 # into the image), keeps the raw snapshot and writes the AOT module; both are
 # restored with `wasmtime run`, which calls main(). Each restore must exit 0
-# and print exactly the expected stdout.
+# and print exactly the expected stdout. With the built-in fixture, which
+# prints nightTierEnabled(), each restore must also print exactly one
+# `night-tier: <v>` line (false for the raw snapshot, true for the AOT
+# module); it is removed before the comparison. A caller's program keeps the
+# exact-output contract.
 # The runner is $WASMTIME, else `wasmtime` on PATH, else $HOME/bin/wasmtime.
 # $WASMTIME_FLAGS (split on whitespace only: no quoting, no globbing; default
 # empty) goes between `run` and the module, e.g. "-W unknown-imports-trap".
@@ -28,9 +32,11 @@ fail() {
 }
 
 here=$(cd "$(dirname "$0")/.." && pwd)
+tiers=()
 case $# in
   0 | 1) program=$here/tests/fixtures/snapshot-roundtrip/main.js
-         expected=$here/tests/fixtures/snapshot-roundtrip/expected.txt ;;
+         expected=$here/tests/fixtures/snapshot-roundtrip/expected.txt
+         tiers=(false true) ;;
   3) program=$2; expected=$3 ;;
   *) usage ;;
 esac
@@ -76,16 +82,23 @@ status=0
 [ -s "$snapshot" ] || fail "kept snapshot is empty or missing: $snapshot"
 [ -s "$module" ] || fail "AOT module is empty or missing: $module"
 
-restore() { # <label> <module>
-  local out=$work/$1.stdout status=0
+restore() { # <label> <module> [<expected night-tier value>]
+  local out=$work/$1.stdout status=0 count
   # ${a[@]+...}: an empty array is "unbound" under set -u in bash < 4.4.
   "$runner" run ${runner_flags[@]+"${runner_flags[@]}"} "$2" > "$out" || status=$?
   [ "$status" -eq 0 ] || fail "restored $1 exited with status $status"
+  if [ $# -ge 3 ]; then
+    count=$(grep -c '^night-tier: ' "$out") || true
+    [ "$count" -eq 1 ] || fail "restored $1: expected exactly one night-tier line, got $count"
+    grep -qx "night-tier: $3" "$out" || fail "restored $1: expected night-tier: $3"
+    grep -v '^night-tier: ' "$out" > "$out.rest" || true
+    out=$out.rest
+  fi
   if ! cmp -s "$expected" "$out"; then
     diff -u "$expected" "$out" >&2 || true
     fail "restored $1 output differs from $expected"
   fi
 }
-restore snapshot "$snapshot"
-restore "AOT module" "$module"
+restore snapshot "$snapshot" ${tiers[@]+"${tiers[0]}"}
+restore "AOT module" "$module" ${tiers[@]+"${tiers[1]}"}
 echo "snapshot round-trip passed: $program"

@@ -54,7 +54,7 @@ sys.exit(int(os.environ.get("RUNNER_STATUS", "0")))
 
 # Commands the script runs besides shell builtins; the tests' PATH holds only
 # these, so no host wasmtime can be found.
-SCRIPT_UTILITIES = ("basename", "cmp", "diff", "dirname", "mktemp", "rm")
+SCRIPT_UTILITIES = ("basename", "cmp", "diff", "dirname", "grep", "mktemp", "rm")
 
 
 def write_tool(path, body):
@@ -107,8 +107,8 @@ class SnapshotRoundtripTests(unittest.TestCase):
             "WASMTIME": str(self.runner),
             "CALLS": str(self.calls),
             "RUNNER_ARGV": str(self.root / "runner-argv"),
-            "SNAPSHOT_OUTPUT": self.expected,
-            "AOT_OUTPUT": self.expected,
+            "SNAPSHOT_OUTPUT": "night-tier: false\n" + self.expected,
+            "AOT_OUTPUT": "night-tier: true\n" + self.expected,
         }
 
     def run_script(self, *args, unset=(), cwd=None, **extra):
@@ -148,9 +148,23 @@ class SnapshotRoundtripTests(unittest.TestCase):
     def test_builtin_fixture_requires_a_tier_line(self):
         # Both restores print exactly the expected output and no tier line:
         # an inactive tier must not pass the built-in fixture.
-        result = self.run_script()
+        result = self.run_script(SNAPSHOT_OUTPUT=self.expected, AOT_OUTPUT=self.expected)
         self.assert_fails(result, 1,
                           "restored snapshot: expected exactly one night-tier line", True)
+
+    def test_wrong_tier_on_the_aot_module_fails(self):
+        result = self.run_script(AOT_OUTPUT="night-tier: false\n" + self.expected)
+        self.assert_fails(result, 1, "restored AOT module: expected night-tier: true", True)
+
+    def test_wrong_tier_on_the_snapshot_fails(self):
+        result = self.run_script(SNAPSHOT_OUTPUT="night-tier: true\n" + self.expected)
+        self.assert_fails(result, 1, "restored snapshot: expected night-tier: false", True)
+
+    def test_duplicate_tier_line_fails(self):
+        result = self.run_script(AOT_OUTPUT="night-tier: true\n" + self.expected
+                                 + "night-tier: true\n")
+        self.assert_fails(result, 1,
+                          "restored AOT module: expected exactly one night-tier line", True)
 
     def test_passes_with_tier_lines(self):
         result = self.run_script(SNAPSHOT_OUTPUT="night-tier: false\n" + self.expected,
@@ -172,11 +186,13 @@ class SnapshotRoundtripTests(unittest.TestCase):
         self.assertIn(f"nightmonkey --shell {other}/bin/js {program} ", self.call_log()[0])
 
     def test_restored_snapshot_output_differs(self):
-        result = self.run_script(SNAPSHOT_OUTPUT=self.expected + "extra\n")
+        result = self.run_script(
+            SNAPSHOT_OUTPUT="night-tier: false\n" + self.expected + "extra\n")
         self.assert_fails(result, 1, "restored snapshot output differs", True)
 
     def test_restored_aot_output_differs(self):
-        result = self.run_script(AOT_OUTPUT=self.expected.replace("6765", "6766"))
+        result = self.run_script(
+            AOT_OUTPUT="night-tier: true\n" + self.expected.replace("6765", "6766"))
         self.assert_fails(result, 1, "restored AOT module output differs", True)
 
     def test_runner_failure_with_matching_output_fails(self):
