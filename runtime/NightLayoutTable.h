@@ -463,7 +463,8 @@ inline const char* NightAcceptLayout(const NightEnvDesc& env, uint64_t memBytes,
 // offsets and lengths against the buffer, before rebasing; the region words
 // into *env; NightAcceptLayout, with the buffer as a range no write may
 // touch and the string-literal destination as a second write; the
-// string-literal extent; the copy, last. nullptr = ok.
+// string-literal extent; the copy, last. nullptr = ok; on a failure *table
+// holds no accepted block.
 inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
                                       uint64_t memBytes, NightEnvDesc* env,
                                       NightLayoutBlock* table) {
@@ -519,6 +520,7 @@ inline const char* NightInprocPrepare(const uint8_t* desc, uint32_t descLen,
   }
   if (strlit.len) {
     if (strlitOff > descLen || strlitLen > descLen - strlitOff) {
+      *table = NightLayoutBlock();  // a failure never leaves an accepted block
       return "environment descriptor string table truncated";
     }
     memcpy(LinMem<void>(strlitAddr), desc + strlitOff, strlitLen);
