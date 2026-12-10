@@ -805,6 +805,18 @@ impl Parser {
                     while !self.eat_punct("}") {
                         if self.eat_word("hole") {
                             l.fields.push(None);
+                        } else if self.at_word("priv")
+                            && !matches!(self.peek_at(1), Some(Tok::Punct(":")))
+                        {
+                            // `priv` alone is an opaque slot; `priv: T` is
+                            // a field named "priv", as before.
+                            self.pos += 1;
+                            if !l.define_opaque(l.fields.len()) {
+                                return self.err(format!(
+                                    "layout L{k}: `priv` at slot {}, past a row's last",
+                                    l.fields.len()
+                                ));
+                            }
                         } else if self.eat_word("named") {
                             let name = self.atom()?;
                             self.expect_punct(":")?;

@@ -157,6 +157,9 @@ impl<'s, 'a> Run<'s, 'a> {
             .fields
             .iter()
             .map(|&n| {
+                if names.is_private(n) {
+                    return (None, MType::VAL_TOP);
+                }
                 let a = Some(self.mm.intern_atom(names.get(n).chars()));
                 let claim = match claims.and_then(|m| m.get(&n)).filter(|c| !c.is_none()) {
                     Some(&c) => MType::val(claim_tags(c)),

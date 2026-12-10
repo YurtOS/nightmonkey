@@ -739,12 +739,14 @@ pub fn print_module(m: &Module) -> String {
             let fields: Vec<_> = l
                 .fields
                 .iter()
-                .map(|f| match f {
+                .enumerate()
+                .map(|(i, f)| match f {
                     Some(f) => format!(
                         "{}: {}",
                         atom(Some(m), f.name),
                         type_str_in(Some(m), &f.claim)
                     ),
+                    None if l.is_opaque(i) => "priv".into(),
                     None => "hole".into(),
                 })
                 .chain(l.named.iter().map(|f| {

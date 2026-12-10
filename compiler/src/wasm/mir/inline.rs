@@ -244,6 +244,13 @@ fn merge_module(mm: &mut Module, k: &Module) -> Result<Maps, String> {
             mine.fields.resize(lay.fields.len(), None);
         }
         for (i, fd) in lay.fields.iter().enumerate() {
+            // An opaque slot has no `FieldDef`: its bit goes first.
+            if lay.is_opaque(i) {
+                if !mine.define_opaque(i) {
+                    return Err("inline: layouts disagree on a field".into());
+                }
+                continue;
+            }
             let Some(fd) = fd else { continue };
             let def = FieldDef {
                 name: maps.atom(fd.name),

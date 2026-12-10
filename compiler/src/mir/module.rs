@@ -50,6 +50,9 @@ impl Layout {
         if self.fields.len() <= slot {
             self.fields.resize(slot + 1, None);
         }
+        if self.is_opaque(slot) {
+            return false;
+        }
         match &self.fields[slot] {
             None => self.fields[slot] = Some(def),
             Some(f) => return *f == def,
@@ -62,8 +65,17 @@ impl Layout {
     /// constructor's row can have (`LAY_CAP`): only such a row has a
     /// private name.
     pub fn define_opaque(&mut self, slot: usize) -> bool {
-        let _ = slot;
-        false
+        if slot >= crate::constants::LAY_CAP {
+            return false;
+        }
+        if self.fields.len() <= slot {
+            self.fields.resize(slot + 1, None);
+        }
+        if self.fields[slot].is_some() {
+            return false;
+        }
+        self.opaque = self.opaque.with(slot as u32);
+        true
     }
 
     pub fn is_opaque(&self, slot: usize) -> bool {
