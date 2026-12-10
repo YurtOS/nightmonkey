@@ -32,7 +32,9 @@ import sys
 
 EXIT, BLOCK = 90, 98
 STATIC_EXIT = re.compile(r"night: mir exit (\d+) sid#(\d+) pc (\d+) (.+)")
-STATIC_BLOCK = re.compile(r"night: mir block (\d+) sid#(\d+) (b\d+)((?: \S+)*)")
+# The block, a space, then its ops joined by spaces (flow.rs): a block with
+# no ops ends in the space.
+STATIC_BLOCK = re.compile(r"night: mir block (\d+) sid#(\d+) (b\d+) ((?:\S+(?: \S+)*)?)")
 COUNT = re.compile(r"night: census kind (\d+) id (\d+) n (\d+)")
 SITES = re.compile(r"night: census sites (\d+)")
 CLAIMED = ("night: mir exit ", "night: mir block ", "night: census ")
