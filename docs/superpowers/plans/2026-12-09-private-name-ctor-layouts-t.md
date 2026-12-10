@@ -525,7 +525,7 @@ tests (AOT lane; the directive is not evaluated in the interpreter lane,
   | every number | a JS number that is exactly an integer in range: no `NaN`, negative, fraction, or value that would wrap (`2**32 + id`) |
   | `layoutId` | below `0xFFFF`, and an **installed** row (`NightInstalledLayoutRow(cx, id)` is not null) |
   | `nFields` | **equal** to that row's field count |
-  | `keepBits` | a subset of `SLOTS \| TYPES \| RANGES \| CLOSED` (`0x400B0000`): not the sentinel, not the early-key bits, not the low half |
+  | `keepBits` | a subset of `SLOTS \| CLOSED` (`0xA0000`): not `TYPES` or `RANGES`, not the sentinel, not the early-key bits, not the low half (PR review round 1, F1) |
   | each prefix | 0, or at most `0xFFFF` with `prefix - 1` an installed row that is a **proper, nonempty prefix** of the target row: not empty, shorter than the target, and `LayoutRowIsPrefix` |
 
   In the interpreter lane no layout is installed, so every call is refused.
@@ -537,6 +537,17 @@ tests (AOT lane; the directive is not evaluated in the interpreter lane,
   (the table parser accepts `nfields = 0`, `NightLayoutTable.h:327-330`) would let an object
   advance to any row its slots cover, and an equal row under another id would let a stamped
   object move to an unrelated row and keep `TYPES`.
+
+  `TYPES` and `RANGES` are not keepable from script, although compiled code passes them (PR
+  review round 1, F1). They are claims about the values in the slots under one layout's
+  predictions, and only the compiler can establish them: it passes them where it has proved
+  the target row's predictions for those values. The helpers keep `w0 & keepBits`, so a
+  script passing them could carry an object's claims onto another row whose predictions
+  differ, and `RANGES` is read with no check (`NightObjectWord.h`, the store policy). With
+  them excluded, what a script can still do is the residual below (wrong property names,
+  #83), with no type or range claim attached. No epoch bump is added: a restamp writes no
+  slot value, and dropping a claim bit leaves true what a caller's facts describe (the
+  production restamp's contract, `NightRuntime.cpp`, the restamp helper's comment).
 
   **What is not checked, in the hook or in the helpers** (named here, in the hook's comment
   and in delta 13): the receiver's property names. The helpers test the receiver's word (the
@@ -933,9 +944,12 @@ Red, feature absent:
 +// code), so a script may pass only what compiled code passes: integers in
 +// range, `layoutId` an installed row and `nFields` its field count, each
 +// prefix an installed row that is a proper nonempty prefix of it (the
-+// compiler's rule for a delegate's prefixes), and only bits a stamp may
-+// keep. A refused call throws and changes nothing. An accepted one is still
-+// the helper's decision: read the word.
++// compiler's rule for a delegate's prefixes), and as keep bits only SLOTS
++// and CLOSED. TYPES and RANGES are claims about the values in the slots
++// under one layout's predictions, which only the compiler can establish
++// (RANGES is read with no check), so a script may not carry them onto
++// another row. A refused call throws and changes nothing. An accepted one
++// is still the helper's decision: read the word.
 +// Not checked, here or in the helpers: the object's property names. The
 +// helpers test the word and that the object's slots cover the row. So an
 +// object under the sentinel with no early key takes any installed row its
@@ -943,12 +957,11 @@ Red, feature absent:
 +// (NightAddPropCheck) leaves eligible when some installed extension of that
 +// row predicts the added name at its slot and the slot is a fixed one, takes
 +// any listed extension, also one that names the slot differently (issue
-+// #83). That is why the hooks
++// #83), with no type or range claim attached. That is why the hooks
 +// exist in the test lane's shell only.
 +static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
 +  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-+  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordTypes |
-+                         js::night::kWordRanges | js::night::kWordClosed;
++  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordClosed;
 +  uint32_t a[7] = {};
 +  bool ok = (args.length() == 4 || args.length() == 8) && args[0].isObject();
 +  for (unsigned i = 1; ok && i < args.length(); i++) {
@@ -1071,6 +1084,10 @@ baseline` and in the interpreter lane):
 | H10 | `nFields` not compared with the row | fixture, AOT and baseline | `:58` `... [0,1,131072,3,0,0,0]` |
 | H14 | a short `nFields` accepted (revision 2's rule: at most the row's) | fixture, AOT and baseline | `:58` `... [0,1,131072,3,0,0,0]` |
 | H11 | keep bits not limited | fixture, AOT and baseline | `:58` `... [0,2,393216,3,0,0,0]` (`SLOTS \| 0x40000`) |
+| H11T | `TYPES` keepable again (PR review round 1) | fixture, AOT and baseline | `:58` `... [0,2,65536,3,0,0,0]` (`TYPES`) |
+| H11R | `RANGES` keepable again (PR review round 1) | fixture, AOT and baseline | `:58` `... [0,2,1073741824,3,0,0,0]` (`RANGES`) |
+| H11N | `CLOSED` not keepable (`kKeep` narrowed to `SLOTS`; PR review round 1) | fixture, AOT and baseline | `:104` `Error: nightTestStamp: ...` (the accepted restamp asks for `SLOTS \| CLOSED`) |
+| H9b | a missing row read as a one-field row (PR review round 1, F4) | fixture, **interpreter lane** | `:58` `... [0,1,131072,0,0,0,0]` (row 0, one field, `SLOTS`, no prefix). Before the interpreter-lane case for it was added, the fixture passed on this mutant in every lane |
 | H12 | prefixes not checked at all | fixture, AOT and baseline | `:58` `... [0,2,131072,60001,0,0,0]` |
 | H15 | a prefix need only be installed (revision 2's rule) | fixture, AOT and baseline | `:58` `... [0,2,131072,4,0,0,0]` (`P`'s row, which is no prefix of `B`'s) |
 | H19 | a prefix need not be proper (revision 3's rule: `LayoutRowIsPrefix` alone) | fixture, AOT and baseline | `:58` `... [0,2,131072,1,0,0,0]` (`B`'s own row) |
@@ -1086,13 +1103,14 @@ On A3 it is the other way round, for the `js-inproc` image (whose bytes are not 
 
 Every mutant but H13 and H18 is killed; those two cannot be, for the reasons in their rows.
 Each row of the acceptance table has its mutant: integers H8, `layoutId` H9, `nFields` H10
-and H14, keep bits H11, prefixes H12, H15, H16, H17 and H19. Which run each row is from:
+and H14, keep bits H11, H11T, H11R and H11N, prefixes H12, H15, H16, H17 and H19. Which run each row is from:
 
 | Rows | Run on |
 |---|---|
 | H3, H4, H5, H8 to H12, H14 to H19 | revision 4's hook and fixture (the hook's code is the same in revision 5; only its comment changed) |
 | A, A2, A3, H1, H2, H6 | revision 3's; the code they change is the same since |
 | H13 | revision 2's hook; equivalent by construction, not run again |
+| H11, H11T, H11R, H11N, H9b | the PR's head after review round 1 (`/home/user/nm-logs/t-r1-mut-*.log`) |
 
 A2 is mandatory at execution: it is the control for the source guards, which
 `test_cmake_dist.py` cannot see. H1, H2 and H6 are killed by the lane-marker test of this
@@ -2737,8 +2755,9 @@ N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8) and round 4
     only. "No tables or no rows" is implemented as "no fact rows". A row given twice fails
     (not in the spec). The `private_inits` allowance is 1b's.
 13. **Hook hardening the spec does not ask for** (rounds 1 and 2): `nightTestStamp` accepts
-    only what compiled code passes (an installed row with its field count, real prefixes,
-    keepable bits), which needs one read-only runtime accessor; the hooks are not defined in
+    only what compiled code passes (an installed row with its field count, real prefixes),
+    and of the keep bits only `SLOTS` and `CLOSED` (`TYPES` and `RANGES` are claims only
+    the compiler can establish; Task 2), which needs one read-only runtime accessor; the hooks are not defined in
     a shell that is making a snapshot; the census checker reconciles the header's record
     count and refuses a repeated record. **Residual, not validated** (Task 2 has it in
     full): neither the hook nor the helpers look at the receiver's property names, and the
@@ -2749,7 +2768,8 @@ N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8) and round 4
     open: some other installed extension predicts that name at that slot, and the slot is
     below `nfixed` (the add check's `slot >= extLen` early return adds no case;
     Task 2 says why)
-    (YurtOS/nightmonkey#83, a property of the helper for compiled code too). That is covered by containment (the test lane's shell only; the
+    (YurtOS/nightmonkey#83, a property of the helper for compiled code too), with no type
+    or range claim attached. That is covered by containment (the test lane's shell only; the
     spec's round-7 decision, `:786-794`), not by a check.
 
 Process note (not a delta): this plan follows the checked-in `AGENTS.md` and
@@ -2972,3 +2992,26 @@ and the one serializer; the fixture assertion stays as the run-time check and th
 `!p->empty()` clause stays. The receiver-name residual is stated with its gates: the
 advance-ineligible bit set by `NightAddPropCheck`, leaving the existential-extension case
 of YurtOS/nightmonkey#83, linked in Task 2, delta 13 and the hook's comment.
+
+
+### PR review round 1 — PR at `a78d14d` — Claude, Codex, Astra
+
+The code listings above are the plan as executed before this round; the branch is the
+reference for the code after it. What changed:
+
+- **F1 (high).** `nightTestStamp` kept `TYPES` and `RANGES` on request. Now only `SLOTS`
+  and `CLOSED` (Task 2's table and its paragraph on `TYPES` and `RANGES`, delta 13, the
+  hook's comment). The fixture refuses `TYPES`, `RANGES` and each with `SLOTS`, and its
+  accepted restamp asks for `SLOTS | CLOSED` and checks that `CLOSED` is set, so a hook
+  narrowed to `SLOTS` fails too (H11T, H11R, H11N). Rebutted in the same finding: an epoch
+  bump on the hook's restamp (Task 2, the same paragraph).
+- **F2.** `census-check.py` reads a block line with no ops (`b<n> `, the emitter's
+  `ops.join(" ")` of nothing), and only that shape.
+- **F3.** `diff-facts.py --fail-on-diff` fails on a line that is not a `table key = value`
+  row (`likelier/dump.rs`), so a diagnostic-only dump or a keyless row no longer agrees
+  with itself; the reporting mode reads as before.
+- **F4.** An interpreter-lane case with a valid unsigned tuple whose only fault is the
+  missing row (H9b).
+- **F5.** `census-check.py` exits 2 with one line on an OUTPUT it cannot read.
+- **F6, F7.** The `Module::restamps` comment; `check-engine-release.sh` pins the
+  layout-table and build-level test steps.
