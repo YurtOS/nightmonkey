@@ -71,6 +71,23 @@ class DiffFactsTests(unittest.TestCase):
                                  (1, [f"diff-facts: FAIL: {path} gives ctor_nslots 11 twice"]))
         self.assertEqual(diff(CTOR, other)[:2], (0, []))
 
+    def test_a_line_that_is_not_a_fact_row_fails(self):
+        # likelier/dump.rs writes `table key = value` rows (and `#` lines):
+        # a diagnostic or a row without a key is no fact, even when both
+        # inputs have it.
+        for line in ("night: tier disabled", "ctor_stamp ", "ctor_stamp  = 1", "ctor_stamp = 1"):
+            for name, text in (("alone", line + "\n"), ("in a dump", CTOR.read_text() + line + "\n")):
+                with self.subTest(line=line, input=name):
+                    path = self.edited(lambda t: text)
+                    status, lines, _ = diff(path, path, "--fail-on-diff")
+                    self.assertEqual(status, 1, lines)
+                    self.assertIn(f"diff-facts: FAIL: {path}:{text.count(chr(10))}: not a `table key = value` row: "
+                                  f"{line!r}", lines)
+                    self.assertFalse([l for l in lines if l.startswith("diff-facts: ok")], lines)
+        # Without the mode it is still only a report.
+        path = self.edited(lambda t: "night: tier disabled\n")
+        self.assertEqual(diff(path, path)[:2], (0, []))
+
     def test_filters_are_rejected_in_the_mode(self):
         for option in (("--table", "ctor_nslots"), ("--script", "11"), ("--table", ""), ("--script", "")):
             with self.subTest(option=option):
