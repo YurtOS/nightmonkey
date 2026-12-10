@@ -3123,3 +3123,70 @@ impl Solver<'_> {
         found
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::likelier::engine::{CellKey, ConId};
+    use crate::likelier::types::CTX0;
+    use crate::source::Source;
+
+    /// The claims `emit_class_rows` gives the two entries of the row
+    /// `[P, a]` (P a private id), each with an int32 mask, a range and an
+    /// int32 class view: (prims, range, types, typed_prims).
+    type Claims = (Prims, Option<ValueRange>, Claim, Prims);
+    fn emitted_claims() -> (Option<ValueRange>, [Claims; 2]) {
+        let source = Source {
+            objects: Vec::new(),
+            global_object: None,
+            selfhosted: Vec::new(),
+            regex_programs: Vec::new(),
+        };
+        let gn = HashMap::default();
+        let opts = crate::options::Options::default();
+        let mut names = crate::ids::Names::default();
+        let p = names.intern_private(7, 2);
+        let a = names.intern_str("a");
+        let mut sv = Solver::new(&source, &gn, &opts, names);
+        let range = Some(ValueRange::new(0, 9));
+        let class = ClassId(1);
+        let mut plan = LayoutPlan::default();
+        plan.key_class.insert(0, class);
+        plan.rows.insert(
+            0,
+            LayoutRowFacts {
+                names: vec![p, a],
+                masks: vec![PRIM_INT32, PRIM_INT32],
+                ranges: vec![range, range],
+            },
+        );
+        for name in [p, a] {
+            let cell = sv.engine.cell(CellKey::ClassView { class, name });
+            sv.engine
+                .raise(cell, &TypeSet::prim(PRIM_INT32), (ConId(0), CTX0));
+        }
+        let mut facts = LikelyFacts::default();
+        sv.emit_class_rows(&mut facts, &plan, &HashSet::default());
+        let got = &facts.classes[&LayoutKey::new(0)].fields;
+        assert_eq!(got.iter().map(|f| f.name).collect::<Vec<_>>(), [p, a]);
+        let claims = |f: &ClassFieldFacts| (f.prims, f.range, f.types, f.typed_prims);
+        (range, [claims(&got[0]), claims(&got[1])])
+    }
+
+    /// A named entry keeps each of its four claims (the control: the
+    /// hand-built row and class view reach `emit_class_rows`).
+    #[test]
+    fn named_entry_keeps_its_claims() {
+        let (range, [_, named]) = emitted_claims();
+        let int32 = Claim::of_prims(PRIM_INT32);
+        assert_eq!(named, (PRIM_INT32, range, int32, PRIM_INT32));
+    }
+
+    /// An opaque entry is emitted with no claim at any level, whatever the
+    /// row and the class view hold for it.
+    #[test]
+    fn opaque_entry_claims_nothing() {
+        let (_, [opaque, _]) = emitted_claims();
+        assert_eq!(opaque, (Prims::EMPTY, None, Claim::NONE, Prims::EMPTY));
+    }
+}
