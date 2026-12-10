@@ -892,7 +892,7 @@ Red, feature absent:
  #include "shell/jsoptparse.h"
  #include "shell/jsshell.h"
  #include "vm/JSContext.h"
-@@ -113,7 +118,127 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
+@@ -113,7 +118,128 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
    return true;
  }
  
