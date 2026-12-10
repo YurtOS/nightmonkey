@@ -6795,12 +6795,17 @@ b9:
     }
 
     /// `env`'s layout table serialized as the producers do, as words, with
-    /// the atom table it filled.
+    /// the atom table it filled. The table is whole words.
     fn wire_of(env: &crate::wasm::EnvLayout, names: Names) -> (Vec<u32>, AtomTable) {
         let mut atoms = AtomTable::new(names);
         let bytes = crate::wasm::serialize_layout_table(env, &mut atoms);
-        let words = bytes
-            .chunks_exact(4)
+        let chunks = bytes.chunks_exact(4);
+        assert!(
+            chunks.remainder().is_empty(),
+            "the serialized table is {} bytes, not whole words",
+            bytes.len()
+        );
+        let words = chunks
             .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
             .collect();
         (words, atoms)
@@ -6892,8 +6897,10 @@ b9:
     fn private_ids_on_the_wire() {
         let mut names = Names::default();
         let [a, b, c] = ["a", "b", "c"].map(|n| names.intern_str(n));
-        let p = names.intern_private(7, 2);
+        // Q is interned first, so its id is the smaller one: the wire
+        // numbers by first use in the table (P is k 0), not by id.
         let q = names.intern_private(9, 2);
+        let p = names.intern_private(7, 2);
         let texts = [names.lossy(p), names.lossy(q)];
         // The unrelated row is the longer one: with P and Q collapsed to
         // one value, [P] would be a prefix of it and its bound would grow.
