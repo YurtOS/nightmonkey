@@ -136,6 +136,13 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 scripts/test-layout-table.py build
 
+      # The test-only shell globals: absent from js and from every snapshot
+      # image, present in the test lane's shell; and the census checker on
+      # live output. All of them must run: a skip here is a failure.
+      - name: Test hooks scope and census checker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/test-build-level.py build
+
       - name: Local regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 65
