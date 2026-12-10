@@ -408,16 +408,7 @@ fn main() -> Result<()> {
         let ext_len: Vec<usize> = env
             .layout_ctors
             .iter()
-            .map(|key| {
-                let fields = &env.likely_class_layouts[key];
-                env.layout_ctors
-                    .iter()
-                    .map(|e| &env.likely_class_layouts[e])
-                    .filter(|ef| ef.len() >= fields.len() && ef[..fields.len()] == fields[..])
-                    .map(Vec::len)
-                    .max()
-                    .unwrap_or(fields.len())
-            })
+            .map(|&key| env.ext_len(key))
             .collect();
         for (lid, key) in env.layout_ctors.iter().enumerate() {
             let fields = &env.likely_class_layouts[key];

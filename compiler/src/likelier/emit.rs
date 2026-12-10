@@ -43,6 +43,7 @@ use crate::ids::{
     ArgIndex, FormalIndex, LayoutKey, Pc, RegionRoot, ScriptId, Site, SlotIndex, VarId,
 };
 use crate::opsem::{Prims, PRIM_DOUBLE, PRIM_INT32, PRIM_NULL, PRIM_UNDEFINED};
+use crate::wasm::mir::stamp::row_is_prefix;
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
 /// cover. A class that has a constructor groups with every other class of
@@ -807,9 +808,8 @@ impl LayoutPlan {
                 continue;
             }
             let mut full = full_rows.expand(f);
-            let mut is_two_phase = full.len() > prefix.len()
-                && full.len() <= LAY_CAP
-                && full[..prefix.len()] == prefix[..];
+            let mut is_two_phase =
+                full.len() > prefix.len() && full.len() <= LAY_CAP && row_is_prefix(&prefix, &full);
             if !is_two_phase {
                 if let Some((row, fillers, adds)) = self.local_fill_row(sv, f, &prefix) {
                     full = row;

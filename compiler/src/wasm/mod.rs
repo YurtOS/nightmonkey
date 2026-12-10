@@ -200,17 +200,7 @@ pub fn serialize_layout_table(env: &EnvLayout, atoms: &mut translate::AtomTable)
         // The add-check bound (see StampCtorIn::ext_bound): the runtime
         // fills the static bound table (the retired guard cells' region)
         // from this at install.
-        let max_len = env
-            .layout_ctors
-            .iter()
-            .filter(|&&e| {
-                let ef = &env.likely_class_layouts[&e];
-                ef.len() >= fields.len() && ef[..fields.len()] == fields[..]
-            })
-            .map(|&e| env.likely_class_layouts[&e].len())
-            .max()
-            .unwrap_or(fields.len());
-        let bound = translate::FIXED_SLOTS_BASE + 8 * u32::try_from(max_len).unwrap();
+        let bound = translate::FIXED_SLOTS_BASE + 8 * u32::try_from(env.ext_len(ctor)).unwrap();
         out.extend_from_slice(&bound.to_le_bytes());
         // Each field's predicted type (`Claim` bits, 0 = none): what the
         // set helpers check a store against to keep TYPES (§4.6), as a
@@ -1305,10 +1295,7 @@ pub fn layout_env(
         let fields = &likely_class_layouts[&key];
         let max_len = layout_ctors
             .iter()
-            .filter(|&&e| {
-                let ef = &likely_class_layouts[&e];
-                ef.len() >= fields.len() && ef[..fields.len()] == fields[..]
-            })
+            .filter(|&&e| mir::stamp::row_is_prefix(fields, &likely_class_layouts[&e]))
             .map(|&e| facts.classes[&e].fields.len())
             .max()
             .unwrap_or(fields.len());
@@ -1323,7 +1310,9 @@ pub fn layout_env(
                 .filter(|&&p| {
                     p != key && {
                         let pf = &likely_class_layouts[&p];
-                        !pf.is_empty() && pf.len() < fields.len() && fields[..pf.len()] == pf[..]
+                        !pf.is_empty()
+                            && pf.len() < fields.len()
+                            && mir::stamp::row_is_prefix(pf, fields)
                     }
                 })
                 .map(|&p| ctor_layout_id[&p])
