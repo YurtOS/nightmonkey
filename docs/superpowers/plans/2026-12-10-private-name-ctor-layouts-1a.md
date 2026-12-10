@@ -4,7 +4,11 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-1a` (branch `pr-1a`).
 
-Revision 2 (after plan review round 1: Codex, Astra and Claude, all CHANGES REQUIRED; every
+Revision 3 (after plan review round 2 of revision 2, `a395095`: Codex and Astra CHANGES
+REQUIRED, Claude APPROVED with nits; "Plan review round 2" at the end. It changes the fixture
+contracts handed to 1b, the no-change gate's invocation and controls, and the record; **no
+production code of the plan changes**). Revision 2 was written
+after plan review round 1 (Codex, Astra and Claude, all CHANGES REQUIRED; every
 finding and what was done with it is in "Plan review round 1" at the end). Revision 1 is
 `12cbe59`.
 
@@ -267,27 +271,79 @@ into the header for a test's sake, and this plan does not do it (open choice 2).
 fixture is a pref-on program plus `nightTestStamp` / `nightClassWord`, and each must be shown
 to fail on its mutant:
 
-1. *Stamp helpers, one fixture per route.* On an instance whose installed row is `[P, a]`:
-   a first stamp from key 0; a restamp from the row's own key; a restamp from a prefix key;
-   a restamp from a stamped prefix word. 1b replaces 1a's blanket refusal with D9 at the same
-   line, so each fixture asserts D9's answer for its route, and the mutant is "the helper does
-   not ask".
+1. *Stamp helpers: a matrix of six routes, in two kinds* (round 2, Codex and Astra: revision 2
+   asked for "one fixture per route, each failing when the helper does not ask", which the
+   own-key routes cannot do). 1b replaces 1a's blanket refusal with D9 at the same line: a
+   stamp of an opaque row is allowed only for a word that is constructing with the row's own
+   key (spec `:572-574`). So a helper that skips the predicate behaves exactly like a correct
+   one on the own-key routes. The matrix therefore has **negative delegation cases**, whose
+   mutant is "this helper does not ask the predicate" and which must go red on it, and
+   **positive controls**, whose mutant is "1a's blanket refusal is still there" (the helper
+   refuses every opaque row) and which pass with or without the predicate:
+
+   | # | Helper | Target row | The receiver's word before the call | D9's answer | Kind | Goes red on |
+   |---|---|---|---|---|---|---|
+   | a | `night_runtime_ctor_stamp` | `[P, a]` | constructing, key 0 | refused: the word is unchanged | negative | the first-stamp helper does not ask |
+   | b | `night_runtime_ctor_stamp` | `[P, a]` | constructing, key of `[P, a]` | stamped `[P, a]` | positive control | the blanket refusal kept in the first-stamp helper |
+   | c | `night_runtime_ctor_restamp` | `[P, a]` | constructing, key 0 | refused | negative | the restamp helper does not ask |
+   | d | `night_runtime_ctor_restamp` | `[P, a]` | constructing, key of `[P, a]` | stamped `[P, a]` | positive control | the blanket refusal kept in the restamp helper |
+   | e | `night_runtime_ctor_restamp` | `[a, P, b]`, prefix argument the id + 1 of the installed row `[a]` | constructing, key of `[a]` | refused | negative | the restamp helper does not ask |
+   | f | `night_runtime_ctor_restamp` | `[a, P, b]`, the same prefix argument | stamped `[a]`, advance-eligible | refused | negative | the restamp helper does not ask |
+
+   Each helper has its own keyless negative case (a, c), so a guard missing from one helper
+   cannot hide behind the other's. For e and f the installed strict prefix is named: `[a]`
+   under `[a, P, b]` (the spec's D9 shape, `:618-634`); the fixture asserts from the facts dump
+   that both rows are installed and that `nightTestStamp` accepts `[a]` as a proper prefix of
+   the target. **Before every hook call** the fixture reads the word (`nightClassWord`) and
+   asserts the state in the fourth column (constructing or stamped, the key or the id, and for
+   f that it is not advance-ineligible), and asserts that the object's slots cover the target
+   row's field count; otherwise an earlier gate of the helper (`NightRuntime.cpp:5645-5653`,
+   `:5673-5694`: the word's own tests and `NightSlotsCovered`) can produce the expected
+   refusal and the predicate is never reached. For the negative cases the same call on a
+   **named** target of the same shape (`[a]` under `[a, c, b]`, say) is the control that the
+   route itself stamps.
 2. *Prefill.* An ordinary `[P, a]` program **never asks the runtime for the crossing
    prefill**: `ctor_prefill` stops at the first opaque position and emits none when the named
    prefix is empty (`ctors.rs:478-504` with Task 3's hunk). So a green program proves the
    compiler's refusal, not the runtime's. 1b tests the compiler's refusal with the program
    (`mir-lacks` on the prefill) and relies on 1a's `NightPrefillRow` cases for the runtime's.
-3. *Slot table.* On instances of `[P, a]` and of an extension `[P, a, b]`: by-name read and
-   write of `a` reach slot 1 and of `b` slot 2, **and no alias exists for slot 0**: the public
-   property whose atom id equals the opaque entry's `k` (for the first private name, atom 0)
-   must not resolve to slot 0. The fixture has to establish that mapping: it makes the name
-   that is atom `k` of the module a public property of the test object, and asserts through
-   `--dump-mir` or the atom order that it is that atom. Spelling the private name's dump text
-   (`#7.2`) proves nothing: that text is never an atom.
-4. *Add check.* The same alias, as an add: defining the public property that is atom `k` on a
-   constructing `[P, a]` object must not be found at position 0 by the own-row search, and on
-   an object stamped with a named prefix not by the extension search. Mutant for 3 and 4:
-   "`LayoutRowKey` returns `ids[entry & 0x7FFF_FFFF]`".
+3. *Slot table, two fixtures, one per loop* (round 2, Codex and Astra). `NightSlotTableFor`
+   reads rows in two loops: the receiver's own row (`NightRuntime.cpp:7575-7577` at `16e0ccc`)
+   and, for every installed row that extends it, the entries past the receiver's row
+   (`:7578-7595`). Revision 2's shapes, `[P, a]` with extension `[P, a, b]`, put the opaque
+   entry in the own-row loop only: the extension loop visits slot 2 alone, which is `b`.
+   - *Own row:* an instance of `[P, a]`. By-name read and write of `a` reach slot 1, **and no
+     alias exists for slot 0**: the public property whose atom id equals the opaque entry's
+     `k` must not resolve to slot 0.
+   - *Extension:* a receiver keyed or stamped `[a]`, with `[a, P, b]` installed. The extension
+     loop meets the opaque entry at slot 1: the alias must be **absent at slot 1**, and `b`
+     must still resolve at slot 2 (so the loop went on past the opaque entry and did not stop
+     or shift).
+
+   Both fixtures have to **establish the alias**: they make the name that is atom `k` of the
+   module a public property used by the test, and assert through `--dump-mir` or the atom
+   order that it is that atom. Spelling the private name's dump text (`#7.2`) proves nothing:
+   that text is never an atom.
+4. *Add check, two fixtures, one per search.* `NightAddPropCheck` has the same two loops
+   (own row `:7767-7772`, extensions `:7776-7793`).
+   - *Own row:* on an object constructing with the key of `[P, a]`, defining the public
+     property that is atom `k` must not be found at position 0.
+   - *Extension:* on an object stamped `[a]` (a named row; revision 2 asked for "a stamped
+     named prefix" of `[P, a]`, which has no nonempty named prefix), with `[a, P, b]`
+     installed, defining the alias so that it lands in slot 1, a fixed slot (the hook clears
+     on a dynamic slot whatever the search says: `clear = !ext || slot >= nfixed`). The
+     extension search must not find it at position 1: the object becomes advance-ineligible
+     as for any unpredicted name. The fixture asserts the stamp, SLOTS and eligibility before
+     the add, and has a positive control that the search runs for this receiver: with a third
+     installed row `[a, c]`, a sibling object that gets `c` at slot 1 stays eligible.
+
+   **Mutants for 3 and 4: four, one per loop**, each "this loop reads
+   `ids[entry & 0x7FFF_FFFF]` instead of calling `LayoutRowKey`": the slot table's own-row
+   loop, the slot table's extension loop, the add check's own-row search, the add check's
+   extension search. Each must be killed by its own fixture; the plan of 1b records which
+   fixture killed which mutant, and an own-row fixture going red does not count as coverage
+   of an extension loop. (Revision 2's single mutant, in `LayoutRowKey` itself, breaks all
+   four loops at once and so cannot show that.)
 
 ---
 
@@ -1890,8 +1946,9 @@ shell`, and the compiler's inline forms):
 **What is tested, and what is not.** The predicate is pure and has two cases and three
 mutants. That a helper *asks* it cannot be tested in 1a ("What 1a tests of the runtime, and
 what it cannot"): there is no way to install an opaque row in an engine test, and adding one
-would be test-only code in a production path. 1b's fixtures (one per route) cover the call
-sites.
+would be test-only code in a production path. 1b's fixture matrix covers the call sites:
+keyless first stamp and keyless restamp as the negative case of each helper, the two prefix
+restamps, and the two own-key routes as positive controls ("What 1b must add", item 1).
 
 **Commit 1 (red):** `test: opaque entries in the layout table: the parser, the prefill row, the stamp refusal`.
 The cases, the fixture, `EXPECTED = 104`, and in `NightLayoutTable.h`, so the cases compile:
@@ -3221,8 +3278,9 @@ The baseline and stress tiers were **not measured** for this plan.
 
 **The no-change gate** (spec `:1247-1248`: "the facts-diff gate must show no change at all").
 Revision 1's loop could report equality after failed runs (Codex High, Astra 3) and compared
-only facts (Claude M3). Revision 2's gate, saved outside the repository as
-`$L/nochange.sh`:
+only facts (Claude M3). The gate since revision 2, saved outside the repository as
+`$L/nochange.sh` (revision 3: the lane's environment is pinned inside it and the files are
+keyed by the test's path):
 
 ```sh
 #!/usr/bin/env bash
@@ -3237,10 +3295,13 @@ set -u
 old=$1 new=$2 out=$3 want=$4
 if [ -e "$out" ]; then echo "nochange: $out exists; give a fresh directory" >&2; exit 2; fi
 mkdir -p "$out" || exit 2
-export NIGHT_TEST_LANE=aot
+# The AOT lane, whatever the caller's environment says (scripts/inproc-shell.sh.in).
+export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
 n=0 bad=0 funcs=0
 while IFS= read -r t; do
-  n=$((n + 1)); b=$(basename "$t" .js); why=""
+  # Files are keyed by the test's path under tests/jit-test, so two tests never share one.
+  n=$((n + 1)); b=${t#tests/jit-test/}; b=${b%.js}; why=""
+  mkdir -p "$out/$(dirname "$b")" || exit 2
   args=()
   if ! directives=$(bash scripts/night-test-directives.sh "$t"); then why=" cannot read its directives;"; fi
   while IFS= read -r line; do
@@ -3272,25 +3333,34 @@ echo "no-change gate: $n programs (want $want), $((n - bad)) equal, $bad failed,
 [ "$bad" = 0 ] && [ "$n" = "$want" ] && [ "$funcs" -gt 0 ]
 ```
 
+The invocation returns the gate's own status (round 2, Codex Low and Astra 3: revision 2's
+line ended in `tail`, so a caller that checked the command saw `tail`'s 0 after a failed
+gate). The controls below go through this same function:
+
 ```sh
-bash "$L/nochange.sh" "$BASE" "$B" "$L/nochange" 148 > "$L/nochange.log" 2>&1; echo "exit $?"; tail -n1 "$L/nochange.log"
+gate() { ( bash "$L/nochange.sh" "$1" "$2" "$3" "$4" > "$3.log" 2>&1; st=$?; tail -n3 "$3.log"; exit "$st" ); }
+gate "$BASE" "$B" "$L/nochange" 148; echo "exit $?"
 ```
 
-Measured on the prototype: `no-change gate: 148 programs (want 148), 148 equal, 0 failed, 5071
-MIR functions compared`, exit 0 (about four minutes). Base against base gives the same line
-(the dumps are deterministic: two runs of one build are byte-equal once the one line that
-names the dump's own path is left out).
+Measured: revision 2's script on the base and the prototype gave `no-change gate: 148 programs
+(want 148), 148 equal, 0 failed, 5071 MIR functions compared`, exit 0 (about three minutes).
+Revision 3's script was run base against base, through `gate`, with `NIGHT_INPROCESS_OFF=1
+NIGHT_WARMUP=3` in the caller's environment: the same line and exit 0, so the pins hold (an
+interpreter-lane run prints no MIR and would end `0 MIR functions compared`, exit 1).
+Revision 3's script was **not** run against the prototype build (it was deleted after
+revision 2); the executing agent's run is the first. The dumps are deterministic: two runs of
+one build are byte-equal once the one line that names the dump's own path is left out.
 
 What the gate does, against each reviewer's point:
 
 | Point | In the gate |
 |---|---|
 | fresh run directory | it refuses a directory that exists (`exit 2`) |
-| per-run logs and statuses | `NAME.old.log`, `NAME.new.log`, `NAME.old.status`, `NAME.new.status` for every program |
+| per-run logs and statuses | `NAME.old.log`, `NAME.new.log`, `NAME.old.status`, `NAME.new.status` for every program, where `NAME` is the test's path under `tests/jit-test` without `.js` (`night/mir-stamps`), so two tests in different directories never share a file (round 2, Claude nit) |
 | both invocations must succeed | a nonzero exit of either run fails the program |
-| the runner's lane and pref directives | `NIGHT_TEST_LANE=aot` and each file's `setpref` directives (read by `scripts/night-test-directives.sh`, the runner's own reader), so each file is compiled as the night tests compile it; with them all 296 runs exit 0 |
+| the runner's lane and pref directives | `NIGHT_TEST_LANE=aot`, `NIGHT_INPROCESS_OFF=0` and `NIGHT_WARMUP=0` set inside the script, whatever the caller exported (`scripts/inproc-shell.sh.in:52-68`), and each file's `setpref` directives (read by `scripts/night-test-directives.sh`, the runner's own reader), so each file is compiled as the night tests compile it; with them all 296 runs exit 0 |
 | expected corpus count | the fourth argument; the corpus is the runner's (`find tests/jit-test -name '*.js'`) |
-| aggregate failure propagated | the script's exit status is the verdict; nothing follows it |
+| aggregate failure propagated | the script's exit status is the verdict, and `gate` returns it after printing the summary |
 | the facts | `tools/diff-facts.py --fail-on-diff` and byte-equality of the two dump files |
 | the emitted MIR | byte-equality of the run's output, which with `--dump-mir` is the MIR text of every compiled function plus whatever the test printed |
 
@@ -3311,19 +3381,31 @@ What the gate does, against each reviewer's point:
 - *The runtime* is covered by neither: by the layout-table cases and by the night tests and
   jit-tests in both lanes.
 - Only the programs of the corpus, in the AOT lane's default pipeline, with their own prefs.
+  The gate does not check `mir-has`, `mir-lacks` or invalid-MIR directives: the night-test
+  run above owns those.
 
-**Negative controls of the gate** (run once at execution; each must print the line shown and
-exit 1). Each uses a stand-in "new build": a directory with a `bin/inproc-shell.sh` that calls
-the base build's and misbehaves for one test (`mir-stamps.js`). Measured
-(`/home/user/nm-logs/1a-r1-nochange-controls.log`):
+**Negative controls of the gate** (run once at execution, each through `gate`; each must print
+the line shown and return the status shown: 1 for a failed comparison, 2 for a directory that
+exists). A stand-in build is a directory with a `bin/inproc-shell.sh` that calls the base
+build's and misbehaves, for one test (`night/mir-stamps.js`) unless the row says otherwise.
+All eight were run with revision 3's script (`/home/user/nm-logs/1a-r2-nochange-controls.log`):
 
-| Control | The stand-in | The gate prints |
-|---|---|---|
-| a failed producer that leaves a complete dump | runs the real shell, then exits 3 | `FAIL mir-stamps: the new run exited 3;` and `147 equal, 1 failed`, exit 1 |
-| a missing dump | prints one `func @` line, exits 0, writes no dump | `FAIL mir-stamps: the new run left no facts dump;`, exit 1 |
-| a changed fact | appends a digit to one `arg_types` value after the run | `FAIL mir-stamps: facts differ: diff-facts: FAIL: arg_types: only-old 0, only-new 0, conflict 1; the facts dumps are not byte-equal;`, exit 1 |
-| a changed MIR line | rewrites one `restamp`'s prefix list `[L1, ` to `[L9, ` | `FAIL mir-stamps: output or MIR differs: ... differ: char 3938, line 178;`, exit 1 |
-| an old run directory | the same output directory given twice | `nochange: ... exists; give a fresh directory`, exit 2 |
+| Control | Old and new build | The gate prints | Status |
+|---|---|---|---|
+| a failed producer that leaves a complete dump | base; a stand-in that runs the real shell, then exits 3 | `FAIL night/mir-stamps: the new run exited 3;` and `147 equal, 1 failed` | 1 |
+| a missing dump | base; a stand-in that prints one `func @` line, exits 0, writes no dump | `FAIL night/mir-stamps: the new run left no facts dump;` | 1 |
+| a changed fact | base; a stand-in that appends a digit to one `arg_types` value after the run | `FAIL night/mir-stamps: facts differ: diff-facts: FAIL: arg_types: only-old 0, only-new 0, conflict 1; the facts dumps are not byte-equal;` | 1 |
+| a changed MIR line | base; a stand-in that rewrites one `restamp`'s prefix list `[L1, ` to `[L9, ` | `FAIL night/mir-stamps: output or MIR differs: ... differ: char 3938, line 178;` and `147 equal, 1 failed, 5071 MIR functions compared` | 1 |
+| a wrong expected count (new in revision 3) | base; base; the fourth argument 147 | `no-change gate: 148 programs (want 147), 148 equal, 0 failed, 5071 MIR functions compared` | 1 |
+| no `func @` line at all (new in revision 3) | the same stand-in on both sides: the real shell with every `func @` line removed, for every test | `no-change gate: 148 programs (want 148), 148 equal, 0 failed, 0 MIR functions compared` | 1 |
+| an old run directory | base; base; an output directory that exists | `nochange: ... exists; give a fresh directory` | 2 |
+| the caller's environment asks for another lane | base; base; `NIGHT_INPROCESS_OFF=1 NIGHT_WARMUP=3` exported | the passing line with 5071 functions (the pins hold) | 0 |
+
+(Task 1's call-site mutants K1 and K2 were run with revision 2's script, which named a
+program by its basename; their quoted `FAIL mir-stamps:` lines are that script's.)
+
+The changed-MIR row is the one both reviewers asked to see through the documented invocation:
+`gate` returned 1 there, where revision 2's line would have returned `tail`'s 0.
 
 A stale dump cannot stand in for a failed run: the directory is fresh, and the first control
 shows that a run which wrote its dump and then failed is still a failure.
@@ -3386,15 +3468,24 @@ of unexpected results, and the exit status. Do not start a push while either is 
 
 ## Estimates
 
-> **Size, stated first because it is past two lines the rules draw.**
-> Planned (spec `:1237`): 170-210 production lines. Revision 1: 365 added, 257 of them code,
-> 131 removed. **Revision 2: 413 production lines added, 295 of them code, 177 removed
-> (net 236).** That is 1.13x of revision 1 by added lines and **1.15x by code lines, at the
-> line the brief set (about 1.15x, about 420 added)**; and against the spec it is 2.0x to 2.4x
-> by added lines, **past org.md's "about 2x" signal at both ends of the estimate** (revision 1
-> was past it at one end). The cuts the reviewers asked for were all made; what grew is the
-> stamp refusal the user decided on 2026-12-10 and the prefill decision the reviewers asked to
-> have tested (about 35 lines together). The user's decision on this size is open choice 4.
+> **Size, the comparable figure first** (round 2, Claude Low C; Astra asks that the gross
+> figures stay in front of the user, so both are here).
+> Planned (spec `:1237`): 170-210 production lines.
+> **New logic: about 215 code lines**, 1.0x to 1.3x of the spec's estimate, inside org.md's
+> "about 2x" signal. It is an estimate, not a count: the 295 added code lines less the 27
+> that are a removed line again (counted) and less about 55 that restate removed code in a
+> new shape (read, not counted); the table below shows how. org.md counts mechanical moves
+> and prose as free, and 94 of the added lines are comments.
+> **Gross: 413 production lines added, 295 of them code, 177 removed (net 236)**; revision 1
+> was 365 / 257 / 131. Gross is 1.13x of revision 1 by added lines and 1.15x by code lines,
+> at the line the brief set (about 1.15x, about 420 added), and 2.0x to 2.4x of the spec's
+> estimate by added lines. Read gross against gross, the PR is past "about 2x"; read like for
+> like, it is not. The user's decision on this size is open choice 4, and it should be taken
+> knowing both numbers.
+> Revision 3 changes no production line of the plan: these numbers are revision 2's.
+> What grew from revision 1 is the stamp refusal the user decided on 2026-12-10 and the
+> prefill decision the reviewers asked to have tested (about 35 lines together); the cuts the
+> reviewers asked for were all made.
 
 How it is counted: `git diff -U0 16e0ccc` on the prototype, every added or removed line
 assigned to "test" when it is in a test-only file or at or after the file's
@@ -3466,6 +3557,14 @@ Six tasks, as the spec has it. Commits: 2 + 2 + 2 + 3 + 2 + 2 = 13.
    compiler produces. 1a's refusal is stricter than D9 (it also refuses the word constructing
    with the row's own key) and 1b relaxes it to D9 at the same place
    (`NightRowStampAllowed`'s two call sites). Task 4.
+   **The predicate's shape is not the spec's** (round 2, Claude Low A). The spec names D9's
+   runtime owner `NightRowStampAllowed(cx, layoutId, word)`, "with install recording
+   `hasOpaque` per row" (`:591-593`). 1a's function has the same name and another signature:
+   `NightRowStampAllowed(rows, layoutId)`, a pure function of the installed table that scans
+   the row (at most 16 entries) on each helper stamp and takes no word, because 1a's rule
+   does not depend on the word. 1b changes the signature (it adds the word) and decides
+   whether a per-row `hasOpaque` recorded at install replaces the scan (open question 2 for
+   1b). One name, two definitions in sequence; not two owners.
 2. **Step 0 gates 1b's plan, not 1a, and its numbers are provisional. Decided by the user on
    2026-12-10.** The spec says "before any code" (`:1217`).
 3. **`EnvLayout::ext_len` beside `row_is_prefix`, and five call sites, not four.** The spec says
@@ -3533,9 +3632,9 @@ Six tasks, as the spec has it. Commits: 2 + 2 + 2 + 3 + 2 + 2 = 13.
    stand. Leave them to 1b's fixtures (the plan), or move the slot-table build and the two
    name searches into engine-free templates in `NightLayoutTable.h` so that 1a unit-tests them
    (about 30 lines moved for a test's sake, on top of the size in choice 4)?
-3. **`StampCtorIn.ext_bound` is dead** (written, never read; Task 1). Remove it in a separate
-   mechanical PR, or leave it? Not touched here. If it is meant to be read by something that
-   was never written, that is a bug to file.
+3. **`StampCtorIn.ext_bound` is dead** (written, never read; Task 1). Not touched here; all
+   three reviewers agree. It is a follow-up to file ("Follow-ups to file" below); the open
+   part is only whether its removal is wanted before 1b.
 4. **Size** (Estimates): accept, or cut `NightPrefillRow` and its two cases (the prefill
    refusal then waits for 1b, as in revision 1)?
 
@@ -3546,13 +3645,34 @@ goes (Astra, the brief).
 ## Open questions for 1b's plan (not for this PR)
 
 1. The fixtures listed under "What 1a tests of the runtime, and what it cannot", with their
-   mutants.
+   mutants: the stamp matrix (negative delegation cases and positive controls) and the four
+   per-loop reader mutants.
 2. D9 replaces 1a's blanket refusal at `NightRowStampAllowed`'s two call sites; the predicate's
-   cases change with it.
-3. Group and region tables: no mask for an opaque position, with a test that fails when there
+   cases change with it. **Its signature changes too**: the spec's is
+   `NightRowStampAllowed(cx, layoutId, word)` (`:591-593`), 1a's is `(rows, layoutId)`. 1b's
+   plan decides whether install records `hasOpaque` per row, as the spec says, or the
+   per-call scan stays.
+3. **The compiler's twin, `stamp::own_key_only(si)`** (spec `:591-594`, `:603-604`): 1a adds
+   nothing in the compiler for the inline first stamp and the inline restamp (open choice 1).
+   1b adds `own_key_only` for both, and the unit test that feeds it and the runtime predicate
+   the same words.
+4. Group and region tables: no mask for an opaque position, with a test that fails when there
    is one (Task 6, last paragraph).
-4. Before 1b's plan: the cleaner rerun of Step 0 and the user's decision on slices 2 and 3.
-5. `likelier/emit.rs:1048` onto `row_is_prefix`, with a test that can fail (Task 1, K3).
+5. Before 1b's plan: the cleaner rerun of Step 0 and the user's decision on slices 2 and 3.
+6. `likelier/emit.rs:1048` onto `row_is_prefix`, with a test that can fail (Task 1, K3), if
+   the follow-up below has not dealt with it by then.
+
+## Follow-ups to file (not work for this PR; the coordinator files them, this plan uses no GitHub)
+
+1. **`likelier/emit.rs:1048` has no coverage.** The comparison `longest.starts_with(a)` can be
+   swapped (mutant K3) and no gate notices: not the night tests, not the no-change gate, not
+   a unit test. That is true at `16e0ccc`, before this PR, and is why 1a leaves the line as
+   it is. The issue: a test that fails when the comparison is wrong; then the line can call
+   `row_is_prefix`.
+2. **`StampCtorIn.ext_bound` is dead.** Written at `wasm/mod.rs:1290` and `:1326`, declared at
+   `translate.rs:1471`, read nowhere (`git grep ext_bound` at `16e0ccc`: the writers, the
+   field and two test literals). org.md "No legacy compatibility": remove it, or, if a reader
+   was meant and never written, that is the bug.
 
 ## Review log
 
@@ -3603,12 +3723,53 @@ confirmed it. No finding was found to be bogus; two were adopted in part, with t
 | L4 | Task 1's first commit has dead code: clippy `-D warnings` fails there | Real: reproduced (`function row_is_prefix is never used`) | **Fixed**: in commit 1 `EnvLayout::ext_len` (public) calls `row_is_prefix`; clippy exit 0 measured at that commit. No re-export was needed |
 | Nits | `:577` cites `mod.rs:1143-1147` (actual `:1126-1130`); Task 5's diff base; double opaque tests in `NightSlotTableFor` and `FillConstructCellFinal`; `define_field` lengthens `fields` when it refuses; `derive(Default)` test-only | Real | **Fixed**: the sentence with the citation is gone (`ext_bound_of` keeps its own length source); Task 5's diff is against Task 3's head; each site calls `LayoutRowKey` once and tests `isVoid()`; the doc comments say `fields` may grow; `cfg_attr(test, ...)` |
 
-**Also changed in revision 2, not asked by a reviewer:** the commit trailer (below); the
-synthetic installed table is built per case (the heap trap in Verification).
+**Also changed in revision 2, not asked by a reviewer:** the synthetic installed table is
+built per case (the heap trap in Verification).
 
-Commit trailers for every commit of this PR:
+### Plan review round 2 (revision 2, `a395095`): Codex and Astra CHANGES REQUIRED, Claude APPROVED with nits
 
-```
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_0196xj1SbKCcJ9cRQWLdH62Y
-```
+Each finding was checked against `16e0ccc` and the spec before it was acted on. All are real;
+none is rebutted. No reviewer asked for a change to the production code of the plan, and
+revision 3 makes none. All three agree with the four open-choice defaults.
+
+**Codex**
+
+| # | Finding | Check | Disposition |
+|---|---|---|---|
+| Medium 1 | The deferred slot-table fixture has no opaque entry in the extension loop: with `[P, a]` and `[P, a, b]` the loop visits only `b`, so an extension-only mutant survives. Use `[a]` with `[a, P, b]`; prove the alias absent at slot 1 and `b` at slot 2; separate per-loop mutants for the slot table and the add check | Real: `NightSlotTableFor` and `NightAddPropCheck` each have an own-row loop and an extension loop that starts at `atoms.size()` (`NightRuntime.cpp:7571-7595`, `:7766-7793`) | **Fixed**: "What 1b must add", items 3 and 4: two fixtures each, four mutants, one per loop, and an own-row red does not count for an extension loop |
+| Medium 2 | The stamp matrix cannot kill its mutant on the own-key route (D9 admits it with or without the predicate); it omits first stamp with the own key and restamp with key 0; name the installed strict prefix and assert the word and slot coverage before the hook | Real: spec `:572-574`; the helpers' earlier gates at `NightRuntime.cpp:5645-5653`, `:5673-5694` | **Fixed**: item 1 is a six-row matrix: negative cases a (first stamp, key 0), c (restamp, key 0), e and f (prefix key and stamped prefix, `[a]` under `[a, P, b]`); positive controls b and d (own key) with their own mutant (the blanket refusal kept); state and slot coverage asserted before every call |
+| Low | The documented gate invocation ends in `tail` and returns its status; pin `NIGHT_INPROCESS_OFF=0` and `NIGHT_WARMUP=0`; keep the night-test run as the owner of `mir-has`, `mir-lacks`, invalid MIR | Real (`scripts/inproc-shell.sh.in:52-68`) | **Fixed**: the `gate` function saves the status, prints the summary and returns the status; the pins are inside the script and were run against a hostile environment; the ownership sentence is in "What each comparison covers" |
+
+**Astra**
+
+| # | Finding | Check | Disposition |
+|---|---|---|---|
+| 1 (Medium) | The own-key stamp fixture cannot kill its assigned mutant; keyless first stamp and restamp catch a missing guard per helper; establish the starting word and slot coverage for the prefix cases | Real | **Fixed** (as Codex Medium 2) |
+| 2 (Medium) | The reader fixtures need an opaque entry in the extension suffix; the add-check fixture asks for a stamped named prefix of `[P, a]`, which has none; mutate the two lookups separately | Real | **Fixed** (as Codex Medium 1); the add check's extension fixture is an object stamped `[a]` with `[a, P, b]` installed, the alias landing in fixed slot 1, with a positive control through a third row `[a, c]` |
+| 3 (Low) | The displayed command returns `tail`'s status; run the changed-MIR control through that invocation and require exit 1; the control text must expect exit 2 for an existing directory | Real | **Fixed**: every control goes through `gate`; changed MIR returned 1; the text now gives the status per row (1, or 2 for the directory) |
+| Size | The user-facing decision should use 413 / 295 / 177; about 215 is an estimate | | Both are in the first lines of Estimates, the estimate marked as one |
+
+**Claude**
+
+| # | Finding | Check | Disposition |
+|---|---|---|---|
+| Low A | `NightRowStampAllowed(rows, layoutId)` is not the spec's `NightRowStampAllowed(cx, layoutId, word)` with `hasOpaque` recorded at install (`:591-593`), and nothing records the difference | Real | **Fixed**: spec delta 1, and open question 2 for 1b |
+| Low B | The plan hard-codes a commit trailer that another session's attribution reminder contradicts | Real | **Fixed**: the plan tells the executing agent to use its own session's attribution lines |
+| Low C | The size headline counts comments, blanks and moved lines; lead with the comparable figure | Real (org.md: moves and prose are free) | **Fixed**: Estimates leads with about 215 lines of new logic and still states 413 / 295 / 177, with Astra's caveat that 215 is an estimate |
+| Nit | `emit.rs:1048` has no coverage today: file it as an issue, do not leave it only as a 1b note | Real (K3) | "Follow-ups to file", item 1; the coordinator files it |
+| Nit | Add `own_key_only` to the open questions for 1b | Real (spec `:591-594`) | **Fixed**: open question 3 for 1b |
+| Nit | File the dead `ext_bound` now | Real | "Follow-ups to file", item 2; the coordinator files it |
+| Nit | `nochange.sh` names files by basename; a duplicate basename in another directory would reopen the stale-dump hole | Real (all 148 are in `tests/jit-test/night` today) | **Fixed**: files are keyed by the test's path under `tests/jit-test` |
+| Nit | Controls for a wrong expected count and for a run with no `func @` line | Real | **Fixed**: both run, both return 1 |
+
+**Measured for revision 3** (the gate only; nothing else was rebuilt, and no build directory
+was created): revision 3's `nochange.sh`, base build against base build, `148 equal, 0
+failed, 5071 MIR functions compared`, exit 0, with `NIGHT_INPROCESS_OFF=1 NIGHT_WARMUP=3`
+exported by the caller; and the eight controls in Verification
+(`/home/user/nm-logs/1a-r2-nochange-controls.log`). **Not measured:** revision 3's script
+against a build of this PR (the prototype build was deleted after revision 2).
+
+**Commit attribution.** Every commit of this PR ends with the attribution lines that the
+executing session's own instructions specify (its `Co-Authored-By` and `Claude-Session`
+lines). This plan gives no fixed string: revision 2 printed one, and it was that session's,
+not the executor's (round 2, Claude Low B).
