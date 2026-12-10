@@ -155,9 +155,12 @@ static bool TestStampArg(const JS::Value& v, uint32_t* out) {
 // code), so a script may pass only what compiled code passes: integers in
 // range, `layoutId` an installed row and `nFields` its field count, each
 // prefix an installed row that is a proper nonempty prefix of it (the
-// compiler's rule for a delegate's prefixes), and only bits a stamp may
-// keep. A refused call throws and changes nothing. An accepted one is still
-// the helper's decision: read the word.
+// compiler's rule for a delegate's prefixes), and as keep bits only SLOTS
+// and CLOSED. TYPES and RANGES are claims about the values in the slots
+// under one layout's predictions, which only the compiler can establish
+// (RANGES is read with no check), so a script may not carry them onto
+// another row. A refused call throws and changes nothing. An accepted one
+// is still the helper's decision: read the word.
 // Not checked, here or in the helpers: the object's property names. The
 // helpers test the word and that the object's slots cover the row. So an
 // object under the sentinel with no early key takes any installed row its
@@ -165,12 +168,11 @@ static bool TestStampArg(const JS::Value& v, uint32_t* out) {
 // (NightAddPropCheck) leaves eligible when some installed extension of that
 // row predicts the added name at its slot and the slot is a fixed one, takes
 // any listed extension, also one that names the slot differently (issue
-// #83). That is why the hooks
+// #83), with no type or range claim attached. That is why the hooks
 // exist in the test lane's shell only.
 static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
   JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordTypes |
-                         js::night::kWordRanges | js::night::kWordClosed;
+  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordClosed;
   uint32_t a[7] = {};
   bool ok = (args.length() == 4 || args.length() == 8) && args[0].isObject();
   for (unsigned i = 1; ok && i < args.length(); i++) {
