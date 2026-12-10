@@ -84,9 +84,20 @@ class DiffFactsTests(unittest.TestCase):
                     self.assertIn(f"diff-facts: FAIL: {path}:{text.count(chr(10))}: not a `table key = value` row: "
                                   f"{line!r}", lines)
                     self.assertFalse([l for l in lines if l.startswith("diff-facts: ok")], lines)
-        # Without the mode it is still only a report.
+            # Either input is read: the line on one side only.
+            path = self.edited(lambda t: t + line + "\n")
+            for old, new in ((path, CTOR), (CTOR, path)):
+                with self.subTest(line=line, old=old.name):
+                    status, lines, _ = diff(old, new, "--fail-on-diff")
+                    self.assertEqual(status, 1, lines)
+                    self.assertIn(f"diff-facts: FAIL: {path}:{len(CTOR.read_text().splitlines()) + 1}: "
+                                  f"not a `table key = value` row: {line!r}", lines)
+        # Without the mode it is still only a report, which reads the line as
+        # before: table `night:`, key `tier disabled`.
         path = self.edited(lambda t: "night: tier disabled\n")
         self.assertEqual(diff(path, path)[:2], (0, []))
+        report = subprocess.run([sys.executable, TOOL, path, path], capture_output=True, text=True, check=False)
+        self.assertRegex(report.stdout, r"(?m)^night: +0 +0 +1 +0$")
 
     def test_filters_are_rejected_in_the_mode(self):
         for option in (("--table", "ctor_nslots"), ("--script", "11"), ("--table", ""), ("--script", "")):
