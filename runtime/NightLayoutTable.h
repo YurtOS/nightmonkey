@@ -15,6 +15,7 @@
 #include <string.h>  // memcpy, memmove
 
 #include <algorithm>  // std::equal, std::lexicographical_compare, std::sort
+#include <vector>
 
 #include "runtime/NightEnv.h"           // NightEnvDesc, NightEnvDescHeaderWords
 #include "runtime/NightRegistration.h"  // NightAotAbiVersion
@@ -74,6 +75,37 @@ inline bool NightRangesOverlap(NightRange a, NightRange b) {
 inline bool LayoutRowIsPrefix(const uint32_t* a, size_t an, const uint32_t* b,
                               size_t bn) {
   return an <= bn && std::equal(a, a + an, b);
+}
+
+// STUB (red commit): no entry is opaque.
+constexpr uint32_t kLayoutOpaque = 0x8000'0000;
+inline bool LayoutEntryIsOpaque(uint32_t) { return false; }
+inline bool LayoutRowPrefixIsNamed(const uint32_t*, size_t) { return true; }
+
+// The installed row a named prefill of `n` fields fills, for an allocation
+// whose stamp word is `stampWord`: the row of the word's early key, when it
+// has `n` entries and none of them is opaque (a named prefill stops before
+// the first opaque entry). Null: not prefilled.
+inline const std::vector<uint32_t>* NightPrefillRow(
+    const std::vector<std::vector<uint32_t>>& rows, uint32_t stampWord,
+    uint32_t n) {
+  uint32_t half = stampWord >> 16;
+  uint32_t k = (half & 0x8000) ? (half >> 2) & 0xfff : 0;
+  if (k == 0 || k - 1 >= rows.size() || rows[k - 1].size() < n ||
+      !LayoutRowPrefixIsNamed(rows[k - 1].data(), n)) {
+    return nullptr;
+  }
+  return &rows[k - 1];
+}
+
+// Whether the stamp helpers may publish installed row `layoutId`: never a
+// row with an opaque entry, whatever the object's word (PR 1a; D9 admits a
+// word constructing with the row's own key). An id with no installed row
+// is not this function's to refuse.
+inline bool NightRowStampAllowed(
+    const std::vector<std::vector<uint32_t>>& rows, uint32_t layoutId) {
+  return layoutId >= rows.size() ||
+         LayoutRowPrefixIsNamed(rows[layoutId].data(), rows[layoutId].size());
 }
 
 // The atom table: `u32 count`, then `count` x (`u32 char_len`, `char_len` x
