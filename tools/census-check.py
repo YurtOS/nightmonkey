@@ -129,7 +129,7 @@ def main():
         with open(args.output) as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
-        print(f"census-check: cannot read {args.output}: {e}", file=sys.stderr)
+        print(f"census-check: cannot read {args.output!r}: {e}", file=sys.stderr)
         return 2
     failures, summary = check(text, args.op, args.count, set(args.allow_exit))
     for failure in failures:
