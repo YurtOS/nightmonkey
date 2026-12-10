@@ -4,8 +4,11 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-1a` (branch `pr-1a`).
 
-Revision 3 (after plan review round 2 of revision 2, `a395095`: Codex and Astra CHANGES
-REQUIRED, Claude APPROVED with nits; "Plan review round 2" at the end. It changes the fixture
+Revision 4 (after plan review round 3 of revision 3, `91cd4e5`: Claude APPROVED with nits,
+Codex and Astra CHANGES REQUIRED with low findings only; "Plan review round 3" at the end. It
+changes the gate's documented line and the slot-table fixture contract for 1b; no production
+code of the plan changes). Revision 3 was written after plan review round 2 of revision 2, `a395095`: Codex and Astra CHANGES
+REQUIRED, Claude APPROVED with nits; "Plan review round 2" at the end. It changed the fixture
 contracts handed to 1b, the no-change gate's invocation and controls, and the record; **no
 production code of the plan changes**). Revision 2 was written
 after plan review round 1 (Codex, Astra and Claude, all CHANGES REQUIRED; every
@@ -300,30 +303,56 @@ to fail on its mutant:
    row's field count; otherwise an earlier gate of the helper (`NightRuntime.cpp:5645-5653`,
    `:5673-5694`: the word's own tests and `NightSlotsCovered`) can produce the expected
    refusal and the predicate is never reached. For the negative cases the same call on a
-   **named** target of the same shape (`[a]` under `[a, c, b]`, say) is the control that the
-   route itself stamps.
+   **named** target of the same shape is the control that the route itself stamps: for a and
+   c a two-field named row such as `[c, a]` (keyless first stamp and keyless restamp), for e
+   and f `[a]` under `[a, c, b]` (round 3, Claude nit: revision 3 named only the second).
 2. *Prefill.* An ordinary `[P, a]` program **never asks the runtime for the crossing
    prefill**: `ctor_prefill` stops at the first opaque position and emits none when the named
    prefix is empty (`ctors.rs:478-504` with Task 3's hunk). So a green program proves the
    compiler's refusal, not the runtime's. 1b tests the compiler's refusal with the program
    (`mir-lacks` on the prefill) and relies on 1a's `NightPrefillRow` cases for the runtime's.
-3. *Slot table, two fixtures, one per loop* (round 2, Codex and Astra). `NightSlotTableFor`
-   reads rows in two loops: the receiver's own row (`NightRuntime.cpp:7575-7577` at `16e0ccc`)
-   and, for every installed row that extends it, the entries past the receiver's row
-   (`:7578-7595`). Revision 2's shapes, `[P, a]` with extension `[P, a, b]`, put the opaque
-   entry in the own-row loop only: the extension loop visits slot 2 alone, which is `b`.
-   - *Own row:* an instance of `[P, a]`. By-name read and write of `a` reach slot 1, **and no
-     alias exists for slot 0**: the public property whose atom id equals the opaque entry's
-     `k` must not resolve to slot 0.
-   - *Extension:* a receiver keyed or stamped `[a]`, with `[a, P, b]` installed. The extension
-     loop meets the opaque entry at slot 1: the alias must be **absent at slot 1**, and `b`
-     must still resolve at slot 2 (so the loop went on past the opaque entry and did not stop
-     or shift).
+3. *Slot table, two fixtures, one per loop* (round 2, Codex and Astra; the order of the adds
+   and the observation, round 3, all three reviewers). `NightSlotTableFor` reads rows in two
+   loops: the receiver's own row (`NightRuntime.cpp:7575-7577` at `16e0ccc`) and, for every
+   installed row that extends it, the entries past the receiver's row (`:7578-7595`).
+   Revision 2's shapes, `[P, a]` with extension `[P, a, b]`, put the opaque entry in the
+   own-row loop only: the extension loop visits slot 2 alone, which is `b`.
 
-   Both fixtures have to **establish the alias**: they make the name that is atom `k` of the
-   module a public property used by the test, and assert through `--dump-mir` or the atom
-   order that it is that atom. Spelling the private name's dump text (`#7.2`) proves nothing:
-   that text is never an atom.
+   **What the table decides, and so what a fixture can see.** The slot table has one reader,
+   the engine's placement hook `NightShapeForAdd` (`:7650-7685`). It is not consulted by a
+   read or a write of an existing property, so "a by-name read reaches slot 1" (revision 3)
+   tests nothing about it. And the hook places a name only when the word has SLOTS, the
+   table's slot is a fixed slot and **differs from the object's current slot span**
+   (`:7671-7674`); at the span the engine's own add puts the property there anyway. So an
+   alias added while the span equals the opaque slot lands in that slot with or without the
+   mutant. Each fixture therefore fixes the order of the adds so that the opaque slot is a
+   hole below the span when the alias arrives:
+   - *Extension:* a receiver keyed or stamped `[a]` with SLOTS (span 1), `[a, P, b]`
+     installed, at least three fixed slots. **Add `b` first**: the table places it at slot 2
+     and leaves slot 1 empty, which is also the evidence that the loop went on past the opaque
+     entry and still resolves `b` at slot 2. **Then add the alias.** Correct code has no pair
+     for it and the engine puts it at the span (slot 3); the mutant has the pair (alias, 1)
+     and places it in slot 1.
+   - *Own row:* a receiver constructing with the key of `[P, a]`, SLOTS set, span 0. **Add
+     `a` first** (the table places it at slot 1, slot 0 stays empty), **then the alias.**
+     Correct code puts it at the span (slot 2); the mutant places it in slot 0.
+
+   **How the placement is observed** (the shell has `nightClassWord` and `nightTestStamp`
+   only, no slot reader; 1b's plan picks one and shows it red on the mutant): (i) a direct
+   lookup assertion, if 1b adds a test hook that reports a property's slot; (ii) slot
+   coverage as a later hook stamp sees it: with the hole still open the stamp of the row is
+   refused, with the mutant's filled slot it is admitted; (iii) the word after the alias's
+   add. For (iii) in the extension case, derived from `NightAddPropCheck` at `16e0ccc` and
+   not run: the bound for `[a]` is 3, so correct code's add at slot 3 takes the
+   `slot >= extLen` fast path (`:7759-7765`) and the object stays advance-eligible, while the
+   mutant's add at slot 1 is inside the bound, matches no row, and makes it ineligible.
+
+   **The alias.** Both fixtures have to establish it: they make the name that is atom `k` of
+   the module a public property used by the test, and assert through `--dump-mir` or the atom
+   order that it is that atom. **It must differ from every name in the rows involved** (`a`,
+   `b`): the hook takes the table's first match, so if atom `k` were `a` the pair (`a`, 0)
+   would hide the mutant's pair. Spelling the private name's dump text (`#7.2`) proves
+   nothing: that text is never an atom.
 4. *Add check, two fixtures, one per search.* `NightAddPropCheck` has the same two loops
    (own row `:7767-7772`, extensions `:7776-7793`).
    - *Own row:* on an object constructing with the key of `[P, a]`, defining the public
@@ -3333,14 +3362,21 @@ echo "no-change gate: $n programs (want $want), $((n - bad)) equal, $bad failed,
 [ "$bad" = 0 ] && [ "$n" = "$want" ] && [ "$funcs" -gt 0 ]
 ```
 
-The invocation returns the gate's own status (round 2, Codex Low and Astra 3: revision 2's
-line ended in `tail`, so a caller that checked the command saw `tail`'s 0 after a failed
-gate). The controls below go through this same function:
+The block below returns the gate's own status: `gate` is its last command, and nothing
+follows it (round 2, Codex Low and Astra 3: revision 2's line ended in `tail`; round 3, all
+three reviewers: revision 3's line ended in `echo "exit $?"`, which printed the right number
+and returned 0). Read the status from the call's result; do not append a command to this
+line. The controls below go through this same function:
 
 ```sh
 gate() { ( bash "$L/nochange.sh" "$1" "$2" "$3" "$4" > "$3.log" 2>&1; st=$?; tail -n3 "$3.log"; exit "$st" ); }
-gate "$BASE" "$B" "$L/nochange" 148; echo "exit $?"
+gate "$BASE" "$B" "$L/nochange" 148
 ```
+
+Measured for revision 4, on these two lines exactly as written (saved to a file and run with
+`bash`, `B` set to the changed-MIR stand-in of the controls): the `FAIL night/mir-stamps:
+output or MIR differs ...` line, `147 equal, 1 failed, 5071 MIR functions compared`, and the
+block's status is **1** (`/home/user/nm-logs/1a-r3-nochange-block.log`).
 
 Measured: revision 2's script on the base and the prototype gave `no-change gate: 148 programs
 (want 148), 148 equal, 0 failed, 5071 MIR functions compared`, exit 0 (about three minutes).
@@ -3405,7 +3441,8 @@ All eight were run with revision 3's script (`/home/user/nm-logs/1a-r2-nochange-
 program by its basename; their quoted `FAIL mir-stamps:` lines are that script's.)
 
 The changed-MIR row is the one both reviewers asked to see through the documented invocation:
-`gate` returned 1 there, where revision 2's line would have returned `tail`'s 0.
+`gate` returned 1 there, where revision 2's line would have returned `tail`'s 0 and
+revision 3's line `echo`'s 0; the two-line block above, as written, returns 1 on it.
 
 A stale dump cannot stand in for a failed run: the directory is fresh, and the first control
 shows that a run which wrote its dump and then failed is still a failure.
@@ -3768,6 +3805,20 @@ failed, 5071 MIR functions compared`, exit 0, with `NIGHT_INPROCESS_OFF=1 NIGHT_
 exported by the caller; and the eight controls in Verification
 (`/home/user/nm-logs/1a-r2-nochange-controls.log`). **Not measured:** revision 3's script
 against a build of this PR (the prototype build was deleted after revision 2).
+
+### Plan review round 3 (revision 3, `91cd4e5`): Claude APPROVED with nits; Codex and Astra CHANGES REQUIRED, low only
+
+Checked against `16e0ccc`. All real, all fixed, none rebutted. All three reviewers found the
+round-2 mediums (the stamp matrix, the extension-row shapes, the per-loop mutants) resolved.
+
+| Reviewer | Finding | Check | Disposition |
+|---|---|---|---|
+| Codex Low, Astra Low, Claude Low 1 | The documented gate line, `gate ...; echo "exit $?"`, returns `echo`'s 0; the sentence above it claimed the invocation returns the gate's status | Real: the same defect as round 2, one command later | **Fixed**: `gate ...` is the last command of the block and the sentence is about the block as written. The two lines were saved as written and run on the changed-MIR control: status 1 (`/home/user/nm-logs/1a-r3-nochange-block.log`) |
+| Codex Low, Claude Low 2 | The slot-table fixtures do not distinguish the mutant from ordinary allocation: the table is read only by `NightShapeForAdd`, which places a name only when its table slot differs from the span, so an alias appended right after `a` lands at slot 1 either way, and a by-name read tests nothing about the table. Fix the add order, say how placement is observed, and require the alias to differ from every name of the rows | Real (`NightRuntime.cpp:7650-7685`; the override condition at `:7671-7674`) | **Fixed**: "What 1b must add", item 3: `b` before the alias in the extension case, `a` before the alias in the own-row case; three ways to observe the placement (a slot-reporting hook, slot coverage at a later stamp, the word after the add), the third derived from the code and marked as not run; the alias distinct from `a` and `b` |
+| Claude nit | The named-target control for the negative stamp cases gives only e and f's shape | Real | **Fixed**: `[c, a]` for a and c, `[a]` under `[a, c, b]` for e and f |
+
+**Measured for revision 4:** only the two-line gate block on the changed-MIR control (above).
+No build directory was created.
 
 **Commit attribution.** Every commit of this PR ends with the attribution lines that the
 executing session's own instructions specify (its `Co-Authored-By` and `Claude-Session`
