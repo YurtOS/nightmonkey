@@ -74,6 +74,25 @@ if [ "$mode" = smoke ]; then
     for s in ${skips[@]+"${skips[@]}"}; do
       if [ "$s" = "$rel" ]; then skip=1; fi
     done
+    # A test that declares it needs the night-test runner's lane marker
+    # (the directive `// |night-test| lane-marker=required`, read as the
+    # runner reads it; nightTestLane() in shell/nightshell.cpp) has no lane
+    # here: it would throw the same error
+    # in both runs and compare equal. Left out, and said so;
+    # scripts/run-night-tests.sh runs it in each lane and fails a test that
+    # names nightTestLane without the directive.
+    # A reader that fails is not a test without the directive.
+    if ! directives=$(bash "$here/scripts/night-test-directives.sh" "$t"); then
+      echo "run-aot-differential: cannot read the directives of $rel" >&2
+      exit 2
+    fi
+    case $'\n'"$directives"$'\n' in
+      *$'\n// |night-test| lane-marker=required\n'*)
+        if [ "$skip" = 0 ]; then
+          echo "run-aot-differential: not compared, it needs the night-test lane marker: $rel"
+          skip=1
+        fi ;;
+    esac
     [ "$skip" = 1 ] || corpus+=("$t")
   done < <(find "$here/tests/jit-test" -name '*.js' -type f -print0 | sort -z)
 fi

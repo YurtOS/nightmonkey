@@ -21,7 +21,8 @@ class SmokeCorpusTests(unittest.TestCase):
             root = Path(tmp)
             for d in ("scripts", "build/bin", "tests/differential/corpus", "tests/jit-test/night"):
                 (root / d).mkdir(parents=True)
-            shutil.copy(REPO / "scripts/run-aot-differential.sh", root / "scripts/run-aot-differential.sh")
+            for script in ("run-aot-differential.sh", "night-test-directives.sh"):
+                shutil.copy(REPO / "scripts" / script, root / "scripts" / script)
             # The comparison itself is replaced: it lists the files it is given.
             (root / "scripts/aot-differential.py").write_text(
                 "import sys\nif sys.argv[1] == 'files':\n    print('\\n'.join(['compared:'] + sys.argv[3:]))\n")

@@ -19,10 +19,8 @@ class NightTestHarnessTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         (self.root / "scripts").mkdir()
         (self.root / "tests/jit-test").mkdir(parents=True)
-        shutil.copyfile(
-            Path(__file__).resolve().parents[1] / "run-night-tests.sh",
-            self.root / "scripts/run-night-tests.sh",
-        )
+        for script in ("run-night-tests.sh", "night-test-directives.sh"):
+            shutil.copy(Path(__file__).resolve().parents[1] / script, self.root / "scripts" / script)
 
     def shell(self):
         wrapper = self.root / "build/bin/inproc-shell.sh"
