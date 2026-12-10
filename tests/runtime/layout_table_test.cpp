@@ -545,6 +545,24 @@ void parse_rejects_order_atom_before_cells() {
   EXPECT_REASON(Parse(t, 2, &b, 9), "atom id out of range");
 }
 
+const uint32_t kWireNamedRows[] = {
+#include "tests/fixtures/layout-wire/named-rows.inc"
+};
+template <size_t N>
+Bytes Words(const uint32_t (&w)[N]) {
+  Bytes t;
+  for (uint32_t v : w) {
+    t.u32(v);
+  }
+  return t;
+}
+void wire_named_rows_accepted() {
+  Bytes t = Words(kWireNamedRows);
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(Parse(t, 8, &b, 6));
+  CHECK(b.rowCount() == 8);
+}
+
 // LayoutKey::LIMIT - 1 rows of mixed lengths, 1,000 of them identical: the
 // bound recomputation stays near R log R row comparisons (a quadratic scan
 // needs about R^2 / 2, five hundred million).
@@ -1293,6 +1311,7 @@ const Case kCases[] = {
     CASE(parse_rejects_bound_ignores_far_extension),
     CASE(parse_rejects_order_row_before_trailing),
     CASE(parse_rejects_order_atom_before_cells),
+    CASE(wire_named_rows_accepted),
     CASE(parse_work_bound),
     CASE(accept_layout_input_range),
     CASE(accept_atom_input_range),

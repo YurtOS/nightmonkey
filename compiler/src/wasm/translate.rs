@@ -6755,4 +6755,125 @@ b9:
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
+
+    /// The words of a layout-wire fixture (`tests/fixtures/layout-wire/`):
+    /// a C array body, which `tests/runtime/layout_table_test.cpp` includes
+    /// and hands to the runtime's parser.
+    fn wire_fixture(text: &str) -> Vec<u32> {
+        text.lines()
+            .map(|l| l.split("//").next().unwrap())
+            .flat_map(|l| l.split(','))
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .map(|w| match w.strip_prefix("0x") {
+                Some(h) => u32::from_str_radix(h, 16),
+                None => w.parse(),
+            })
+            .map(|w| w.expect("a fixture word"))
+            .collect()
+    }
+
+    /// A layout environment whose table is `rows`, in layout id order.
+    fn env_of(rows: &[Vec<NameId>]) -> crate::wasm::EnvLayout {
+        let mut env = crate::wasm::EnvLayout {
+            layout_mode: 2 | crate::wasm::LAYOUT_ANY_TYPES,
+            ..Default::default()
+        };
+        for (i, row) in rows.iter().enumerate() {
+            let key = crate::ids::LayoutKey::new(u32::try_from(i).unwrap());
+            env.layout_ctors.push(key);
+            env.likely_class_layouts.insert(key, row.clone());
+        }
+        env
+    }
+
+    /// `env`'s layout table serialized as the producers do, as words, with
+    /// the atom table it filled.
+    fn wire_of(env: &crate::wasm::EnvLayout, names: Names) -> (Vec<u32>, AtomTable) {
+        let mut atoms = AtomTable::new(names);
+        let bytes = crate::wasm::serialize_layout_table(env, &mut atoms);
+        let words = bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        (words, atoms)
+    }
+
+    /// The fixture's text for `words`, printed when a wire test fails.
+    fn wire_text(words: &[u32]) -> String {
+        let mut out = format!("{:#x}, {},\n", words[0], words[1]);
+        let mut at = 2;
+        while at < words.len() {
+            let n = words[at] as usize;
+            let row: Vec<String> = words[at..at + 2 + 2 * n]
+                .iter()
+                .map(|w| format!("{w:#x}"))
+                .collect();
+            out.push_str(&format!("{},\n", row.join(", ")));
+            at += 2 + 2 * n;
+        }
+        out
+    }
+
+    /// The rows of a serialized table: (entries, bound).
+    fn wire_rows(words: &[u32]) -> Vec<(Vec<u32>, u32)> {
+        let mut rows = vec![];
+        let mut at = 2;
+        for _ in 0..words[1] {
+            let n = words[at] as usize;
+            rows.push((words[at + 1..at + 1 + n].to_vec(), words[at + 1 + n]));
+            at += 2 + 2 * n;
+        }
+        assert_eq!(at, words.len());
+        rows
+    }
+
+    /// The bound of every row of one table (an empty row, two equal rows, a
+    /// three-deep chain): `EnvLayout::ext_len`, the serialized bound, and
+    /// the fixture the runtime's recomputation accepts
+    /// (`wire_named_rows_accepted`, layout_table_test.cpp) agree.
+    #[test]
+    fn ext_len_and_the_serialized_bound_agree_on_named_rows() {
+        let mut names = Names::default();
+        let [a, b, c, x, d, e] = ["a", "b", "c", "x", "d", "e"].map(|n| names.intern_str(n));
+        let rows: Vec<Vec<NameId>> = vec![
+            vec![],
+            vec![a],
+            vec![a, b],
+            vec![a, b, c],
+            vec![a, b],
+            vec![a, x],
+            vec![d],
+            vec![d, e],
+        ];
+        // Per row: the length of the longest row it is a prefix of.
+        let want: [usize; 8] = [3, 3, 3, 3, 3, 2, 2, 2];
+        let env = env_of(&rows);
+        let (words, _) = wire_of(&env, names);
+        let wire = wire_rows(&words);
+        let mut failures = vec![];
+        for (i, &key) in env.layout_ctors.iter().enumerate() {
+            let len = env.ext_len(key);
+            if len != want[i] {
+                failures.push(format!("row {i}: ext_len {len}, want {}", want[i]));
+            }
+            let bound = FIXED_SLOTS_BASE + 8 * want[i] as u32;
+            if wire[i].1 != bound {
+                failures.push(format!(
+                    "row {i}: serialized bound {}, want {bound}",
+                    wire[i].1
+                ));
+            }
+        }
+        let fixture = wire_fixture(include_str!(
+            "../../../tests/fixtures/layout-wire/named-rows.inc"
+        ));
+        if words != fixture {
+            failures.push(format!(
+                "the table is not the fixture:\n{}",
+                wire_text(&words)
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

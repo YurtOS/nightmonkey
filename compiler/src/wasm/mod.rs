@@ -934,6 +934,7 @@ pub fn resolve_helpers(
 /// Analysis-prepass outputs plus the derived pre-translation address blocks:
 /// the likely-facts inputs and tx maps the translator consumes, and every
 /// baked base address (`HelperBases` derives from these).
+#[cfg_attr(test, derive(Default))]
 pub struct EnvLayout {
     pub syn_gname_names: Vec<NameId>,
     pub syn_gnames: HashMap<NameId, u32>,
@@ -1011,6 +1012,19 @@ pub struct EnvLayout {
 }
 
 impl EnvLayout {
+    /// The length of the longest row that layout `key`'s row is a prefix
+    /// of, itself included: the add-check bound, in fields.
+    pub fn ext_len(&self, key: LayoutKey) -> usize {
+        let fields = &self.likely_class_layouts[&key];
+        self.layout_ctors
+            .iter()
+            .map(|e| &self.likely_class_layouts[e])
+            .filter(|ef| mir::stamp::row_is_prefix(fields, ef))
+            .map(Vec::len)
+            .max()
+            .unwrap_or(fields.len())
+    }
+
     pub fn helper_bases(&self) -> HelperBases {
         HelperBases {
             global_slots_base: self.global_slots_base,

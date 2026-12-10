@@ -5,7 +5,7 @@
 //! word MIR's would.
 
 use super::abi::*;
-use crate::ids::{ScriptId, Site};
+use crate::ids::{NameId, ScriptId, Site};
 use crate::wasm::translate::{StampCtorIn, TranslateCtx};
 
 /// The early key of layout `layout_id`: what a class word carries in its
@@ -16,6 +16,14 @@ use crate::wasm::translate::{StampCtorIn, TranslateCtx};
 /// `guard.ctor`, no hint and no constructing type for the id (D10).
 pub fn early_key(layout_id: u32) -> Option<u32> {
     (layout_id < EARLY_KEY_MAX).then(|| layout_id + 1)
+}
+
+/// Whether row `a` is a prefix of row `b`. Not strict: a row is its own
+/// prefix, and the empty row is a prefix of every row. The compiler's one
+/// prefix relation over layout rows (D5); `LayoutRowIsPrefix`
+/// (runtime/NightLayoutTable.h) is the same definition over wire values.
+pub fn row_is_prefix(a: &[NameId], b: &[NameId]) -> bool {
+    a.len() <= b.len() && b[..a.len()] == *a
 }
 
 /// The construct-time allocation word for a resolved `new` site:
@@ -211,5 +219,40 @@ mod tests {
         for id in 0..0x0FFF {
             assert_eq!(early_key(id), Some(id + 1), "id={id:#x}");
         }
+    }
+
+    fn row(ids: &[u32]) -> Vec<NameId> {
+        ids.iter().map(|&i| NameId(i)).collect()
+    }
+
+    /// The prefix relation is not strict, and compares ids, not lengths.
+    #[test]
+    fn row_is_prefix_is_not_strict() {
+        let (e, a, ab, abc, ax) = (
+            row(&[]),
+            row(&[1]),
+            row(&[1, 2]),
+            row(&[1, 2, 3]),
+            row(&[1, 9]),
+        );
+        // (a, b, is `a` a prefix of `b`)
+        let cases = [
+            (&ab, &ab, true),
+            (&e, &e, true),
+            (&e, &abc, true),
+            (&a, &abc, true),
+            (&ab, &abc, true),
+            (&abc, &ab, false),
+            (&a, &e, false),
+            (&ax, &abc, false),
+            (&ab, &ax, false),
+        ];
+        let mut failures = vec![];
+        for (a, b, want) in cases {
+            if row_is_prefix(a, b) != want {
+                failures.push(format!("row_is_prefix({a:?}, {b:?}) is not {want}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
