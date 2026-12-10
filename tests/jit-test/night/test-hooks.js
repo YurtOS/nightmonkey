@@ -3,7 +3,7 @@
 //
 // The test-only shell globals of a -DNIGHT_TEST_HOOKS=ON build (shell/nightshell.cpp):
 // nightTestLane, nightClassWord, nightTestStamp.
-const SENTINEL = 0x80000000, SLOTS = 0x20000;
+const SENTINEL = 0x80000000, SLOTS = 0x20000, TYPES = 0x10000, RANGES = 0x40000000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;
 
@@ -92,6 +92,9 @@ if (aot) {
     assertEq(id(last), id(wp));
     assertEq(own, last);
   }
+  // TYPES and RANGES are claims about values under one layout's predictions,
+  // which only the compiler can establish: a script may not keep them.
+  for (var bad of [TYPES, RANGES, SLOTS | TYPES, SLOTS | RANGES]) refused(q, ...change(2, bad));
   // The restamp helper: through a prefix id it advances, keeping the kept
   // bits; not without the prefix, and not an object without the slots.
   nightTestStamp(q, rowB, 2, SLOTS, 0, 0, 0, 0);
