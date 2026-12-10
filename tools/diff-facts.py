@@ -22,9 +22,9 @@ import re
 import sys
 from collections import defaultdict
 
-# A row as likelier/dump.rs writes it: a table name, a nonempty key (which
-# may hold spaces) and a value, split at the first ` = `.
-ROW = re.compile(r"([a-z][a-z_]*) (\S(?:.*?\S)?) = (.*)")
+# A row as likelier/dump.rs writes it: split at its first ` = `, a table
+# name and a nonempty key (which may hold spaces), then the value.
+HEAD = re.compile(r"([a-z][a-z_]*) (\S(?:.*\S)?)")
 
 
 def parse(path, strict=False):
@@ -38,11 +38,12 @@ def parse(path, strict=False):
             if not line or line.startswith("#"):
                 continue
             if strict:
-                m = ROW.fullmatch(line)
+                head, sep, val = line.partition(" = ")
+                m = HEAD.fullmatch(head) if sep else None
                 if not m:
                     bad.append(f"{path}:{n}: not a `table key = value` row: {line!r}")
                     continue
-                table, key, val = m.groups()
+                table, key = m.groups()
             else:
                 table, rest = line.split(" ", 1)
                 if " = " in rest:
