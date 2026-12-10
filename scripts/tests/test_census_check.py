@@ -94,6 +94,16 @@ class CensusCheckTests(unittest.TestCase):
         self.assertIn("census: FAIL rule 1: 2 `night: census sites` lines, expected 1 (one census-enabled run)", lines)
         self.assertIn("census: FAIL rule 1: two static lines for kind 90 id 0", lines)
 
+    def test_a_block_without_instructions(self):
+        # flow.rs prints `{b} {}` with the ops joined by spaces, so a block
+        # with none ends in a space; a block line in no other shape is read.
+        empty = "night: mir block 10 sid#11 b11 \nnight: census kind 98 id 10 n 500\n"
+        self.assertEqual(check(GREEN + empty), check(GREEN))
+        for line in ("night: mir block 10 sid#11 b11", "night: mir block 10 sid#11 b11  ",
+                     "night: mir block 10 sid#11 b11 jump "):
+            with self.subTest(line=line):
+                self.assert_fails(GREEN + line + "\n", f"rule 1: unreadable census line: {line}")
+
     def test_rule_1_the_header_counts_the_records(self):
         # A taken exit's record deleted, the header left: no rule 2 finding
         # to see, so the record count is what catches it.
