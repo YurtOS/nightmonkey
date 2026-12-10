@@ -576,6 +576,10 @@ void parse_rejects_opaque_gap() {
   Bytes t = Table{{{{kP}}, {{kLayoutOpaque | 2}}}}.bytes();
   NightLayoutBlock b;
   EXPECT_REASON(Parse(t, 2, &b), "opaque index out of order");
+  // A repeated P does not count as a new index: [P], [P], [P|2] still
+  // skips index 1.
+  Bytes repeat = Table{{{{kP}}, {{kP}}, {{kLayoutOpaque | 2}}}}.bytes();
+  EXPECT_REASON(Parse(repeat, 3, &b), "opaque index out of order");
   Bytes first = Table{{{{kQ}}}}.bytes();
   EXPECT_REASON(Parse(first, 1, &b), "opaque index out of order");
 }
