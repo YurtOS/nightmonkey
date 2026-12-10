@@ -31,6 +31,11 @@
 #include "runtime/Night.h"
 #include "runtime/NightHooks.h"
 #include "runtime/NightRegistration.h"
+#ifdef NIGHT_TEST_HOOKS
+#  include "runtime/NightLayoutTable.h"  // LayoutRowIsPrefix
+#  include "runtime/NightObjectWord.h"  // the word's bits
+#  include "runtime/NightRuntime.h"  // the stamp helpers
+#endif
 #include "shell/jsoptparse.h"
 #include "shell/jsshell.h"
 #include "vm/JSContext.h"
@@ -113,7 +118,130 @@ static bool NightTierEnabled(JSContext* cx, unsigned argc, JS::Value* vp) {
   return true;
 }
 
+#ifdef NIGHT_TEST_HOOKS
+// Test-only globals. They exist only in a shell compiled with
+// NIGHT_TEST_HOOKS, which CMake defines for js-inproc alone and only under
+// -DNIGHT_TEST_HOOKS=ON: nightTestStamp gives any object any layout id, so
+// the snapshot flow's shell (`js`) and every image made from it must never
+// have them (scripts/tests/test_no_test_hooks.py).
+
+// nightClassWord(obj): the object's raw class word (NightObjectWord.h).
+static bool NightClassWord(JSContext* cx, unsigned argc, JS::Value* vp) {
+  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+  if (!args.get(0).isObject()) {
+    JS_ReportErrorASCII(cx, "nightClassWord: not an object");
+    return false;
+  }
+  args.rval().setNumber(args[0].toObject().externalWord());
+  return true;
+}
+
+// One argument of nightTestStamp: exactly an integer that fits a uint32_t.
+static bool TestStampArg(const JS::Value& v, uint32_t* out) {
+  if (!v.isNumber()) {
+    return false;
+  }
+  double d = v.toNumber();
+  if (!(d >= 0 && d <= double(UINT32_MAX)) || d != double(uint32_t(d))) {
+    return false;
+  }
+  *out = uint32_t(d);
+  return true;
+}
+
+// nightTestStamp(obj, layoutId, nFields, keepBits): the ctor-exit stamp
+// helper on `obj`; with four more arguments (prefix layout ids + 1, 0 for
+// none), the restamp helper. The helpers trust their callers (compiled
+// code), so a script may pass only what compiled code passes: integers in
+// range, `layoutId` an installed row and `nFields` its field count, each
+// prefix an installed row that is a proper nonempty prefix of it (the
+// compiler's rule for a delegate's prefixes), and as keep bits only SLOTS
+// and CLOSED. TYPES and RANGES are claims about the values in the slots
+// under one layout's predictions, which only the compiler can establish
+// (RANGES is read with no check), so a script may not carry them onto
+// another row. A refused call throws and changes nothing. An accepted one
+// is still the helper's decision: read the word.
+// Not checked, here or in the helpers: the object's property names. The
+// helpers test the word and that the object's slots cover the row. So an
+// object under the sentinel with no early key takes any installed row its
+// slots cover; and an object stamped with a prefix row, which the add check
+// (NightAddPropCheck) leaves eligible when some installed extension of that
+// row predicts the added name at its slot and the slot is a fixed one, takes
+// any listed extension, also one that names the slot differently (issue
+// #83), with no type or range claim attached. That is why the hooks
+// exist in the test lane's shell only.
+static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
+  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+  const uint32_t kKeep = js::night::kWordSlots | js::night::kWordClosed;
+  uint32_t a[7] = {};
+  bool ok = (args.length() == 4 || args.length() == 8) && args[0].isObject();
+  for (unsigned i = 1; ok && i < args.length(); i++) {
+    ok = TestStampArg(args[i], &a[i - 1]);
+  }
+  // The word holds id + 1 in 16 bits; a prefix argument is already id + 1.
+  const std::vector<uint32_t>* row = ok ? night::NightInstalledLayoutRow(cx, a[0]) : nullptr;
+  ok = ok && a[0] < 0xFFFF && row && a[1] == row->size() && !(a[2] & ~kKeep);
+  for (unsigned i = 3; ok && i < 7; i++) {
+    const std::vector<uint32_t>* p =
+        a[i] && a[i] <= 0xFFFF ? night::NightInstalledLayoutRow(cx, a[i] - 1) : nullptr;
+    ok = a[i] == 0 ||
+         (p && !p->empty() && p->size() < row->size() &&
+          js::night::LayoutRowIsPrefix(p->data(), p->size(), row->data(), row->size()));
+  }
+  if (!ok) {
+    JS_ReportErrorASCII(cx, "nightTestStamp: (obj, layoutId, nFields, keepBits[, 4 prefixes]): "
+                            "integers, an installed layout and its field count, proper prefixes of it, "
+                            "keepable bits");
+    return false;
+  }
+  uint64_t bits = args[0].asRawBits();
+  if (args.length() == 4) {
+    night_runtime_ctor_stamp(bits, a[0], a[1], a[2]);
+  } else {
+    night_runtime_ctor_restamp(bits, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+  }
+  args.rval().setUndefined();
+  return true;
+}
+
+// nightTestLane(): the lane the test runner says this run is in
+// (NIGHT_TEST_LANE, scripts/run-night-tests.sh), "aot" or "interpreter",
+// checked against what the shell did: it throws when the marker is missing
+// or unknown, and when it disagrees with nightTierEnabled() (so also in an
+// AOT-lane run that has not compiled yet, NIGHT_WARMUP above 0).
+static bool NightTestLane(JSContext* cx, unsigned argc, JS::Value* vp) {
+  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+  const char* lane = getenv("NIGHT_TEST_LANE");
+  bool aot = lane && !strcmp(lane, "aot");
+  if (!aot && (!lane || strcmp(lane, "interpreter"))) {
+    JS_ReportErrorASCII(cx, "nightTestLane: NIGHT_TEST_LANE is not aot or interpreter");
+    return false;
+  }
+  if (aot != night::gNightActivated) {
+    JS_ReportErrorASCII(cx, "nightTestLane: lane %s, but the compiled tier is %s", lane,
+                        night::gNightActivated ? "active" : "not active");
+    return false;
+  }
+  JSString* s = JS_NewStringCopyZ(cx, lane);
+  if (!s) {
+    return false;
+  }
+  args.rval().setString(s);
+  return true;
+}
+#endif
+
 static bool DefineGlobals(JSContext* cx, JS::HandleObject global) {
+#ifdef NIGHT_TEST_HOOKS
+  // Never in a shell that is making a snapshot: an image has no test hooks,
+  // whichever shell it was made with.
+  if (!enableNightSnapshot &&
+      (!JS_DefineFunction(cx, global, "nightClassWord", NightClassWord, 1, 0) ||
+       !JS_DefineFunction(cx, global, "nightTestStamp", NightTestStamp, 4, 0) ||
+       !JS_DefineFunction(cx, global, "nightTestLane", NightTestLane, 0, 0))) {
+    return false;
+  }
+#endif
   return JS_DefineFunction(cx, global, "nightTierEnabled", NightTierEnabled, 0,
                            0) != nullptr;
 }

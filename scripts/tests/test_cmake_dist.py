@@ -153,6 +153,40 @@ class CMakeDistTests(unittest.TestCase):
             lines.append(shlex.split((build / f"CMakeFiles/{shell}.dir/link.txt").read_text()))
         return lines
 
+    def hook_defines(self, build):
+        """The compile outputs whose command line defines NIGHT_TEST_HOOKS."""
+        compiles = json.loads((build / "compile_commands.json").read_text())
+        self.assertTrue([e for e in compiles if "/js.dir/" in e["output"]], "no compile line for js")
+        return sorted(e["output"] for e in compiles
+                      if any("NIGHT_TEST_HOOKS" in t for t in shlex.split(e["command"])))
+
+    def cached(self, build, name):
+        lines = [l for l in (build / "CMakeCache.txt").read_text().splitlines()
+                 if l.startswith(name + ":")]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def test_test_hooks_are_off_by_default(self):
+        self.legacy_config()
+        build = self.configured()
+        self.assertEqual(self.cached(build, "NIGHT_TEST_HOOKS"), "NIGHT_TEST_HOOKS:BOOL=OFF")
+        self.assertEqual(self.hook_defines(build), [])
+
+    def test_test_hooks_reach_only_the_test_lane_shell(self):
+        self.legacy_config()
+        build = self.configured(NIGHT_TEST_HOOKS="ON")
+        self.assertEqual(self.cached(build, "NIGHT_TEST_HOOKS"), "NIGHT_TEST_HOOKS:BOOL=ON")
+        self.assertEqual(self.hook_defines(build),
+                         ["CMakeFiles/js-inproc.dir/shell/nightshell.cpp.obj"])
+
+    def test_test_hooks_need_the_runner_hosted_test_lane(self):
+        self.legacy_config()
+        for variables in ({"NIGHT_INPROC_HOST": "yurt"}, {"NIGHT_INPROCESS": "OFF"}):
+            with self.subTest(variables=variables):
+                _, result = self.configure(NIGHT_TEST_HOOKS="ON", **variables)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("NIGHT_TEST_HOOKS is for the runner-hosted test lane only", result.stderr)
+
     def test_legacy_absolute_config_is_used_as_is(self):
         self.legacy_config()
         build = self.configured()

@@ -4,7 +4,8 @@
 # Comment lines in engine-release.yml are ignored.
 #
 # The steps that carry this (fetch the release: download, verify every digest,
-# extract; build NightMonkey against what was fetched; run the jit-tests from
+# extract; build NightMonkey against what was fetched; run the layout table
+# and build-level tests on that build; run the jit-tests from
 # the release's test sources; package them for the jit-test and jstests
 # shards; run the jstests with full_jstests) must each appear once, in that
 # order, with exactly the text in REQUIRED below: no other `if:`, no
@@ -49,9 +50,19 @@ REQUIRED = [
 - name: Build NightMonkey against the release
   id: build
   run: |
-    cmake -S . -B build -DSPIDERMONKEY_DIST="$RUNNER_TEMP/spidermonkey" -DNIGHT_TOOLCHAIN_ROOT="$RUNNER_TEMP/toolchain/clang" -DNIGHT_SYSROOT="$RUNNER_TEMP/toolchain/sysroot-wasm32-wasi"
+    cmake -S . -B build -DSPIDERMONKEY_DIST="$RUNNER_TEMP/spidermonkey" -DNIGHT_TOOLCHAIN_ROOT="$RUNNER_TEMP/toolchain/clang" -DNIGHT_SYSROOT="$RUNNER_TEMP/toolchain/sysroot-wasm32-wasi" -DNIGHT_TEST_HOOKS=ON
     cmake --build build
     test -x build/bin/inproc-shell.sh
+'''),
+    ("the layout table unit tests (on the build)", r'''
+- name: Layout table unit tests
+  if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+  run: python3 scripts/test-layout-table.py build
+'''),
+    ("the build-level tests: test hooks scope and census checker (on the build; a skip fails)", r'''
+- name: Test hooks scope and census checker
+  if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+  run: python3 scripts/test-build-level.py build
 '''),
     ("the jit-tests (from the fetched test sources)", r'''
 - name: jit-tests from the release test sources
@@ -184,7 +195,8 @@ for label, text in REQUIRED:
         err("%s: step '%s' must be exactly:\n%s\nbut is:\n%s" % (label, name, want, steps[at[0]]))
     found.append(at[0])
 if len(found) == len(REQUIRED) and found != sorted(found):
-    err("step order must be: fetch, build, jit-tests, shard inputs, jstests inputs, jstests")
+    err("step order must be: fetch, build, layout table tests, build-level tests, jit-tests, shard inputs, "
+        "jstests inputs, jstests")
 
 required_names = {name_of(text.strip("\n")) for _, text in REQUIRED}
 for step in steps:

@@ -7,6 +7,11 @@ import unittest
 from pathlib import Path
 
 
+# A fake shell's answer to the runner's question whether the shell has the
+# test hooks (`-e <script>`, before the first test): it says it has.
+HOOKS_PROBE = '[ "$1" = -e ] && { echo "night-test-hooks: present"; exit 0; }\n'
+
+
 class NightTestHarnessTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -14,15 +19,13 @@ class NightTestHarnessTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         (self.root / "scripts").mkdir()
         (self.root / "tests/jit-test").mkdir(parents=True)
-        shutil.copyfile(
-            Path(__file__).resolve().parents[1] / "run-night-tests.sh",
-            self.root / "scripts/run-night-tests.sh",
-        )
+        for script in ("run-night-tests.sh", "night-test-directives.sh"):
+            shutil.copy(Path(__file__).resolve().parents[1] / script, self.root / "scripts" / script)
 
     def shell(self):
         wrapper = self.root / "build/bin/inproc-shell.sh"
         wrapper.parent.mkdir(parents=True, exist_ok=True)
-        wrapper.write_text('#!/usr/bin/env bash\nexec bash "$@"\n')
+        wrapper.write_text('#!/usr/bin/env bash\n' + HOOKS_PROBE + 'exec bash "$@"\n')
         wrapper.chmod(0o755)
 
     def run_harness(self):
@@ -86,7 +89,7 @@ class NightTestHarnessTests(unittest.TestCase):
         wrapper = self.root / "build/bin/inproc-shell.sh"
         wrapper.parent.mkdir(parents=True, exist_ok=True)
         wrapper.write_text(
-            "#!/usr/bin/env bash\n"
+            "#!/usr/bin/env bash\n" + HOOKS_PROBE +
             '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && printf \'%s\\n\' "$NIGHT_DUMP"\n'
             'exit 0\n')
         wrapper.chmod(0o755)
@@ -135,12 +138,91 @@ class NightTestHarnessTests(unittest.TestCase):
         self.directive_shell("func @s1 {}")
         wrapper = self.root / "build/bin/inproc-shell.sh"
         wrapper.write_text(
-            "#!/usr/bin/env bash\n"
+            "#!/usr/bin/env bash\n" + HOOKS_PROBE +
             '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && { echo func @s1; exit 3; }\n'
             "exit 0\n")
         bad = self.run_directives("// |night-test| mir-lacks=js.rt.initprop\n")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("--dump-mir run failed", bad.stdout)
+
+    def logging_shell(self, probe_answer):
+        # Logs the lane marker and whether the run is the hooks probe, the
+        # --dump-mir run or a test; answers the probe with `probe_answer`.
+        wrapper = self.root / "build/bin/inproc-shell.sh"
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            'kind=test; [ "$1" = -e ] && kind=probe; [ "${NIGHT_OPTIONS:-}" = --dump-mir ] && kind=dump\n'
+            'echo "$kind lane=${NIGHT_TEST_LANE-unset} off=${NIGHT_INPROCESS_OFF-unset}" >> "$NIGHT_LOG"\n'
+            f'[ "$kind" = probe ] && {{ {probe_answer}; }}\n'
+            '[ "$kind" = dump ] && echo "func @s1 { init_field }"\n'
+            "exit 0\n")
+        wrapper.chmod(0o755)
+        self.log = self.root / "log"
+        self.log.write_text("")
+        self.env = {"NIGHT_LOG": str(self.log), "PATH": "/usr/bin:/bin"}
+
+    def test_lane_marker_reaches_every_shell_run(self):
+        self.logging_shell('echo "night-test-hooks: present"; exit 0')
+        cases = (
+            ({}, ["probe lane=aot off=1", "test lane=aot off=unset", "dump lane=aot off=unset"]),
+            ({"NIGHT_INPROCESS_OFF": "0", "NIGHT_TEST_LANE": "interpreter"},
+             ["probe lane=aot off=1", "test lane=aot off=0", "dump lane=aot off=0"]),
+            ({"NIGHT_INPROCESS_OFF": "1", "NIGHT_TEST_LANE": "aot"},
+             ["probe lane=interpreter off=1", "test lane=interpreter off=1"]),
+        )
+        for extra, runs in cases:
+            with self.subTest(extra=extra):
+                self.log.write_text("")
+                self.env = {**self.env, **extra}
+                ok = self.run_directives("// |night-test| mir-has=init_field\n")
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertEqual(self.log.read_text().splitlines(), runs)
+                for name in extra:
+                    del self.env[name]
+
+    def test_a_lane_marker_test_must_declare_it(self):
+        self.logging_shell('echo "night-test-hooks: present"; exit 0')
+        declared = "// |night-test| lane-marker=required\n"
+        for body in ("nightTestLane();\n", "nightTestLane ();\n", "// see nightTestLane\n"):
+            with self.subTest(body=body):
+                self.log.write_text("")
+                bad = self.run_directives(body)
+                self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+                self.assertIn("FAIL tests/jit-test/d.js: it names nightTestLane without the directive "
+                              "lane-marker=required", bad.stdout)
+                self.assertEqual(self.log.read_text().splitlines(), ["probe lane=aot off=1"])
+                ok = self.run_directives(declared + body)
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        # A reader that fails stops the run: it does not mean "no directives".
+        reader = self.root / "scripts/night-test-directives.sh"
+        text = reader.read_text()
+        reader.write_text("echo '// |night-test| lane-marker=required'\nexit 1\n")
+        broken = self.run_directives(declared + "nightTestLane();\n")
+        self.assertEqual(broken.returncode, 2, broken.stdout + broken.stderr)
+        self.assertIn("run-night-tests: cannot read the directives of tests/jit-test/d.js", broken.stderr)
+        self.assertNotIn("night tests:", broken.stdout)
+        reader.write_text(text)
+        crlf = self.run_directives("// |night-test| lane-marker=required\r\nnightTestLane();\r\n")
+        self.assertEqual(crlf.returncode, 0, crlf.stdout + crlf.stderr)
+        # The directive has one value, and counts only among the leading lines.
+        self.assertEqual(self.run_directives("// |night-test| lane-marker=maybe\n").returncode, 2)
+        self.assertEqual(self.run_directives("var x;\n" + declared + "nightTestLane();\n").returncode, 1)
+
+    def test_shell_without_test_hooks_stops_before_the_first_test(self):
+        # Each answer is a shell that cannot be shown to have the hooks: it
+        # says it has none, says nothing, fails, says more than the line, or
+        # says the line and fails.
+        for answer in ('echo "night-test-hooks: absent"; exit 0', "exit 0", "exit 3",
+                       'echo "night-test-hooks: present"; echo ReferenceError; exit 0',
+                       'echo "night-test-hooks: present"; exit 3'):
+            with self.subTest(answer=answer):
+                self.logging_shell(answer)
+                bad = self.run_directives("")
+                self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
+                self.assertIn("-DNIGHT_TEST_HOOKS=ON", bad.stderr)
+                self.assertNotIn("night tests:", bad.stdout)
+                self.assertEqual(self.log.read_text().splitlines(), ["probe lane=aot off=1"])
 
     def test_unknown_directive_is_a_setup_failure(self):
         self.directive_shell("func @s1 {}")

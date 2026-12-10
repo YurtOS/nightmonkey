@@ -258,6 +258,19 @@ class CheckEngineReleaseTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assert_rejected(self.check(self.mutate(old, new)), name)
 
+    def test_the_build_level_steps_are_exact(self):
+        wf = self.workflow
+        guard = "        if: ${{ !cancelled() && steps.build.outcome == 'success' }}\n"
+        for name in ("Layout table unit tests", "Test hooks scope and census checker"):
+            with self.subTest(step=name):
+                at = wf.index(f"      - name: {name}\n")
+                end = wf.index("\n      - ", at + 1)
+                self.assert_rejected(self.check(wf[:at] + wf[end + 1:]), name)
+                step = wf[at:end]
+                self.assertEqual(step.count(guard), 1, step)
+                self.assert_rejected(self.check(wf[:at] + step.replace(guard, "        if: false\n") + wf[end:]), name)
+                self.assert_rejected(self.check(wf[:at] + step.replace(" build", " build || true") + wf[end:]), name)
+
     def test_other_jobs_are_not_the_engine_job(self):
         docs = ("\n  docs:\n    runs-on: ubuntu-24.04\n    steps:\n"
                 "      - name: Fetch the docs\n        run: curl -fsSL https://example.invalid/docs\n")

@@ -120,7 +120,7 @@ jobs:
       - name: Build NightMonkey against the release
         id: build
         run: |
-          cmake -S . -B build -DSPIDERMONKEY_DIST="$RUNNER_TEMP/spidermonkey" -DNIGHT_TOOLCHAIN_ROOT="$RUNNER_TEMP/toolchain/clang" -DNIGHT_SYSROOT="$RUNNER_TEMP/toolchain/sysroot-wasm32-wasi"
+          cmake -S . -B build -DSPIDERMONKEY_DIST="$RUNNER_TEMP/spidermonkey" -DNIGHT_TOOLCHAIN_ROOT="$RUNNER_TEMP/toolchain/clang" -DNIGHT_SYSROOT="$RUNNER_TEMP/toolchain/sysroot-wasm32-wasi" -DNIGHT_TEST_HOOKS=ON
           cmake --build build
           test -x build/bin/inproc-shell.sh
 
@@ -135,6 +135,13 @@ jobs:
       - name: Layout table unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 scripts/test-layout-table.py build
+
+      # The test-only shell globals: absent from js and from every snapshot
+      # image, present in the test lane's shell; and the census checker on
+      # live output. All of them must run: a skip here is a failure.
+      - name: Test hooks scope and census checker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/test-build-level.py build
 
       - name: Local regressions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

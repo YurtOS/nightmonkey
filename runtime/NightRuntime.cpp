@@ -8132,6 +8132,17 @@ static std::vector<NightSlotTable>& RtSlotTables(JSContext* cx) {
 }
 static NightAddMemo& RtAddMemo(JSContext* cx) { return Rt(cx).addMemo; }
 static NightCensusState& RtCensus(JSContext* cx) { return Rt(cx).census; }
+
+extern "C++" {
+const std::vector<uint32_t>* js::night::NightInstalledLayoutRow(JSContext* cx,
+                                                               uint32_t layoutId) {
+  if (!js::night::gNightActivated || !js::nightrt::NightStateOf(cx) ||
+      layoutId >= RtLayouts(cx).rows.size()) {
+    return nullptr;
+  }
+  return &RtLayouts(cx).rows[layoutId];
+}
+}  // extern "C++"
 static js::night::NightRuntimeData& RtRegex(JSContext* cx) {
   return Rt(cx).regex;
 }

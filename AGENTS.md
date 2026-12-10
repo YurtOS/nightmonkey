@@ -42,9 +42,18 @@ cargo build --workspace --locked
 scripts/fetch-engine-release.sh --jstests false /path/to/release
 cmake -S . -B build -DSPIDERMONKEY_DIST=/path/to/release/spidermonkey \
   -DNIGHT_TOOLCHAIN_ROOT=/path/to/release/toolchain/clang \
-  -DNIGHT_SYSROOT=/path/to/release/toolchain/sysroot-wasm32-wasi
+  -DNIGHT_SYSROOT=/path/to/release/toolchain/sysroot-wasm32-wasi -DNIGHT_TEST_HOOKS=ON
 cmake --build build
 ```
+
+`-DNIGHT_TEST_HOOKS=ON` gives the test lane's shell (`js-inproc`) the test-only globals
+that `scripts/run-night-tests.sh` requires; `js`, the snapshot flow's shell, never has them
+(`scripts/tests/test_no_test_hooks.py`). A test that asserts on class words starts with
+`nightTestLane()`, which needs the runner (it throws without its lane marker, and in an
+AOT-lane run with `NIGHT_WARMUP` above 0), and declares it with the leading line
+`// |night-test| lane-marker=required`. A shell that is making a snapshot defines no hook,
+so an image has no hook global; an image made with a hooked `js-inproc` still holds the
+hooks' code and names, and such an image is a test artifact, never shipped.
 
 The engine is a published YurtOS/yurt-firefox release (the pinned Firefox
 tag plus its patch queue, built and accepted against NightMonkey there),

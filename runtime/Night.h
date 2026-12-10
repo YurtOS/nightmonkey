@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <vector>
+
 #include "js/TypeDecls.h"
 
 // NIGHTMONKEY_DEBUG gates the runtime's diagnostic surface: the batch and
@@ -88,6 +90,11 @@ void NightRearmDynamicCodeFuse();
 // before the snapshot freezes memory, so the resumed image never sees it.
 bool NightWizening();
 void NightSetWizening(bool on);
+
+// Installed layout row `layoutId` (its field atoms in slot order); null when
+// the compiled tier is not active or no such row is installed. Reads only;
+// for the test hooks of shell/nightshell.cpp.
+const std::vector<uint32_t>* NightInstalledLayoutRow(JSContext* cx, uint32_t layoutId);
 
 // The fixed-slot floor of an object constructed while wizening. An image
 // object never meets the compiled construct path, which sizes an

@@ -671,7 +671,21 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
                 if *types { " types" } else { "" }
             )
         }
-        Restamp(i) => i.to_string(),
+        // With its table entry (`Module::restamps`), when the module has
+        // one: target layout, field count, kept bits, the four prefix slots
+        // (`*`: none). The table holds a prefix as id + 1; the text gives
+        // layout ids.
+        Restamp(i) => match m.restamps.get(*i as usize) {
+            None => i.to_string(),
+            Some(r) => {
+                let p = |p: u32| p.checked_sub(1).map_or("*".into(), |id| format!("L{id}"));
+                let (p0, p1, p2, p3) = (p(r[3]), p(r[4]), p(r[5]), p(r[6]));
+                format!(
+                    "{i}, L{}, {}, {:#x}, [{p0}, {p1}, {p2}, {p3}]",
+                    r[0], r[1], r[2]
+                )
+            }
+        },
         StampFresh(w) => format!("{w:#x}"),
         CtorStamp(l, n, k) | CtorPublish(l, n, k) => format!("{l}, {n}, {k}"),
         _ => return None,

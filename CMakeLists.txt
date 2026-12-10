@@ -26,12 +26,16 @@ set(SPIDERMONKEY_DIST "" CACHE PATH
     "dist/ directory of a SpiderMonkey build with --enable-external-compiler-hooks")
 option(NIGHT_INPROCESS "Build the in-process test lane (guest compiler, wasm-jit-runner)" ON)
 option(NIGHT_DEBUG "Runtime diagnostics and crash-on-failure in the in-process lane" OFF)
+option(NIGHT_TEST_HOOKS "Test-only shell globals in js-inproc (class-word probe, stamp helpers, lane), for scripts/run-night-tests.sh; never in js" OFF)
 option(NIGHT_DEBUG_ENV "Read the NIGHT_GC_STATS and NIGHT_CENSUS_TRACE diagnostics from the environment" OFF)
 # How js-inproc installs a compiled batch (runtime/NightInprocHost.h):
 #   runner  wasm-jit-runner's hostcalls (env.wasm_table_size/wasm_add_funcs2)
 #   yurt    Yurt's JIT mount ABI (yurt_jit_reserve + a reserved module mount)
 set(NIGHT_INPROC_HOST "runner" CACHE STRING "in-process host: runner or yurt")
 set_property(CACHE NIGHT_INPROC_HOST PROPERTY STRINGS runner yurt)
+if(NIGHT_TEST_HOOKS AND NOT (NIGHT_INPROCESS AND NIGHT_INPROC_HOST STREQUAL "runner"))
+  message(FATAL_ERROR "NIGHT_TEST_HOOKS is for the runner-hosted test lane only (NIGHT_INPROCESS=ON, NIGHT_INPROC_HOST=runner)")
+endif()
 # For a Yurt guest SDK whose libyurt_abi predates the reservation wrappers
 # (yurt_jit_reserve, yurt_jit_mount_module_reserved): a directory holding a
 # yurt_jit.h that declares them, and objects or libraries defining them. The
@@ -372,6 +376,11 @@ if(NIGHT_INPROCESS)
   night_inprocess_target(js-inproc)
   add_dependencies(js-inproc night_guest)
   target_link_options(js-inproc PRIVATE -Wl,--allow-multiple-definition)
+  # The night-test lane's globals (shell/nightshell.cpp): on this target
+  # only, so the snapshot flow's shell above never has them.
+  if(NIGHT_TEST_HOOKS)
+    target_compile_definitions(js-inproc PRIVATE NIGHT_TEST_HOOKS=1)
+  endif()
 endif()
 
 if(NIGHT_INPROCESS AND NIGHT_INPROC_HOST STREQUAL "runner")

@@ -102,6 +102,135 @@ fn parse_errors() {
     }
 }
 
+/// A `restamp` prints its table entry (the module's restamp descriptor:
+/// target layout id unbiased, field count, kept bits, four prefixes as
+/// id + 1 with 0 for none), and the parser reads the printed text back to
+/// the same index and the same seven words.
+#[test]
+fn restamp_entry_roundtrips() {
+    // (entry, its index, the immediates the printer must give)
+    let cases: [([u32; 7], usize, &str); 4] = [
+        (
+            [7, 3, 0x0003_0000, 5, 1, 0, 0],
+            0,
+            "0, L7, 3, 0x30000, [L4, L0, *, *]",
+        ),
+        ([0; 7], 0, "0, L0, 0, 0x0, [*, *, *, *]"),
+        (
+            [7, 3, 0x0003_0000, 5, 0, 1, 0],
+            0,
+            "0, L7, 3, 0x30000, [L4, *, L0, *]",
+        ),
+        (
+            [9, 2, 0x4003_0000, 1, 2, 3, 4],
+            2,
+            "2, L9, 2, 0x40030000, [L0, L1, L2, L3]",
+        ),
+    ];
+    let mut failures = vec![];
+    for (entry, index, imm) in cases {
+        let mut m = parse_ok(&restamp_src(&format!("  restamp v1 {index}\n")));
+        m.restamps = vec![[0; 7]; index];
+        m.restamps.push(entry);
+        let text = print_module(&m);
+        let line = text
+            .lines()
+            .find(|l| l.contains("restamp"))
+            .unwrap_or("")
+            .trim();
+        if line != format!("restamp v1 {imm}") {
+            failures.push(format!(
+                "print {entry:?}: got `{line}`, want `restamp v1 {imm}`"
+            ));
+        }
+        // The printer's own output, and the spelling above.
+        for src in [text.clone(), restamp_src(&format!("  restamp v1 {imm}\n"))] {
+            match parse(&src) {
+                Ok(m2) if m2.restamps != m.restamps => failures.push(format!(
+                    "parse `{imm}`: got {:?}, want {:?}",
+                    m2.restamps, m.restamps
+                )),
+                Ok(m2) if print_module(&m2) != text => failures.push(format!(
+                    "parse `{imm}`: reprinted as\n{}",
+                    print_module(&m2)
+                )),
+                Ok(_) => {}
+                Err(e) => failures.push(format!("parse `{imm}`: {e}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn restamp_src(body: &str) -> String {
+    format!(
+        "func @s1 (formals=0, locals=0, depths={{0:0}}) {{\n  root entry b0\nb0(v0: obj{{Function(s1)}}, v1: val):\n{body}  return v1\n}}\n"
+    )
+}
+
+/// What the parser refuses in a `restamp` entry; and one entry given by two
+/// instructions must be the same both times, the all-zero entry included.
+#[test]
+fn restamp_entry_parse_errors() {
+    let one = "  restamp v1 0, L7, 3, 0x30000, [L4, *, *, *]\n";
+    let zero = "  restamp v1 0, L0, 0, 0x0, [*, *, *, *]\n";
+    let twice = parse_ok(&restamp_src(&format!("{one}{one}  restamp v1 0\n")));
+    assert_eq!(twice.restamps, vec![[7, 3, 0x0003_0000, 5, 0, 0, 0]]);
+    assert_eq!(
+        parse_ok(&restamp_src(&format!("{zero}{zero}"))).restamps,
+        vec![[0; 7]]
+    );
+    let differently = "restamp entry 0 is given twice, differently";
+    let cases = [
+        (
+            format!("{one}  restamp v1 0, L7, 3, 0x30000, [L5, *, *, *]\n"),
+            differently,
+        ),
+        (format!("{zero}{one}"), differently),
+        (format!("{one}{zero}"), differently),
+        (
+            "  restamp v1 0, L7, 3, 0x30000, [L0, L1, L2, L3, L4]\n".into(),
+            "expected `]`",
+        ),
+        (
+            "  restamp v1 0, L7, 3, 0x30000, [L0, L1, L2]\n".into(),
+            "expected `,`",
+        ),
+        (
+            "  restamp v1 0, L7, 3, 0x30000, [L4294967295, *, *, *]\n".into(),
+            "restamp prefix out of range",
+        ),
+        ("  restamp v1 0, L7, 3\n".into(), "expected `,`"),
+        (
+            "  restamp v1 65536, L7, 3, 0x30000, [*, *, *, *]\n".into(),
+            "restamp entry 65536 is past the text's limit",
+        ),
+    ];
+    let mut failures = vec![];
+    for (body, needle) in cases {
+        match parse(&restamp_src(&body)) {
+            Ok(m) => failures.push(format!("{needle:?}: parsed, {} restamps", m.restamps.len())),
+            Err(e) if !e.msg.contains(needle) => failures.push(format!("{needle:?} not in {e}")),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The limit is on entries; an index alone allocates nothing. The last
+    // index below it parses (a boundary of the parser only: this entry is
+    // not printed and read back).
+    assert!(parse_ok(&restamp_src("  restamp v1 4294967295\n"))
+        .restamps
+        .is_empty());
+    assert_eq!(
+        parse_ok(&restamp_src(
+            "  restamp v1 65535, L1, 1, 0x0, [*, *, *, *]\n"
+        ))
+        .restamps
+        .len(),
+        65536
+    );
+}
+
 // A minimal function frame for the validator tests: no formals, no
 // locals, stack depth 0 at pc 0 and 1 at pc 4.
 const HEAD: &str = "func @s1 (formals=0, locals=0, depths={0:0, 4:1}) {\n  root entry b0\n";

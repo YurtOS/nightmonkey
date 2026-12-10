@@ -1,0 +1,22 @@
+# night-facts-dump v1
+meta n_classes = 7
+meta n_cons = 948
+arg_types 11:0 = 0x8000
+arg_types 11:1 = 0x1
+calls 0:116 = 11
+class_layout_masks 0 = 0x1,0x1
+class_layout_types 0 = 0x1,0x1
+class_layouts 0 = x,y
+ctor_layout_masks 11 = 0x1,0x1
+ctor_layouts 11 = x,y
+ctor_nslots 11 = 2
+ctor_publish 11 = 11
+ctor_stamps 11 = 0
+elem_write_sites 44:346 = 0x4
+elem_write_sites 44:418 = 0x4
+gname_fns P = 11
+gname_types i = 0x1
+gname_types t = 0x1
+prop_sites 0:119 = 0 0 0 0x1
+prop_slots 0:119 = exact 0..0 0 0x1
+typed_sites 0:119 = 0 0 0x1
