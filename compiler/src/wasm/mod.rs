@@ -161,10 +161,14 @@ pub fn serialize_regex_table(entries: &[(JsString, u32, u32, u32, u32, u32)]) ->
 }
 
 /// Likely this-layout table: `u32 flags`, `u32 count`, then per layout (in
-/// layout_id order) `u32 nfields` + nfields x `u32 atomId` (field index
+/// layout_id order) `u32 nfields` + nfields x `u32` entry (field index
 /// order == predicted slot) + `u32` add-check bound + nfields x `u32`
-/// field claim (`Claim` bits). Interned before the
-/// atom table serializes (the ids must be in it).
+/// field claim (`Claim` bits). An entry is an atom id, below
+/// `LAYOUT_OPAQUE`, or, for a private id, `LAYOUT_OPAQUE | k`: `k` numbers
+/// the private ids densely in the order the table first uses them, so
+/// distinct bindings have distinct entries and row equality on the wire is
+/// row equality here (D4). An opaque entry's claim is 0. Interned before
+/// the atom table serializes (the ids must be in it).
 ///
 /// The compiled code does not read this table -- it bakes each site's slot
 /// as an immediate, exactly as the review expects. The table exists for the
@@ -191,11 +195,20 @@ pub fn serialize_layout_table(env: &EnvLayout, atoms: &mut translate::AtomTable)
     let flags: u32 = env.layout_mode;
     out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&(env.layout_ctors.len() as u32).to_le_bytes());
+    let mut opaque: HashMap<NameId, u32> = HashMap::default();
     for &ctor in &env.layout_ctors {
         let fields = &env.likely_class_layouts[&ctor];
         out.extend_from_slice(&(fields.len() as u32).to_le_bytes());
         for &name in fields {
-            out.extend_from_slice(&atoms.intern(name).to_le_bytes());
+            let entry = if atoms.names.is_private(name) {
+                let next = u32::try_from(opaque.len()).unwrap();
+                LAYOUT_OPAQUE | *opaque.entry(name).or_insert(next)
+            } else {
+                let id = atoms.intern(name);
+                assert!(id < LAYOUT_OPAQUE, "atom id in the opaque range");
+                id
+            };
+            out.extend_from_slice(&entry.to_le_bytes());
         }
         // The add-check bound (see StampCtorIn::ext_bound): the runtime
         // fills the static bound table (the retired guard cells' region)
@@ -210,6 +223,10 @@ pub fn serialize_layout_table(env: &EnvLayout, atoms: &mut translate::AtomTable)
             let c = claims
                 .and_then(|m| m.get(name))
                 .map_or(0, |c| u32::from(c.bits()));
+            assert!(
+                c == 0 || !atoms.names.is_private(*name),
+                "an opaque entry carries no claim"
+            );
             out.extend_from_slice(&c.to_le_bytes());
         }
     }
