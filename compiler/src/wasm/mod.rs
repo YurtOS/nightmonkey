@@ -216,6 +216,10 @@ pub fn serialize_layout_table(env: &EnvLayout, atoms: &mut translate::AtomTable)
     out
 }
 
+/// `serialize_layout_table`'s opaque entry bit (`kLayoutOpaque`,
+/// runtime/NightLayoutTable.h).
+pub const LAYOUT_OPAQUE: u32 = 0x8000_0000;
+
 /// `serialize_layout_table`'s flags bit: TYPES has the any-type meaning.
 pub const LAYOUT_ANY_TYPES: u32 = 0x100;
 

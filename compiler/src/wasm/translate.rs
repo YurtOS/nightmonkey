@@ -6884,6 +6884,68 @@ b9:
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// D4: distinct private bindings have distinct wire values, so the
+    /// prefix relation and the bounds over the serialized values are the
+    /// compiler's; no private id is an atom. The table is the fixture the
+    /// runtime's parser accepts (`wire_private_rows_accepted`).
+    #[test]
+    fn private_ids_on_the_wire() {
+        let mut names = Names::default();
+        let [a, b, c] = ["a", "b", "c"].map(|n| names.intern_str(n));
+        let p = names.intern_private(7, 2);
+        let q = names.intern_private(9, 2);
+        let texts = [names.lossy(p), names.lossy(q)];
+        // The unrelated row is the longer one: with P and Q collapsed to
+        // one value, [P] would be a prefix of it and its bound would grow.
+        let rows = vec![vec![p], vec![p, a], vec![q, b, c], vec![a, q]];
+        let (words, atoms) = wire_of(&env_of(&rows), names);
+        let wire = wire_rows(&words);
+        const O: u32 = crate::wasm::LAYOUT_OPAQUE;
+        let mut failures = vec![];
+        let entries: Vec<&[u32]> = wire.iter().map(|r| r.0.as_slice()).collect();
+        if entries != [&[O][..], &[O, 0], &[O | 1, 1, 2], &[0, O | 1]] {
+            failures.push(format!("entries {entries:x?}"));
+        }
+        let bounds: Vec<u32> = wire.iter().map(|r| r.1).collect();
+        if bounds != [32, 32, 40, 32] {
+            failures.push(format!("bounds {bounds:?}"));
+        }
+        let prefix = |a: &[u32], b: &[u32]| a.len() <= b.len() && b[..a.len()] == *a;
+        if !prefix(entries[0], entries[1]) || prefix(entries[0], entries[2]) {
+            failures.push("[P] is not a prefix of exactly [P, a] on the wire".to_string());
+        }
+        let emitted: Vec<String> = atoms.emitted_names().map(|n| n.to_string()).collect();
+        if emitted != ["a", "b", "c"] || texts.iter().any(|t| emitted.contains(t)) {
+            failures.push(format!("atoms {emitted:?}"));
+        }
+        let fixture = wire_fixture(include_str!(
+            "../../../tests/fixtures/layout-wire/private-rows.inc"
+        ));
+        if words != fixture {
+            failures.push(format!(
+                "the table is not the fixture:\n{}",
+                wire_text(&words)
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// No claim rides an opaque entry onto the wire.
+    #[test]
+    #[should_panic(expected = "an opaque entry carries no claim")]
+    fn private_id_with_a_claim_is_refused_on_the_wire() {
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        let mut env = env_of(&[vec![p]]);
+        env.layout_field_types_tx.insert(
+            env.layout_ctors[0].stamp(),
+            [(p, Claim::of_prims(crate::opsem::PRIM_INT32))]
+                .into_iter()
+                .collect(),
+        );
+        crate::wasm::serialize_layout_table(&env, &mut AtomTable::new(names));
+    }
+
     /// A private id never gets an atom id.
     #[test]
     #[should_panic(expected = "a private name is never an atom")]
