@@ -77,10 +77,19 @@ inline bool LayoutRowIsPrefix(const uint32_t* a, size_t an, const uint32_t* b,
   return an <= bn && std::equal(a, a + an, b);
 }
 
-// STUB (red commit): no entry is opaque.
+// A row entry with this bit is opaque: its slot holds a property keyed by
+// some private name (occupancy, never identity). The low bits number the
+// private names of one table; any other entry is an atom id
+// (`LAYOUT_OPAQUE`, compiler/src/wasm/mod.rs).
 constexpr uint32_t kLayoutOpaque = 0x8000'0000;
-inline bool LayoutEntryIsOpaque(uint32_t) { return false; }
-inline bool LayoutRowPrefixIsNamed(const uint32_t*, size_t) { return true; }
+inline bool LayoutEntryIsOpaque(uint32_t entry) {
+  return (entry & kLayoutOpaque) != 0;
+}
+
+// Whether none of a row's first n entries is opaque.
+inline bool LayoutRowPrefixIsNamed(const uint32_t* row, size_t n) {
+  return std::none_of(row, row + n, LayoutEntryIsOpaque);
+}
 
 // The installed row a named prefill of `n` fields fills, for an allocation
 // whose stamp word is `stampWord`: the row of the word's early key, when it

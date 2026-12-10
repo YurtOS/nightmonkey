@@ -1330,6 +1330,15 @@ static inline JS::HandleId AtomIdChecked(JSContext* cx, uint32_t atomId) {
   return (*RtNames(cx).ids)[atomId];
 }
 
+// A layout row entry's key: the atom's, or the void key for an opaque entry
+// (some private name: it equals no property key, and no reader may take it
+// for a name). The accepted table bounds every atom id (NightAcceptLayout).
+static inline JS::PropertyKey LayoutRowKey(JSContext* cx, uint32_t entry) {
+  return js::night::LayoutEntryIsOpaque(entry)
+             ? JS::PropertyKey::Void()
+             : (*RtNames(cx).ids)[entry].get();
+}
+
 // Intern each atom-table name to a `PropertyKey` once, after the realm is
 // entered. Must run with `cx` in a realm (atomization needs one).
 static bool BuildAtomIds(JSContext* cx) {
@@ -5650,7 +5659,10 @@ void night_runtime_ctor_stamp(uint64_t thisBits, uint32_t layoutId,
   if (key != 0 && key != layoutId + 1) {
     return;
   }
-  if (!js::night::NightSlotsCovered(obj, nFields)) {
+  // Never a row with an opaque entry (NightRowStampAllowed).
+  if (!js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
+                                       layoutId) ||
+      !js::night::NightSlotsCovered(obj, nFields)) {
     return;
   }
   NightCensusTraceStamp("ctor", layoutId, w0, keepBits);
@@ -5691,7 +5703,10 @@ void night_runtime_ctor_restamp(uint64_t thisBits, uint32_t layoutId,
   } else {
     ok = isPrefix(idx) && !(w0 & js::night::kWordAdvIneligible);
   }
-  if (!ok || !js::night::NightSlotsCovered(obj, nFields)) {
+  if (!ok ||
+      !js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
+                                       layoutId) ||
+      !js::night::NightSlotsCovered(obj, nFields)) {
     return;
   }
   NightCensusTraceStamp("restamp", layoutId, w0, keepBits);
@@ -7296,8 +7311,12 @@ static void FillConstructCellFinal(JSContext* cx, uint32_t cellAddr, JSObject* o
     return;
   }
   for (uint32_t i = 0; i < n; i++) {
-    mozilla::Maybe<js::PropertyInfo> prop =
-        nobj.lookupPure((*RtNames(cx).ids)[row[i]].get());
+    // A named prefill never crosses an opaque entry: the cell stays unarmed.
+    JS::PropertyKey key = LayoutRowKey(cx, row[i]);
+    if (key.isVoid()) {
+      return;
+    }
+    mozilla::Maybe<js::PropertyInfo> prop = nobj.lookupPure(key);
     if (prop.isNothing() || !prop->isDataProperty() || prop->slot() != i) {
       return;
     }
@@ -7327,13 +7346,12 @@ uint32_t night_runtime_new_this_init(JSContext* cx, uint32_t top,
   SetNightTop(cx, top);
 #ifdef ENABLE_JS_NIGHTMONKEY
   // The layout under construction: the stamp word's early key.
-  uint32_t half = stampWord >> 16;
-  uint32_t k = (half & 0x8000) ? (half >> 2) & 0xfff : 0;
-  if (k == 0 || k - 1 >= RtLayouts(cx).rows.size() ||
-      RtLayouts(cx).rows[k - 1].size() < n) {
+  const std::vector<uint32_t>* prefill =
+      js::night::NightPrefillRow(RtLayouts(cx).rows, stampWord, n);
+  if (!prefill) {
     return 2;
   }
-  const std::vector<uint32_t>& row = RtLayouts(cx).rows[k - 1];
+  const std::vector<uint32_t>& row = *prefill;
   uint64_t out = 0;
   JS::RootedValue callee(cx, JS::Value::fromRawBits(calleeBits));
   if (!js::night::NightNewThis(cx, calleeBits, protoBits, nSlots, &out,
@@ -7569,11 +7587,12 @@ static const NightSlotTable& NightSlotTableFor(JSContext* cx, uint32_t layout) {
   }
   t.built = true;
   const std::vector<uint32_t>& atoms = RtLayouts(cx).rows[layout];
-  auto key = [cx](uint32_t atom) {
-    return (*RtNames(cx).ids)[atom].get().asRawBits();
-  };
+  // An opaque entry has no name: no (jsid, slot) pair, here or below.
   for (uint32_t i = 0; i < atoms.size(); i++) {
-    t.slots.emplace_back(key(atoms[i]), i);
+    JS::PropertyKey key = LayoutRowKey(cx, atoms[i]);
+    if (!key.isVoid()) {
+      t.slots.emplace_back(key.asRawBits(), i);
+    }
   }
   // Extensions: (jsid, slot), with UINT32_MAX where two rows disagree.
   std::vector<std::pair<uint64_t, uint32_t>> ext;
@@ -7584,7 +7603,11 @@ static const NightSlotTable& NightSlotTableFor(JSContext* cx, uint32_t layout) {
       continue;
     }
     for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size()); i++) {
-      uint64_t k = key(cand[i]);
+      JS::PropertyKey key = LayoutRowKey(cx, cand[i]);
+      if (key.isVoid()) {
+        continue;
+      }
+      uint64_t k = key.asRawBits();
       auto it = std::find_if(ext.begin(), ext.end(),
                              [k](const auto& e) { return e.first == k; });
       if (it == ext.end()) {
@@ -7765,7 +7788,7 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
   }
   uint32_t pos = UINT32_MAX;
   for (uint32_t i = 0; i < atoms.size(); i++) {
-    if ((*RtNames(cx).ids)[atoms[i]].get() == id) {
+    if (LayoutRowKey(cx, atoms[i]) == id) {
       pos = i;
       break;
     }
@@ -7783,7 +7806,7 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
       }
       for (uint32_t i = uint32_t(atoms.size()); i < uint32_t(cand.size());
            i++) {
-        if ((*RtNames(cx).ids)[cand[i]].get() == id) {
+        if (LayoutRowKey(cx, cand[i]) == id) {
           ext = i == slot;
           break;
         }
