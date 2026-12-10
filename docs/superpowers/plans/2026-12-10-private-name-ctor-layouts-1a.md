@@ -3838,4 +3838,10 @@ controls. One shared finding, real, fixed by the coordinator in revision 5 (word
 
 | Reviewer | Finding | Check | Disposition |
 |---|---|---|---|
-| Codex Low, Astra 1 and 2 | Observation (ii), a later stamp's slot coverage, cannot distinguish the extension mutant: the receiver carries `[a]`'s key or stamp, and cases e and f refuse a stamp of the opaque `[a, P, b]` either way. Observation (iii), advance-ineligible, holds only on a stamped, initially eligible `[a]` receiver; on a constructing receiver the mutant clears SLOTS instead | Real (`NightRuntime.cpp:7692-7693`, `:7804-7806`, `:7816-7817`) | **Fixed**: (i) for both fixtures; (ii) scoped to the own-row fixture; (iii) scoped to a stamped, initially eligible `[a]` receiver, with the SLOTS difference named for the constructing route |
+| Codex Low, Astra 1 and 2 | Observation (ii), a later stamp's slot coverage, cannot distinguish the extension mutant: the receiver carries `[a]`'s key or stamp, and cases e and f refuse a stamp of the opaque `[a, P, b]` either way. Observation (iii), advance-ineligible, holds only on a stamped, initially eligible `[a]` receiver; on a constructing receiver the mutant clears SLOTS instead | Real (`NightRuntime.cpp:5688-5695` restamp gates, `:7696-7714` coverage, `:7804-7806`, `:7816-7817`; plan cases e and f) | **Fixed**: (i) for both fixtures; (ii) scoped to the own-row fixture; (iii) scoped to a stamped, initially eligible `[a]` receiver, with the SLOTS difference named for the constructing route |
+
+### Plan review round 5 (revision 5, `69d77cf`): Codex and Astra APPROVED with nits
+
+Both found the round-4 finding resolved. Shared nit: the round-4 log row cited `:7692-7693`
+(shape return) for the stamp observation; corrected to `:5688-5695` and `:7696-7714`.
+Claude approved revision 3 with nits; its nits were fixed in revision 4. Reviewers approve.
