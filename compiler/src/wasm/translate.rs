@@ -879,6 +879,10 @@ impl AtomTable {
         if let Some(&id) = self.atom_of.get(&name) {
             return id;
         }
+        assert!(
+            !self.names.is_private(name),
+            "a private name is never an atom"
+        );
         let id = u32::try_from(self.emitted.len()).unwrap();
         self.atom_of.insert(name, id);
         self.emitted.push(name);

@@ -430,6 +430,11 @@ pub struct NameId(pub u32);
 pub struct Names {
     by_val: std::collections::HashMap<JsString, NameId, rustc_hash::FxBuildHasher>,
     vals: Vec<JsString>,
+    /// The private namespace: a class-scope binding `(scope, slot)` that
+    /// holds a private name -> its id. The id is allocated in `vals`, so it
+    /// is unique across both namespaces, and is never entered in `by_val`:
+    /// no text resolves to it.
+    private: std::collections::HashMap<(u32, u32), NameId, rustc_hash::FxBuildHasher>,
 }
 
 impl Names {
@@ -450,13 +455,25 @@ impl Names {
         id
     }
 
-    // STUB (red commit): one namespace.
+    /// The id of the private name the class-scope binding `(scope, slot)`
+    /// holds: one per binding, whatever symbols it holds at run time. Its
+    /// text (`#<scope>.<slot>`) is for dumps only; it is never an atom and
+    /// never resolves a row entry.
     pub fn intern_private(&mut self, scope: u32, slot: u32) -> NameId {
-        self.intern_str(&format!("#{scope}.{slot}"))
+        if let Some(&id) = self.private.get(&(scope, slot)) {
+            return id;
+        }
+        let id = NameId(u32::try_from(self.vals.len()).unwrap());
+        self.vals
+            .push(JsString::from(format!("#{scope}.{slot}").as_str()));
+        self.private.insert((scope, slot), id);
+        id
     }
+
+    /// Whether `id` is in the private namespace: `by_val` does not hold it
+    /// (a public name with the same text has another id).
     pub fn is_private(&self, id: NameId) -> bool {
-        let _ = id;
-        false
+        self.by_val.get(self.get(id)) != Some(&id)
     }
 
     pub fn get(&self, id: NameId) -> &JsString {
