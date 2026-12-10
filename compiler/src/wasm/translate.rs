@@ -6581,6 +6581,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         s: &Script,
         a: NameId,
         k: u32,
+        prop_sites: &HashMap<Site, PropSiteIn>,
     ) -> (String, bool) {
         let sid = ScriptId::new(0);
         let mut stamp_ctors = HashMap::default();
@@ -6599,6 +6600,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         );
         let ctx = TranslateCtx {
             stamp_ctors_in: &stamp_ctors,
+            prop_sites_in: prop_sites,
             ..empty_ctx(h, source, opts)
         };
         let (mut mm, f) =
@@ -6643,7 +6645,8 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         ];
         let mut s = script(code, 0);
         s.gcthings = vec![SourceObjectId::new(0)];
-        let build = |k: u32| built_standalone_ctor(h, &source, &opts, &names, &s, a, k);
+        let none = HashMap::default();
+        let build = |k: u32| built_standalone_ctor(h, &source, &opts, &names, &s, a, k, &none);
         // What is wrong with the build for an unrepresentable `k`.
         let wrong = |k: u32| -> Option<String> {
             let (text, row) = build(k);
@@ -6888,5 +6891,101 @@ b9:
         let mut names = Names::default();
         let p = names.intern_private(7, 2);
         AtomTable::new(names).intern(p);
+    }
+
+    /// A constructor whose row is one private id gets an opaque slot, and
+    /// no public store resolves to it: not by its name (the id's dump
+    /// text), and not through a typed site that names the slot (the
+    /// typed-site writer). The controls are the same build with the public
+    /// name in the row, and the same typed site on a layout whose slot 0
+    /// nothing describes.
+    #[test]
+    fn public_name_does_not_resolve_an_opaque_slot() {
+        let (_, h) = module_with_helpers();
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        let text = names.lossy(p);
+        let public = names.intern_str(&text);
+        let source = Source {
+            objects: vec![SourceObject::String(JsString::from(text.as_str()))],
+            global_object: None,
+            selfhosted: Vec::new(),
+            regex_programs: Vec::new(),
+        };
+        let opts = Options::default();
+        // FunctionThis; One; StrictSetProp "#7.2"; Pop; RetRval
+        let code = vec![
+            op_byte(JSOp::FunctionThis),
+            op_byte(JSOp::One),
+            op_byte(JSOp::StrictSetProp),
+            0,
+            0,
+            0,
+            0,
+            op_byte(JSOp::Pop),
+            op_byte(JSOp::RetRval),
+        ];
+        let mut s = script(code, 0);
+        s.gcthings = vec![SourceObjectId::new(0)];
+        // A typed site at the store (pc 2): slot 0 of layout `id` is the
+        // stored name.
+        let typed = |id: u32| {
+            let mut m = HashMap::default();
+            m.insert(
+                Site::new(ScriptId::new(0), Pc::new(2)),
+                PropSiteIn {
+                    cell_addr: 0,
+                    slot: 0,
+                    layout_id: id,
+                    hi_layout_id: id,
+                    claim: Claim::NONE,
+                    range: None,
+                    shallow_possible: false,
+                },
+            );
+            m
+        };
+        let untyped = HashMap::default();
+        let build = |n: NameId, sites: &HashMap<Site, PropSiteIn>| {
+            built_standalone_ctor(h, &source, &opts, &names, &s, n, K_OK, sites).0
+        };
+        // The slots of layout `id` in a printed module.
+        let layout = |m: &str, id: u32| {
+            let head = format!("layout L{id} = ");
+            m.lines()
+                .find_map(|l| l.trim().strip_prefix(&head))
+                .map(str::to_string)
+        };
+        let own = K_OK - 1;
+        let mut failures = Vec::new();
+        let named = build(public, &untyped);
+        if !named.contains("init_field") || layout(&named, own).is_none_or(|l| l.contains("priv")) {
+            failures.push(format!("control, the public row:\n{named}"));
+        }
+        let opaque = build(p, &untyped);
+        if opaque.contains("init_field") {
+            failures.push("the public store is an init_field of the opaque slot".to_string());
+        }
+        if layout(&opaque, own).as_deref() != Some("{ priv }") {
+            failures.push(format!(
+                "the layout is {:?}, not {{ priv }}",
+                layout(&opaque, own)
+            ));
+        }
+        let elsewhere = build(p, &typed(7));
+        if layout(&elsewhere, 7).is_none_or(|l| !l.contains(": val")) {
+            failures.push(format!(
+                "control, the typed site on a free slot wrote {:?}",
+                layout(&elsewhere, 7)
+            ));
+        }
+        let on_opaque = build(p, &typed(own));
+        if layout(&on_opaque, own).as_deref() != Some("{ priv }") {
+            failures.push(format!(
+                "the typed site described the opaque slot: {:?}",
+                layout(&on_opaque, own)
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

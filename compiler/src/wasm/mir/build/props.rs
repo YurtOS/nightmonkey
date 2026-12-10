@@ -799,15 +799,8 @@ impl<'s, 'a> Run<'s, 'a> {
                 .layouts
                 .entry(crate::ids::LayoutKey::new(k))
                 .or_default();
-            if l.fields.len() <= slot {
-                l.fields.resize(slot + 1, None);
-            }
-            match &l.fields[slot] {
-                None => {
-                    l.fields[slot] = Some(mir::module::FieldDef { name, claim });
-                }
-                Some(f) if f.name == name && f.claim == claim => {}
-                Some(_) => return None,
+            if !l.define_field(slot, mir::module::FieldDef { name, claim }) {
+                return None;
             }
         }
         Some(site)

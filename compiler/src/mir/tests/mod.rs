@@ -1362,3 +1362,44 @@ b10:\n  exit.throw pc=0 this=v1 args=[v2] locals=[v1] rval=v1 stack=[]\n}\n";
         "the release store was dropped:\n{text}"
     );
 }
+
+/// An opaque slot is `priv` in the text: apart from an undescribed slot
+/// (`hole`) and from a field named "priv" (`priv: T`, bare or quoted, as
+/// before), through printer and parser.
+#[test]
+fn priv_roundtrips() {
+    use crate::mir::types::FieldSet;
+    let line = "  layout L3 = { priv, a: val{int32}, hole, priv, priv: val }";
+    let m = parse_ok(&format!("module {{\n{line}\n}}\n"));
+    let l = &m.layouts[&crate::ids::LayoutKey::new(3)];
+    let named: Vec<bool> = l.fields.iter().map(Option::is_some).collect();
+    assert_eq!(named, [false, true, false, false, true]);
+    assert_eq!(l.opaque, FieldSet(0b1001), "the opaque positions");
+    let name = |i: usize| m.atoms[l.fields[i].as_ref().unwrap().name].to_string();
+    assert_eq!((name(1), name(4)), ("a".to_string(), "priv".to_string()));
+    let text = print_module(&m);
+    assert!(text.lines().any(|l| l == line), "printed as\n{text}");
+    assert_roundtrip(&m);
+    // A field named "priv" alone, bare and quoted, is the same named field.
+    let bare = parse_ok("module {\n  layout L3 = { priv: val }\n}\n");
+    let quoted = parse_ok("module {\n  layout L3 = { \"priv\": val }\n}\n");
+    let b = &bare.layouts[&crate::ids::LayoutKey::new(3)];
+    assert!(b.fields[0].is_some() && b.opaque == FieldSet::EMPTY);
+    assert_eq!(bare, quoted);
+    assert_roundtrip(&bare);
+    // `hole` and `priv` differ in the module, not only in the text.
+    let holes =
+        parse_ok("module {\n  layout L3 = { hole, a: val{int32}, hole, hole, priv: val }\n}\n");
+    assert_ne!(m, holes);
+    // The parser has no cap of its own: `define_opaque`'s (a row's 16
+    // entries).
+    let wide = |n: usize| {
+        format!(
+            "module {{\n  layout L3 = {{ {}priv }}\n}}\n",
+            "hole, ".repeat(n)
+        )
+    };
+    assert_roundtrip(&parse_ok(&wide(15)));
+    let e = parse(&wide(16)).expect_err("priv at slot 16");
+    assert!(e.msg.contains("`priv` at slot 16"), "{e}");
+}
