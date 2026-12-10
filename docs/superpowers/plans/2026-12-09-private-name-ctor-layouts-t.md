@@ -2573,7 +2573,10 @@ same 22 failures here and 6 + 2 more skipped without `NIGHT_TEST_BUILD` (`skippe
 machine with `rm`, 0 failures (measured on the prototype: `Ran 230 tests`, `FAILED (failures=22, skipped=10)`, all 22 in `test_snapshot_roundtrip.py`). `hooks-on.log` ends `build-level tests: ok:
 ran 16 of 16, 0 skipped, 0 failed`. `hooks-off.log` ends `build-level tests: FAILED: ran 16
 of 16, 2 skipped, 0 failed`, and its two skip lines name the OFF option: on the OFF build
-that is the expected result, and the 14 tests that ran passed (the OFF half, local only,
+that is the expected result, and the 14 tests that ran passed. (These are the counts at the
+approved plan. Since review round 1, below, the expected counts are `Ran 234` for
+discovery and 18 of 18 for the ON build; the OFF build reads `ran 18 of 18, 2 skipped`,
+16 run and passed.) (the OFF half, local only,
 recorded in the PR; spec `:810-812`).
 
 **Night tests** (both lanes, then the two tiers hosted CI runs; all against `$B`):
@@ -3017,8 +3020,8 @@ reference for the code after it. What changed:
   layout-table and build-level test steps.
 
 The two census tests raise `test-build-level.py`'s `EXPECTED` from 16 to 18 (it reported
-`ran 18 of 16` until then), so the build-level counts in Verification read 18 of 18; with
-the three tests added to the census, diff-facts and engine-release suites, discovery runs
-four more tests. New controls: C17 to C21 (the block pattern and the unreadable output)
+`ran 18 of 16` until then), so the build-level counts in Verification now read 18 of 18; with
+the four tests added (two census, one diff-facts, one engine-release), discovery runs
+`Ran 234`. New controls: C17 to C21 (the block pattern and the unreadable output)
 and D13 to D17 (the row syntax, either input, the reporting mode), each killed; logs
 `/home/user/nm-logs/t-r1-mut-*.log`.
