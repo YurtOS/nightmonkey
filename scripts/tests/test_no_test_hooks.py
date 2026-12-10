@@ -23,11 +23,13 @@ any skip; the OFF half needs a second build and runs locally.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parents[2]
 BUILD = os.environ.get("NIGHT_TEST_BUILD")
 BIN = Path(BUILD).resolve() / "bin" if BUILD else None
 
@@ -139,6 +141,18 @@ class NoTestHooksTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual(result.stdout, "")
                     self.assertIn(want, result.stderr)
+
+    def test_the_runners_question_needs_every_hook(self):
+        """The script scripts/run-night-tests.sh asks the shell with, run in
+        the real shell: yes with all three globals, no with any one gone."""
+        if not hooks_on():
+            self.skipTest("NIGHT_TEST_HOOKS is OFF in this build: no hook to check")
+        question = re.search(r"^hooks='(.*)'$", (REPO / "scripts/run-night-tests.sh").read_text(), re.M)[1]
+        self.assertEqual(self.run_module(BIN / "js-inproc", "-e", question), "night-test-hooks: present")
+        for name in GLOBALS:
+            with self.subTest(without=name):
+                self.assertEqual(self.run_module(BIN / "js-inproc", "-e", f"delete globalThis.{name}; {question}"),
+                                 "night-test-hooks: absent")
 
 
 if __name__ == "__main__":
