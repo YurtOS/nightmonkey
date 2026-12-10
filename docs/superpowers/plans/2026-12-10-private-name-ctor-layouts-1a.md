@@ -339,13 +339,19 @@ to fail on its mutant:
 
    **How the placement is observed** (the shell has `nightClassWord` and `nightTestStamp`
    only, no slot reader; 1b's plan picks one and shows it red on the mutant): (i) a direct
-   lookup assertion, if 1b adds a test hook that reports a property's slot; (ii) slot
-   coverage as a later hook stamp sees it: with the hole still open the stamp of the row is
-   refused, with the mutant's filled slot it is admitted; (iii) the word after the alias's
-   add. For (iii) in the extension case, derived from `NightAddPropCheck` at `16e0ccc` and
-   not run: the bound for `[a]` is 3, so correct code's add at slot 3 takes the
-   `slot >= extLen` fast path (`:7759-7765`) and the object stays advance-eligible, while the
-   mutant's add at slot 1 is inside the bound, matches no row, and makes it ineligible.
+   lookup assertion, if 1b adds a test hook that reports a property's slot (works for both
+   fixtures); (ii) **own-row fixture only:** slot coverage as a later own-key hook stamp of
+   `[P, a]` sees it: with the hole still open the stamp is refused, with the mutant's filled
+   slot it is admitted. It cannot serve the extension fixture: the receiver carries `[a]`'s
+   key or stamp, and cases e and f refuse a stamp of the opaque `[a, P, b]` from it whether or
+   not the hole is filled (round 4, Codex and Astra); (iii) **extension fixture, stamped `[a]`
+   receiver that starts advance-eligible:** the word after the alias's add. Derived from
+   `NightAddPropCheck` at `16e0ccc` and not run: the bound for `[a]` is 3, so correct code's
+   add at slot 3 takes the `slot >= extLen` fast path (`:7759-7765`) and the object stays
+   advance-eligible, while the mutant's add at slot 1 is inside the bound, matches no row,
+   and sets advance-ineligible (`:7804-7806`). On a receiver *constructing* with `[a]`'s key the
+   mutant's add instead clears SLOTS (`:7816-7817`); a fixture on that route asserts the SLOTS
+   difference, not eligibility.
 
    **The alias.** Both fixtures have to establish it: they make the name that is atom `k` of
    the module a public property used by the test, and assert through `--dump-mir` or the atom
@@ -3824,3 +3830,12 @@ No build directory was created.
 executing session's own instructions specify (its `Co-Authored-By` and `Claude-Session`
 lines). This plan gives no fixed string: revision 2 printed one, and it was that session's,
 not the executor's (round 2, Claude Low B).
+
+### Plan review round 4 (revision 4, `cb10861`): Codex and Astra CHANGES REQUIRED, low only
+
+Checked against `16e0ccc`. Both confirmed the gate block, both add orders and the named-target
+controls. One shared finding, real, fixed by the coordinator in revision 5 (wording only):
+
+| Reviewer | Finding | Check | Disposition |
+|---|---|---|---|
+| Codex Low, Astra 1 and 2 | Observation (ii), a later stamp's slot coverage, cannot distinguish the extension mutant: the receiver carries `[a]`'s key or stamp, and cases e and f refuse a stamp of the opaque `[a, P, b]` either way. Observation (iii), advance-ineligible, holds only on a stamped, initially eligible `[a]` receiver; on a constructing receiver the mutant clears SLOTS instead | Real (`NightRuntime.cpp:7692-7693`, `:7804-7806`, `:7816-7817`) | **Fixed**: (i) for both fixtures; (ii) scoped to the own-row fixture; (iii) scoped to a stamped, initially eligible `[a]` receiver, with the SLOTS difference named for the constructing route |
