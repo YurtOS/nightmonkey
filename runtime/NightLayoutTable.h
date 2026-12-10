@@ -292,15 +292,19 @@ class NightLayoutBlock {
 };
 
 // The wire (compiler/src/wasm/mod.rs, serialize_layout_table): `u32 flags,
-// u32 rowCount`, then per row `u32 nfields`, `nfields` x `u32 atomId`,
-// `u32 bound`, `nfields` x `u32 claim`. The checks, in this order, each with
+// u32 rowCount`, then per row `u32 nfields`, `nfields` x `u32 entry`,
+// `u32 bound`, `nfields` x `u32 claim`. An entry is an atom id or
+// `kLayoutOpaque | k`. The checks, in this order, each with
 // its own reason; every count is checked before arithmetic that uses it:
 //   1. an 8-byte header;
 //   2. rowCount < LayoutKey::LIMIT (0x7FFF), before anything is sized by it;
 //   3. per row, in wire order: the nfields word is present; nfields <= 16
 //      (before the row's extent 4 * (2 * nfields + 1) is formed, which wraps
 //      on wasm32 for large nfields); the rest of the row is present; every
-//      atom id < atomCount;
+//      entry, in order, is an atom id < atomCount, or opaque with: k at
+//      most the number of distinct k before it in the table (dense, in
+//      first-use order: no gap, no count word needed), no equal entry
+//      earlier in its row, and claim word 0;
 //   4. no bytes remain;
 //   5. 8 * rowCount == cells.len (one [bound, own bound] cell per row);
 //   6. cells.base is 8-aligned;
@@ -360,6 +364,7 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
   }
 
   uint32_t pos = 8;
+  uint32_t opaqueSeen = 0;  // distinct k so far; at most 16 * rowCount
   for (uint32_t i = 0; i < rowCount; i++) {
     uint32_t remaining = layout.len - pos;
     if (remaining < 4) {
@@ -374,8 +379,25 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
       return "partial row";
     }
     for (uint32_t j = 0; j < nfields; j++) {
-      if (word(pos + 4 + 4 * j) >= atomCount) {
-        return "atom id out of range";
+      uint32_t entry = word(pos + 4 + 4 * j);
+      if (!LayoutEntryIsOpaque(entry)) {
+        if (entry >= atomCount) {
+          return "atom id out of range";
+        }
+        continue;
+      }
+      uint32_t k = entry & ~kLayoutOpaque;
+      if (k > opaqueSeen) {
+        return "opaque index out of order";
+      }
+      opaqueSeen += k == opaqueSeen;
+      for (uint32_t e = 0; e < j; e++) {
+        if (word(pos + 4 + 4 * e) == entry) {
+          return "opaque entry twice in a row";
+        }
+      }
+      if (word(pos + 4 * (nfields + 2 + j)) != 0) {
+        return "opaque entry has a claim";
       }
     }
     index.p[i] = pos;
