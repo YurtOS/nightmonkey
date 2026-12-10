@@ -109,4 +109,8 @@ if (aot) {
 } else {
   for (var v of [last, foreign, own, wp, wq, wr, ws]) assertEq(v, 0);
   refused(q, ...good);
+  // Integers in range, a field count, keepable bits, no prefix: refused only
+  // because row 0 is not installed (good's row id here is -1).
+  refused(q, 0, 1, SLOTS, 0, 0, 0, 0);
+  refused(q, 0, 1, SLOTS);
 }
