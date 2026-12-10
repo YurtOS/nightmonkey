@@ -5,7 +5,7 @@
 > `/home/user/nightmonkey/.worktrees/pr-t` (branch `pr-t`).
 
 Revision 5 (after plan review rounds 1 to 4; round 4: one APPROVED with nits, two CHANGES
-REQUIRED; see the review log at the end).
+REQUIRED; see the review log at the end), with the round-5 wording nits folded in.
 
 **Goal:** The instruments PR 1a and 1b need to prove their claims, each shown able to fail,
 and no change of behaviour for any program:
@@ -550,15 +550,21 @@ tests (AOT lane; the directive is not evaluated in the interpreter lane,
   - an object stamped with prefix row X that added a property under another name can
     still be restamped to a listed row extending X, in one case. The restamp has more gates
     than the prefix id: the word must not be advance-ineligible (`:5692`), and while the
-    object carries `SLOTS` the add check marks it ineligible when no installed extension of
-    X predicts the added name at that slot (`NightAddPropCheck`, `:7725-7806`). What is
-    left is the existential case: **some** installed extension of X predicts the name at
-    that slot, and the restamp targets **another** listed extension that names the slot
-    differently. That is a property of the helper for compiled code too, already filed as
-    YurtOS/nightmonkey#83 ("Restamp can publish SLOTS for a row whose filled slots hold
-    different names"); T does not change it. (An object without `SLOTS` is not tracked by
-    the add check, and a restamp gives it none: the new word keeps only bits the old one
-    had.)
+    object carries `SLOTS` the add check marks it ineligible (or clears `SLOTS`) unless
+    some installed extension of X predicts the added name at that slot **and** the slot is
+    below `nfixed` (`NightAddPropCheck`, `:7773-7806`: `clear = !ext || slot >= nfixed`).
+    What is left is the existential case: **some** installed extension of X predicts the
+    name at that slot, the slot is a fixed one, and the restamp targets **another** listed
+    extension that names the slot differently. That is a property of the helper for
+    compiled code too, already filed as YurtOS/nightmonkey#83 ("Restamp can publish SLOTS
+    for a row whose filled slots hold different names"); T does not change it. The add
+    check's early return for `slot >= extLen` (`:7758-7763`) adds no gap: `extLen` of X is
+    the longest installed row X is a prefix of (`NightLayoutTable.h:266-267`, check 7), so
+    every listed target is at most that long and such an add lands outside the slots the
+    restamp vouches for. (An object without `SLOTS` is not tracked by the add check, and a
+    restamp gives it none: the new word has `SLOTS` only if the old word had it and
+    `keepBits` asks for it. The restamp also sets the new id, and may set `CLOSED`
+    afresh, `NightClosedIfExact`, `:5625-5634`.)
 
   Both are covered by containment, not by a check: the hooks exist only in the test lane's
   shell (spec `:786-794`, the round-7 decision). Receiver validation was considered and is
@@ -935,8 +941,9 @@ Red, feature absent:
 +// object under the sentinel with no early key takes any installed row its
 +// slots cover; and an object stamped with a prefix row, which the add check
 +// (NightAddPropCheck) leaves eligible when some installed extension of that
-+// row predicts the added name at its slot, takes any listed extension, also
-+// one that names the slot differently (issue #83). That is why the hooks
++// row predicts the added name at its slot and the slot is a fixed one, takes
++// any listed extension, also one that names the slot differently (issue
++// #83). That is why the hooks
 +// exist in the test lane's shell only.
 +static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
 +  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
@@ -1657,8 +1664,9 @@ The two test files copy the reader next to the script they run. That loop (`for 
 (..., "night-test-directives.sh")` in `setUp` of `test_run_night_tests.py` and in the smoke
 test) is committed here, with the file it copies; in the red commit each keeps its single
 `copyfile`, so the red tests fail for the missing behaviour and not for a missing file.
-Both tests end with the reader replaced by one that prints the directive and exits 1: the
-runner and the smoke must each exit 2 and name the file (round 4).
+Both tests exercise a reader that prints the directive and exits 1: the runner and the
+smoke must each exit 2 and name the file (round 4). The runner test restores the reader
+afterwards and goes on to its CRLF and late-directive cases.
 
 Measured green, on a build with the option ON and this branch's own Rust:
 
@@ -2738,7 +2746,9 @@ N7 to N9, X2, X4, C16), and round 3's (H16, H17, H19, N10, X4 to X8) and round 4
     an object under the sentinel with no early key takes any installed row its slots cover,
     and an object stamped with a prefix row can take a listed row extending it although
     the property it added has another name, in the one case the runtime's add check leaves
-    open: some other installed extension predicts that name at that slot
+    open: some other installed extension predicts that name at that slot, and the slot is
+    below `nfixed` (the add check's `slot >= extLen` early return adds no case;
+    Task 2 says why)
     (YurtOS/nightmonkey#83, a property of the helper for compiled code too). That is covered by containment (the test lane's shell only; the
     spec's round-7 decision, `:786-794`), not by a check.
 
