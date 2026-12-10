@@ -213,7 +213,7 @@ the spec expected (`:1226-1228`).
 | The same relation over wire values | `LayoutRowIsPrefix` (`NightLayoutTable.h:74`, from H), unchanged | the parser's bound recomputation is the independent check that the two agree (D5) |
 | Which `NameId`s are private | `Names` (`intern_private`, `is_private`) | everyone asks `is_private`; nobody inspects the text |
 | "A private id is never an atom" | the assertion in `AtomTable::intern` | the serializer and `make_ctor_layout` branch on `is_private` before they would intern |
-| What two descriptions of one layout slot agree on, and how many slots can be opaque | `Layout::define_field` / `define_opaque` (`mir/module.rs`) | `make_ctor_layout` (through `describe_row`), the typed-site writer, the inliner's merge **and the MIR parser** call them and act on `false` |
+| What two descriptions of one layout slot agree on, and how many slots can be opaque | `Layout::define_field` / `define_opaque` (`mir/module.rs`) | `make_ctor_layout` (through `describe_row`), the typed-site writer and the inliner's merge call them and act on `false`; the MIR parser calls `define_opaque` for a `priv` slot (its cap) and appends a named field or `hole` directly, always to a fresh slot, so there is no description to agree with |
 | The text of an opaque slot | `print.rs` (writer) and `parse.rs` (reader), tied by `priv_roundtrips` | |
 | What an entry of the layout table may be (trust boundary: module bytes to runtime) | `NightParseLayoutTable` | readers index without further checks (spec `:517`) |
 | "Is this entry opaque", "what key does it name" | `LayoutEntryIsOpaque` (`NightLayoutTable.h`) and `LayoutRowKey` (`NightRuntime.cpp`) | the reader sites; none tests the bit itself |
@@ -3704,6 +3704,12 @@ goes (Astra, the brief).
 5. Before 1b's plan: the cleaner rerun of Step 0 and the user's decision on slices 2 and 3.
 6. `likelier/emit.rs:1048` onto `row_is_prefix`, with a test that can fail (Task 1, K3), if
    the follow-up below has not dealt with it by then.
+7. **A layout with an opaque slot cannot publish.** `publish_layout` requires every slot of the
+   layout to be initialized (`n == FieldSet::prefix(layout.fields.len())`,
+   `compiler/src/mir/ops/signature.rs:1184-1187`), but an opaque slot has no `FieldDef`, so
+   `init_field` never sets its bit (`compiler/src/wasm/mir/lower/props.rs:669-673` finds the
+   slot by `l.field(name)`). Unreachable in 1a (nothing produces a private id). 1b decides how
+   an opaque slot counts toward initialization, with a test that publishes such a layout.
 
 ## Follow-ups to file (not work for this PR; the coordinator files them, this plan uses no GitHub)
 

@@ -93,8 +93,9 @@ inline bool LayoutRowPrefixIsNamed(const uint32_t* row, size_t n) {
 
 // The installed row a named prefill of `n` fields fills, for an allocation
 // whose stamp word is `stampWord`: the row of the word's early key, when it
-// has `n` entries and none of them is opaque (a named prefill stops before
-// the first opaque entry). Null: not prefilled.
+// has at least `n` entries and none of its first `n` is opaque (a named
+// prefill stops before the first opaque entry; entries past `n` are not
+// looked at). Null: not prefilled.
 inline const std::vector<uint32_t>* NightPrefillRow(
     const std::vector<std::vector<uint32_t>>& rows, uint32_t stampWord,
     uint32_t n) {
