@@ -23,7 +23,7 @@ Fails closed. Rules:
      to N. A block count says the block was entered, not that it finished,
      so this means something only together with rule 2.
 Exit status: 0 pass, 1 a rule failed (one `census: FAIL rule <n>: ...` line
-each), 2 usage.
+each), 2 usage or an OUTPUT that cannot be read.
 """
 
 import argparse
@@ -125,8 +125,13 @@ def main():
     ap.add_argument("--count", required=True, type=positive, help="how often its blocks must have run")
     ap.add_argument("--allow-exit", action="append", default=[], type=site, metavar="SID:PC")
     args = ap.parse_args()
-    with open(args.output) as f:
-        failures, summary = check(f.read(), args.op, args.count, set(args.allow_exit))
+    try:
+        with open(args.output) as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"census-check: cannot read {args.output}: {e}", file=sys.stderr)
+        return 2
+    failures, summary = check(text, args.op, args.count, set(args.allow_exit))
     for failure in failures:
         print(f"census: FAIL {failure}")
     print(f"census: {'FAILED' if failures else 'ok'}: {summary}")
