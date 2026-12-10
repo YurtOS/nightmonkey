@@ -774,12 +774,12 @@ impl StampRows {
     ) -> StampRows {
         let chars: Vec<Option<Vec<Vec<u16>>>> = rows
             .map(|fields| {
-                Some(
+                (!fields.iter().any(|&n| names.is_private(n))).then(|| {
                     fields
                         .iter()
                         .map(|&n| names.get(n).chars().to_vec())
-                        .collect(),
-                )
+                        .collect()
+                })
             })
             .collect();
         let mut row_of = std::collections::HashMap::new();

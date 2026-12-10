@@ -2912,20 +2912,34 @@ impl Solver<'_> {
                 .names
                 .iter()
                 .enumerate()
-                .map(|(i, n)| ClassFieldFacts {
-                    types: plan
-                        .key_class
-                        .get(&k)
-                        .and_then(|&c| self.class_view_types(c, *n))
-                        .unwrap_or(Claim::NONE),
-                    name: *n,
-                    prims: prims.get(i).copied().unwrap_or(Prims::EMPTY),
-                    range: ranges.get(i).copied().flatten(),
-                    // An absent typed row means "same as the write tier",
-                    // so the effective fullword claim is the write claim.
-                    typed_prims: typed
-                        .and_then(|t| t.get(i).copied())
-                        .unwrap_or_else(|| prims.get(i).copied().unwrap_or(Prims::EMPTY)),
+                .map(|(i, n)| {
+                    // An opaque entry is occupancy only: no type, numeric
+                    // or range claim at any level, whatever the row and
+                    // the class view hold for its id.
+                    if self.names.is_private(*n) {
+                        return ClassFieldFacts {
+                            name: *n,
+                            prims: Prims::EMPTY,
+                            range: None,
+                            types: Claim::NONE,
+                            typed_prims: Prims::EMPTY,
+                        };
+                    }
+                    ClassFieldFacts {
+                        types: plan
+                            .key_class
+                            .get(&k)
+                            .and_then(|&c| self.class_view_types(c, *n))
+                            .unwrap_or(Claim::NONE),
+                        name: *n,
+                        prims: prims.get(i).copied().unwrap_or(Prims::EMPTY),
+                        range: ranges.get(i).copied().flatten(),
+                        // An absent typed row means "same as the write tier",
+                        // so the effective fullword claim is the write claim.
+                        typed_prims: typed
+                            .and_then(|t| t.get(i).copied())
+                            .unwrap_or_else(|| prims.get(i).copied().unwrap_or(Prims::EMPTY)),
+                    }
                 })
                 .collect();
             facts
