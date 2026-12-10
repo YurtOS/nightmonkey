@@ -147,7 +147,8 @@ pub struct Module {
     pub script_addrs: BTreeMap<crate::ids::ScriptId, u32>,
     /// Restamp descriptors `restamp` ops index: the runtime helper's
     /// arguments (`stamp::restamp_args`: layout, field count, kept bits,
-    /// prefix keys + 1). Not printed.
+    /// prefix keys + 1). Printed with each `restamp` that indexes it, and
+    /// read back by the parser.
     pub restamps: Vec<[u32; 7]>,
     /// The least stamp idx an array allocation carries (array keys grow
     /// down from the top of the key space, layout keys up from 1); `None`
