@@ -7041,11 +7041,21 @@ b9:
                 layout(&elsewhere, 7)
             ));
         }
+        if !elsewhere.contains("store_field") {
+            failures.push(format!(
+                "control, the typed site on a free slot emitted no store_field:\n{elsewhere}"
+            ));
+        }
         let on_opaque = build(p, &typed(own));
         if layout(&on_opaque, own).as_deref() != Some("{ priv }") {
             failures.push(format!(
                 "the typed site described the opaque slot: {:?}",
                 layout(&on_opaque, own)
+            ));
+        }
+        if on_opaque.contains("store_field") {
+            failures.push(format!(
+                "the typed site on the opaque slot emitted a store_field:\n{on_opaque}"
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
