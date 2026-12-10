@@ -247,7 +247,14 @@ struct Parser {
     toks: Vec<Lexed>,
     pos: usize,
     m: Module,
+    /// The indices of `m.restamps` that an instruction gave an entry for
+    /// (the others are the table's filler).
+    restamps_given: std::collections::HashSet<usize>,
 }
+
+/// The largest `restamp` table the text may describe: an index is text, and
+/// the table is allocated up to it.
+const RESTAMP_ENTRIES_MAX: u32 = 1 << 16;
 
 fn num_word<T: std::str::FromStr>(w: &str) -> Option<T> {
     w.parse().ok()
@@ -1316,7 +1323,13 @@ impl Parser {
                 JsRt(RtOp::CheckPrivateField(c, self.int()?))
             }
             JsRt(RtOp::Symbol(_)) => JsRt(RtOp::Symbol(self.int()?)),
-            Restamp(_) => Restamp(self.int()?),
+            Restamp(_) => {
+                let i: u32 = self.int()?;
+                if self.eat_punct(",") {
+                    self.restamp_entry(i)?;
+                }
+                Restamp(i)
+            }
             StampFresh(_) => StampFresh(self.int()?),
             JsRt(RtOp::BuiltinObject(_)) => JsRt(RtOp::BuiltinObject(self.int()?)),
             JsRt(RtOp::NewArray(_)) => JsRt(RtOp::NewArray(self.int()?)),
@@ -1445,6 +1458,43 @@ impl Parser {
             }
             other => other,
         })
+    }
+
+    /// The table entry printed after a `restamp`'s index (`print.rs`), into
+    /// `Module::restamps[i]`: prefixes are stored as id + 1, 0 for none. One
+    /// entry may be given by several instructions, with the same words.
+    fn restamp_entry(&mut self, i: u32) -> PResult<()> {
+        if i >= RESTAMP_ENTRIES_MAX {
+            return self.err(format!("restamp entry {i} is past the text's limit"));
+        }
+        let mut r = [self.layout_key()?.get(), 0, 0, 0, 0, 0, 0];
+        self.expect_punct(",")?;
+        r[1] = self.int()?;
+        self.expect_punct(",")?;
+        r[2] = self.int()?;
+        self.expect_punct(",")?;
+        self.expect_punct("[")?;
+        for (n, slot) in r.iter_mut().enumerate().skip(3) {
+            if n > 3 {
+                self.expect_punct(",")?;
+            }
+            if !self.eat_punct("*") {
+                let Some(p) = self.layout_key()?.get().checked_add(1) else {
+                    return self.err("restamp prefix out of range");
+                };
+                *slot = p;
+            }
+        }
+        self.expect_punct("]")?;
+        let i = i as usize;
+        if self.m.restamps.len() <= i {
+            self.m.restamps.resize(i + 1, [0; 7]);
+        }
+        if !self.restamps_given.insert(i) && self.m.restamps[i] != r {
+            return self.err(format!("restamp entry {i} is given twice, differently"));
+        }
+        self.m.restamps[i] = r;
+        Ok(())
     }
 
     fn attachment(&mut self) -> PResult<Attachment> {
@@ -1916,6 +1966,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         toks,
         pos: 0,
         m: Module::default(),
+        restamps_given: Default::default(),
     };
     p.top()
 }
