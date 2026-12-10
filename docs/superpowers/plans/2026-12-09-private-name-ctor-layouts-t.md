@@ -3015,3 +3015,10 @@ reference for the code after it. What changed:
 - **F5.** `census-check.py` exits 2 with one line on an OUTPUT it cannot read.
 - **F6, F7.** The `Module::restamps` comment; `check-engine-release.sh` pins the
   layout-table and build-level test steps.
+
+The two census tests raise `test-build-level.py`'s `EXPECTED` from 16 to 18 (it reported
+`ran 18 of 16` until then), so the build-level counts in Verification read 18 of 18; with
+the three tests added to the census, diff-facts and engine-release suites, discovery runs
+four more tests. New controls: C17 to C21 (the block pattern and the unreadable output)
+and D13 to D17 (the row syntax, either input, the reporting mode), each killed; logs
+`/home/user/nm-logs/t-r1-mut-*.log`.
