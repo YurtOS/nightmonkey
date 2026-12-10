@@ -3,7 +3,7 @@
 //
 // The test-only shell globals of a -DNIGHT_TEST_HOOKS=ON build (shell/nightshell.cpp):
 // nightTestLane, nightClassWord, nightTestStamp.
-const SENTINEL = 0x80000000, SLOTS = 0x20000, TYPES = 0x10000, RANGES = 0x40000000;
+const SENTINEL = 0x80000000, SLOTS = 0x20000, CLOSED = 0x80000, TYPES = 0x10000, RANGES = 0x40000000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;
 
@@ -58,7 +58,7 @@ function refused(...args) {
   assertEq(threw, true, JSON.stringify(args.slice(1)));
   assertEq(nightClassWord(q), wq);
 }
-const good = [rowB, 2, SLOTS, id(wq), 0, 0, 0];
+const good = [rowB, 2, SLOTS | CLOSED, id(wq), 0, 0, 0];
 const change = (i, v) => good.map((g, k) => k === i ? v : g);
 for (var bad of [-1, NaN, 1.5, 2 ** 32 + Math.max(rowB, 0), 0xffff, 60000, "1", undefined]) refused(q, ...change(0, bad));
 // Not the row's field count: short, long, wrapped.
@@ -96,14 +96,15 @@ if (aot) {
   // which only the compiler can establish: a script may not keep them.
   for (var bad of [TYPES, RANGES, SLOTS | TYPES, SLOTS | RANGES]) refused(q, ...change(2, bad));
   // The restamp helper: through a prefix id it advances, keeping the kept
-  // bits; not without the prefix, and not an object without the slots.
+  // bits and setting CLOSED (q holds exactly B's fields); not without the
+  // prefix, and not an object without the slots.
   nightTestStamp(q, rowB, 2, SLOTS, 0, 0, 0, 0);
   assertEq(nightClassWord(q), wq);
   const wbare = nightClassWord(bare);
   nightTestStamp(bare, ...good);
   assertEq(nightClassWord(bare), wbare);
   nightTestStamp(q, ...good);
-  assertEq(nightClassWord(q), id(wr) | SLOTS);
+  assertEq(nightClassWord(q), id(wr) | SLOTS | CLOSED);
   assertEq(q.a + q.b, 304);
 } else {
   for (var v of [last, foreign, own, wp, wq, wr, ws]) assertEq(v, 0);
