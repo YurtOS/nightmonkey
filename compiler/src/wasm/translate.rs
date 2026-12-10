@@ -6876,4 +6876,13 @@ b9:
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
+
+    /// A private id never gets an atom id.
+    #[test]
+    #[should_panic(expected = "a private name is never an atom")]
+    fn private_id_is_never_an_atom() {
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        AtomTable::new(names).intern(p);
+    }
 }

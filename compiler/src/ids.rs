@@ -450,6 +450,15 @@ impl Names {
         id
     }
 
+    // STUB (red commit): one namespace.
+    pub fn intern_private(&mut self, scope: u32, slot: u32) -> NameId {
+        self.intern_str(&format!("#{scope}.{slot}"))
+    }
+    pub fn is_private(&self, id: NameId) -> bool {
+        let _ = id;
+        false
+    }
+
     pub fn get(&self, id: NameId) -> &JsString {
         &self.vals[id.0 as usize]
     }
@@ -468,5 +477,66 @@ impl Names {
 
     pub fn is_empty(&self) -> bool {
         self.vals.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A private id belongs to its binding: one id per `(scope, slot)`,
+    /// and no text names it, its own dump text included.
+    #[test]
+    fn private_ids_are_per_binding() {
+        let mut names = Names::default();
+        let before = names.intern_str("#7.2");
+        let x = names.intern_str("#x");
+        let p = names.intern_private(7, 2);
+        let q = names.intern_private(7, 3);
+        let r = names.intern_private(8, 2);
+        let mut failures = vec![];
+        let mut check = |ok: bool, what: &str| {
+            if !ok {
+                failures.push(what.to_string());
+            }
+        };
+        check(
+            names.intern_private(7, 2) == p,
+            "the same binding gives another id",
+        );
+        check(p != q && p != r && q != r, "two bindings share an id");
+        check(
+            names.lossy(p) == "#7.2",
+            "the dump text is not #<scope>.<slot>",
+        );
+        check(
+            p != before,
+            "the dump text, interned before, is the private id",
+        );
+        check(
+            names.intern_str("#7.2") == before,
+            "the public name changed its id",
+        );
+        check(
+            names.intern_str("#7.3") != q,
+            "the dump text, interned after, is the private id",
+        );
+        check(
+            names.lookup(names.get(r).clone().chars()).is_none(),
+            "the dump text resolves",
+        );
+        check(p != x, "#x is the private id");
+        for id in [p, q, r] {
+            check(names.is_private(id), "a private id is not private");
+        }
+        let after = names.intern_str("#7.3");
+        for id in [before, after, x] {
+            check(!names.is_private(id), "a public id is private");
+        }
+        check(
+            names.is_private(q),
+            "interning its text made a private id public",
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
