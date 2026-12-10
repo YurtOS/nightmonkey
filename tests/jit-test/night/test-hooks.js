@@ -50,9 +50,10 @@ const wq = nightClassWord(q);
 
 // What nightTestStamp refuses: it throws and the word stays as it was. In the
 // AOT lane each call is the accepted restamp below with one argument changed.
-// In the interpreter lane nothing is installed and the row ids read from the
-// (zero) words are -1, so those calls are refused for that alone; the last two
-// pass row 0, valid but for the missing row.
+// In the interpreter lane nothing is installed: a call that keeps the row id
+// read from a (zero) word passes -1 and is refused for it, others fail an
+// earlier argument check, and the last two pass row 0, valid but for the
+// missing row.
 function refused(...args) {
   var threw = false;
   try { nightTestStamp(...args); } catch (e) { threw = true; }
