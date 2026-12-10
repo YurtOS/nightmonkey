@@ -172,6 +172,17 @@ class CensusCheckTests(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertIn(message, lines[-1])
 
+    def test_an_unreadable_output_is_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (Path(tmp) / "missing.txt", Path(tmp)):
+                with self.subTest(path=path.name):
+                    result = subprocess.run(
+                        [sys.executable, CHECKER, "--op", "publish_layout", "--count", "500", path],
+                        capture_output=True, text=True, check=False)
+                    self.assertEqual((result.returncode, result.stdout), (2, ""))
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertTrue(result.stderr.startswith(f"census-check: cannot read {path}: "), result.stderr)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set (a built CMake build directory)")
 class LiveCensusTests(unittest.TestCase):
