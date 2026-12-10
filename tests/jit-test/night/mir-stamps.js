@@ -1,3 +1,4 @@
+// |night-test| mir-has=, 0x400b0000, [L
 // Stamping outside a constructor's exit: object-literal and array
 // allocation stamps, the two-phase restamp of an init delegate (also when
 // it is inlined), a fill script's formal, and a post-construction fill
