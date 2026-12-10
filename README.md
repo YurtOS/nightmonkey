@@ -151,7 +151,7 @@ Step 2 -- build NightMonkey against it:
 ```
 cmake -S . -B build -DSPIDERMONKEY_DIST=/path/to/release/spidermonkey \
   -DNIGHT_TOOLCHAIN_ROOT=/path/to/release/toolchain/clang \
-  -DNIGHT_SYSROOT=/path/to/release/toolchain/sysroot-wasm32-wasi
+  -DNIGHT_SYSROOT=/path/to/release/toolchain/sysroot-wasm32-wasi -DNIGHT_TEST_HOOKS=ON
 cmake --build build
 # -> build/bin/js               (the NightMonkey wasm32-wasi shell)
 # -> build/bin/js-inproc        (the same, with the in-process compiler)
