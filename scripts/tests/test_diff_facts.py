@@ -74,8 +74,10 @@ class DiffFactsTests(unittest.TestCase):
     def test_a_line_that_is_not_a_fact_row_fails(self):
         # likelier/dump.rs writes `table key = value` rows (and `#` lines):
         # a diagnostic or a row without a key is no fact, even when both
-        # inputs have it.
-        for line in ("night: tier disabled", "ctor_stamp ", "ctor_stamp  = 1", "ctor_stamp = 1"):
+        # inputs have it. The row splits at its first ` = `, so `= = 1` has
+        # no key either.
+        for line in ("night: tier disabled", "ctor_stamp ", "ctor_stamp  = 1", "ctor_stamp = 1",
+                     "ctor_stamp = = 1"):
             for name, text in (("alone", line + "\n"), ("in a dump", CTOR.read_text() + line + "\n")):
                 with self.subTest(line=line, input=name):
                     path = self.edited(lambda t: text)
