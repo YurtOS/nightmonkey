@@ -1775,11 +1775,12 @@ void stamp_opaque_row_unrepresentable_key() {
       a by-slot access needs the SLOTS claim. That claim is either established by a
       guard on an existing word (`guard.ctor`, or the re-guard of an existing receiver
       at a slotted site), which tests the word's SLOTS bit and so rejects a
-      TYPES-without-SLOTS word, or carried by construction: `new_this.init` (and
-      `new_object` for literals, `signature.rs:1209-1225`) gives a
-      constructing `this` `slots: true` on a successful allocation, and
+      TYPES-without-SLOTS word, or carried by construction: `new_this.init` gives a
+      constructor's `this` `slots: true` on a successful allocation, `new_object`
+      separately gives a fresh literal object `slots: true` with no field yet
+      initialized (`signature.rs:1211-1227`), and
       `publish_layout` carries that proof into the published value and keeps the SLOTS
-      bit in the word (`wasm/mir/build/ctors.rs:334`, `wasm/mir/lower/inst_construct.rs:226-236`; round 5,
+      bit in the word (`wasm/mir/build/ctors.rs:334`, `wasm/mir/lower/inst_construct.rs:226-247`; round 5,
       Codex and Astra). Neither route yields a by-slot access on a word whose SLOTS bit
       is clear.
 
@@ -2167,8 +2168,8 @@ passed totals, not exit codes alone.
    `emit_class_rows`, which was not seen. **Tried:** three fixtures with a field written
    `null` or `undefined` and then a number, read hot in typed code (`r5/fx/tm1.js` to
    `tm3.js`, both lanes): the row masks are already nonempty and no line appears. **No
-   dump of this revision has the line**: the 148 night programs, the seven v8-v5
-   programs in both lanes, the fixtures. This is a reading, not a proof, and the table
+   dump of this revision has the line**: the 148 night programs, the v8-v5
+   programs (six in-process, seven in the snapshot-tool lane), the fixtures. This is a reading, not a proof, and the table
    stays uncovered: **whether to accept that is the user's** (open choice 10); nothing
    in 1b writes or reads the table.
 
@@ -2940,3 +2941,6 @@ construction (`signature.rs:1002-1032`, `wasm/mir/build/ctors.rs:334`). Fixed by
 revision 7 (wording only): the conclusion names both routes, and the signature citations
 name `GuardCtor`, `NewThisInit`, `InitField` and `PublishLayout` at their own lines. Astra
 nit: open choice 10's lane counts corrected to six in-process and seven snapshot-tool.
+Codex delta on revision 7 (`1e0e85b`): resolved; asked that Verification 6 carry the same
+lane counts and that `new_object` be stated apart from `new_this.init`, with the lowering
+citation extended to the word store. Done in revision 8.
