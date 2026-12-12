@@ -879,6 +879,10 @@ impl AtomTable {
         if let Some(&id) = self.atom_of.get(&name) {
             return id;
         }
+        assert!(
+            !self.names.is_private(name),
+            "a private name is never an atom"
+        );
         let id = u32::try_from(self.emitted.len()).unwrap();
         self.atom_of.insert(name, id);
         self.emitted.push(name);
@@ -6577,6 +6581,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         s: &Script,
         a: NameId,
         k: u32,
+        prop_sites: &HashMap<Site, PropSiteIn>,
     ) -> (String, bool) {
         let sid = ScriptId::new(0);
         let mut stamp_ctors = HashMap::default();
@@ -6595,6 +6600,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         );
         let ctx = TranslateCtx {
             stamp_ctors_in: &stamp_ctors,
+            prop_sites_in: prop_sites,
             ..empty_ctx(h, source, opts)
         };
         let (mut mm, f) =
@@ -6639,7 +6645,8 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         ];
         let mut s = script(code, 0);
         s.gcthings = vec![SourceObjectId::new(0)];
-        let build = |k: u32| built_standalone_ctor(h, &source, &opts, &names, &s, a, k);
+        let none = HashMap::default();
+        let build = |k: u32| built_standalone_ctor(h, &source, &opts, &names, &s, a, k, &none);
         // What is wrong with the build for an unrepresentable `k`.
         let wrong = |k: u32| -> Option<String> {
             let (text, row) = build(k);
@@ -6751,6 +6758,311 @@ b9:
         if let Some((k, o)) = first {
             failures.push(format!(
                 "guard.ctor every k: {n} of 28672 fail, first k={k:#x} {o}"
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The words of a layout-wire fixture (`tests/fixtures/layout-wire/`):
+    /// a C array body, which `tests/runtime/layout_table_test.cpp` includes
+    /// and hands to the runtime's parser.
+    fn wire_fixture(text: &str) -> Vec<u32> {
+        text.lines()
+            .map(|l| l.split("//").next().unwrap())
+            .flat_map(|l| l.split(','))
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .map(|w| match w.strip_prefix("0x") {
+                Some(h) => u32::from_str_radix(h, 16),
+                None => w.parse(),
+            })
+            .map(|w| w.expect("a fixture word"))
+            .collect()
+    }
+
+    /// A layout environment whose table is `rows`, in layout id order.
+    fn env_of(rows: &[Vec<NameId>]) -> crate::wasm::EnvLayout {
+        let mut env = crate::wasm::EnvLayout {
+            layout_mode: 2 | crate::wasm::LAYOUT_ANY_TYPES,
+            ..Default::default()
+        };
+        for (i, row) in rows.iter().enumerate() {
+            let key = crate::ids::LayoutKey::new(u32::try_from(i).unwrap());
+            env.layout_ctors.push(key);
+            env.likely_class_layouts.insert(key, row.clone());
+        }
+        env
+    }
+
+    /// `env`'s layout table serialized as the producers do, as words, with
+    /// the atom table it filled. The table is whole words.
+    fn wire_of(env: &crate::wasm::EnvLayout, names: Names) -> (Vec<u32>, AtomTable) {
+        let mut atoms = AtomTable::new(names);
+        let bytes = crate::wasm::serialize_layout_table(env, &mut atoms);
+        let chunks = bytes.chunks_exact(4);
+        assert!(
+            chunks.remainder().is_empty(),
+            "the serialized table is {} bytes, not whole words",
+            bytes.len()
+        );
+        let words = chunks
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        (words, atoms)
+    }
+
+    /// The fixture's text for `words`, printed when a wire test fails.
+    fn wire_text(words: &[u32]) -> String {
+        let mut out = format!("{:#x}, {},\n", words[0], words[1]);
+        let mut at = 2;
+        while at < words.len() {
+            let n = words[at] as usize;
+            let row: Vec<String> = words[at..at + 2 + 2 * n]
+                .iter()
+                .map(|w| format!("{w:#x}"))
+                .collect();
+            out.push_str(&format!("{},\n", row.join(", ")));
+            at += 2 + 2 * n;
+        }
+        out
+    }
+
+    /// The rows of a serialized table: (entries, bound).
+    fn wire_rows(words: &[u32]) -> Vec<(Vec<u32>, u32)> {
+        let mut rows = vec![];
+        let mut at = 2;
+        for _ in 0..words[1] {
+            let n = words[at] as usize;
+            rows.push((words[at + 1..at + 1 + n].to_vec(), words[at + 1 + n]));
+            at += 2 + 2 * n;
+        }
+        assert_eq!(at, words.len());
+        rows
+    }
+
+    /// The bound of every row of one table (an empty row, two equal rows, a
+    /// three-deep chain): `EnvLayout::ext_len`, the serialized bound, and
+    /// the fixture the runtime's recomputation accepts
+    /// (`wire_named_rows_accepted`, layout_table_test.cpp) agree.
+    #[test]
+    fn ext_len_and_the_serialized_bound_agree_on_named_rows() {
+        let mut names = Names::default();
+        let [a, b, c, x, d, e] = ["a", "b", "c", "x", "d", "e"].map(|n| names.intern_str(n));
+        let rows: Vec<Vec<NameId>> = vec![
+            vec![],
+            vec![a],
+            vec![a, b],
+            vec![a, b, c],
+            vec![a, b],
+            vec![a, x],
+            vec![d],
+            vec![d, e],
+        ];
+        // Per row: the length of the longest row it is a prefix of.
+        let want: [usize; 8] = [3, 3, 3, 3, 3, 2, 2, 2];
+        let env = env_of(&rows);
+        let (words, _) = wire_of(&env, names);
+        let wire = wire_rows(&words);
+        let mut failures = vec![];
+        for (i, &key) in env.layout_ctors.iter().enumerate() {
+            let len = env.ext_len(key);
+            if len != want[i] {
+                failures.push(format!("row {i}: ext_len {len}, want {}", want[i]));
+            }
+            let bound = FIXED_SLOTS_BASE + 8 * want[i] as u32;
+            if wire[i].1 != bound {
+                failures.push(format!(
+                    "row {i}: serialized bound {}, want {bound}",
+                    wire[i].1
+                ));
+            }
+        }
+        let fixture = wire_fixture(include_str!(
+            "../../../tests/fixtures/layout-wire/named-rows.inc"
+        ));
+        if words != fixture {
+            failures.push(format!(
+                "the table is not the fixture:\n{}",
+                wire_text(&words)
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// D4: distinct private bindings have distinct wire values, so the
+    /// prefix relation and the bounds over the serialized values are the
+    /// compiler's; no private id is an atom. The table is the fixture the
+    /// runtime's parser accepts (`wire_private_rows_accepted`).
+    #[test]
+    fn private_ids_on_the_wire() {
+        let mut names = Names::default();
+        let [a, b, c] = ["a", "b", "c"].map(|n| names.intern_str(n));
+        // Q is interned first, so its id is the smaller one: the wire
+        // numbers by first use in the table (P is k 0), not by id.
+        let q = names.intern_private(9, 2);
+        let p = names.intern_private(7, 2);
+        let texts = [names.lossy(p), names.lossy(q)];
+        // The unrelated row is the longer one: with P and Q collapsed to
+        // one value, [P] would be a prefix of it and its bound would grow.
+        let rows = vec![vec![p], vec![p, a], vec![q, b, c], vec![a, q]];
+        let (words, atoms) = wire_of(&env_of(&rows), names);
+        let wire = wire_rows(&words);
+        const O: u32 = crate::wasm::LAYOUT_OPAQUE;
+        let mut failures = vec![];
+        let entries: Vec<&[u32]> = wire.iter().map(|r| r.0.as_slice()).collect();
+        if entries != [&[O][..], &[O, 0], &[O | 1, 1, 2], &[0, O | 1]] {
+            failures.push(format!("entries {entries:x?}"));
+        }
+        let bounds: Vec<u32> = wire.iter().map(|r| r.1).collect();
+        if bounds != [32, 32, 40, 32] {
+            failures.push(format!("bounds {bounds:?}"));
+        }
+        let prefix = |a: &[u32], b: &[u32]| a.len() <= b.len() && b[..a.len()] == *a;
+        if !prefix(entries[0], entries[1]) || prefix(entries[0], entries[2]) {
+            failures.push("[P] is not a prefix of exactly [P, a] on the wire".to_string());
+        }
+        let emitted: Vec<String> = atoms.emitted_names().map(|n| n.to_string()).collect();
+        if emitted != ["a", "b", "c"] || texts.iter().any(|t| emitted.contains(t)) {
+            failures.push(format!("atoms {emitted:?}"));
+        }
+        let fixture = wire_fixture(include_str!(
+            "../../../tests/fixtures/layout-wire/private-rows.inc"
+        ));
+        if words != fixture {
+            failures.push(format!(
+                "the table is not the fixture:\n{}",
+                wire_text(&words)
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// No claim rides an opaque entry onto the wire.
+    #[test]
+    #[should_panic(expected = "an opaque entry carries no claim")]
+    fn private_id_with_a_claim_is_refused_on_the_wire() {
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        let mut env = env_of(&[vec![p]]);
+        env.layout_field_types_tx.insert(
+            env.layout_ctors[0].stamp(),
+            [(p, Claim::of_prims(crate::opsem::PRIM_INT32))]
+                .into_iter()
+                .collect(),
+        );
+        crate::wasm::serialize_layout_table(&env, &mut AtomTable::new(names));
+    }
+
+    /// A private id never gets an atom id.
+    #[test]
+    #[should_panic(expected = "a private name is never an atom")]
+    fn private_id_is_never_an_atom() {
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        AtomTable::new(names).intern(p);
+    }
+
+    /// A constructor whose row is one private id gets an opaque slot, and
+    /// no public store resolves to it: not by its name (the id's dump
+    /// text), and not through a typed site that names the slot (the
+    /// typed-site writer). The controls are the same build with the public
+    /// name in the row, and the same typed site on a layout whose slot 0
+    /// nothing describes.
+    #[test]
+    fn public_name_does_not_resolve_an_opaque_slot() {
+        let (_, h) = module_with_helpers();
+        let mut names = Names::default();
+        let p = names.intern_private(7, 2);
+        let text = names.lossy(p);
+        let public = names.intern_str(&text);
+        let source = Source {
+            objects: vec![SourceObject::String(JsString::from(text.as_str()))],
+            global_object: None,
+            selfhosted: Vec::new(),
+            regex_programs: Vec::new(),
+        };
+        let opts = Options::default();
+        // FunctionThis; One; StrictSetProp "#7.2"; Pop; RetRval
+        let code = vec![
+            op_byte(JSOp::FunctionThis),
+            op_byte(JSOp::One),
+            op_byte(JSOp::StrictSetProp),
+            0,
+            0,
+            0,
+            0,
+            op_byte(JSOp::Pop),
+            op_byte(JSOp::RetRval),
+        ];
+        let mut s = script(code, 0);
+        s.gcthings = vec![SourceObjectId::new(0)];
+        // A typed site at the store (pc 2): slot 0 of layout `id` is the
+        // stored name.
+        let typed = |id: u32| {
+            let mut m = HashMap::default();
+            m.insert(
+                Site::new(ScriptId::new(0), Pc::new(2)),
+                PropSiteIn {
+                    cell_addr: 0,
+                    slot: 0,
+                    layout_id: id,
+                    hi_layout_id: id,
+                    claim: Claim::NONE,
+                    range: None,
+                    shallow_possible: false,
+                },
+            );
+            m
+        };
+        let untyped = HashMap::default();
+        let build = |n: NameId, sites: &HashMap<Site, PropSiteIn>| {
+            built_standalone_ctor(h, &source, &opts, &names, &s, n, K_OK, sites).0
+        };
+        // The slots of layout `id` in a printed module.
+        let layout = |m: &str, id: u32| {
+            let head = format!("layout L{id} = ");
+            m.lines()
+                .find_map(|l| l.trim().strip_prefix(&head))
+                .map(str::to_string)
+        };
+        let own = K_OK - 1;
+        let mut failures = Vec::new();
+        let named = build(public, &untyped);
+        if !named.contains("init_field") || layout(&named, own).is_none_or(|l| l.contains("priv")) {
+            failures.push(format!("control, the public row:\n{named}"));
+        }
+        let opaque = build(p, &untyped);
+        if opaque.contains("init_field") {
+            failures.push("the public store is an init_field of the opaque slot".to_string());
+        }
+        if layout(&opaque, own).as_deref() != Some("{ priv }") {
+            failures.push(format!(
+                "the layout is {:?}, not {{ priv }}",
+                layout(&opaque, own)
+            ));
+        }
+        let elsewhere = build(p, &typed(7));
+        if layout(&elsewhere, 7).is_none_or(|l| !l.contains(": val")) {
+            failures.push(format!(
+                "control, the typed site on a free slot wrote {:?}",
+                layout(&elsewhere, 7)
+            ));
+        }
+        if !elsewhere.contains("store_field") {
+            failures.push(format!(
+                "control, the typed site on a free slot emitted no store_field:\n{elsewhere}"
+            ));
+        }
+        let on_opaque = build(p, &typed(own));
+        if layout(&on_opaque, own).as_deref() != Some("{ priv }") {
+            failures.push(format!(
+                "the typed site described the opaque slot: {:?}",
+                layout(&on_opaque, own)
+            ));
+        }
+        if on_opaque.contains("store_field") {
+            failures.push(format!(
+                "the typed site on the opaque slot emitted a store_field:\n{on_opaque}"
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));

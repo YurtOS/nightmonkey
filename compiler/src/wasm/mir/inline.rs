@@ -244,15 +244,20 @@ fn merge_module(mm: &mut Module, k: &Module) -> Result<Maps, String> {
             mine.fields.resize(lay.fields.len(), None);
         }
         for (i, fd) in lay.fields.iter().enumerate() {
+            // An opaque slot has no `FieldDef`: its bit goes first.
+            if lay.is_opaque(i) {
+                if !mine.define_opaque(i) {
+                    return Err("inline: layouts disagree on a field".into());
+                }
+                continue;
+            }
             let Some(fd) = fd else { continue };
             let def = FieldDef {
                 name: maps.atom(fd.name),
                 claim: maps.ty(fd.claim)?,
             };
-            match &mine.fields[i] {
-                None => mine.fields[i] = Some(def),
-                Some(x) if *x == def => {}
-                Some(_) => return Err("inline: layouts disagree on a field".into()),
+            if !mine.define_field(i, def) {
+                return Err("inline: layouts disagree on a field".into());
             }
         }
         for fd in &lay.named {
@@ -623,4 +628,80 @@ fn call_site_pcs(script: &Script) -> Vec<(u32, JSOp)> {
         }
     }
     script.parser().visit(Scan(Vec::new())).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::LayoutKey;
+    use crate::mir::module::Layout;
+    use crate::mir::types::FieldSet;
+
+    const L3: LayoutKey = LayoutKey::new(3);
+
+    /// A module whose layout L3 has one slot per character of `slots`:
+    /// `p` an opaque slot, `-` a hole, any other a field of that name.
+    /// Built directly, not through the text parser.
+    fn module(slots: &str) -> Module {
+        let mut m = Module::default();
+        let mut l = Layout::default();
+        for (i, c) in slots.chars().enumerate() {
+            l.fields.push(match c {
+                'p' | '-' => None,
+                _ => Some(FieldDef {
+                    name: m.intern_atom(&[c as u16]),
+                    claim: Type::VAL_TOP,
+                }),
+            });
+            if c == 'p' {
+                l.opaque = FieldSet(l.opaque.0 | 1 << i);
+            }
+        }
+        m.layouts.insert(L3, l);
+        m
+    }
+
+    /// `module`'s argument for `m`'s layout L3.
+    fn slots(m: &Module) -> String {
+        let l = &m.layouts[&L3];
+        (0..l.fields.len())
+            .map(|i| match &l.fields[i] {
+                Some(f) => m.atoms[f.name].to_string(),
+                None if l.is_opaque(i) => "p".to_string(),
+                None => "-".to_string(),
+            })
+            .collect()
+    }
+
+    /// Merging a callee's layouts keeps its opaque positions and refuses
+    /// a slot one side names and the other has opaque.
+    #[test]
+    fn merge_opaque_slots() {
+        // (caller, callee, the merged layout or the refusal)
+        let cases = [
+            ("", "pa", Ok("pa")),
+            ("-a", "p", Ok("pa")),
+            ("p", "pa", Ok("pa")),
+            ("pa", "-a", Ok("pa")),
+            ("a", "p", Err(())),
+            ("p", "a", Err(())),
+            ("pa", "pp", Err(())),
+        ];
+        let mut failures = vec![];
+        for (caller, callee, want) in cases {
+            let mut mm = module(caller);
+            let got = merge_module(&mut mm, &module(callee))
+                .map(|_| slots(&mm))
+                .map_err(|e| e.to_string());
+            let ok = match (&got, want) {
+                (Ok(merged), Ok(l)) => merged == l,
+                (Err(e), Err(())) => e == "inline: layouts disagree on a field",
+                _ => false,
+            };
+            if !ok {
+                failures.push(format!("{{{caller}}} + {{{callee}}}: {got:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

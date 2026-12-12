@@ -241,7 +241,8 @@ struct Table {
       }
       t.u32(r.bound >= 0 ? uint32_t(r.bound) : brute ? BruteBound(rows, r) : 0);
       for (size_t i = 0; i < r.fields.size(); i++) {
-        t.u32(uint32_t(0x10 + i));  // claims: arbitrary, not checked
+        // Claims: arbitrary and not checked, but 0 on an opaque entry.
+        t.u32(LayoutEntryIsOpaque(r.fields[i]) ? 0 : uint32_t(0x10 + i));
       }
     }
     return t;
@@ -543,6 +544,165 @@ void parse_rejects_order_atom_before_cells() {
   Bytes t = Table{{{{1, 9}}}}.bytes();
   NightLayoutBlock b;
   EXPECT_REASON(Parse(t, 2, &b, 9), "atom id out of range");
+}
+
+// --- opaque entries ------------------------------------------------------------
+
+constexpr uint32_t kP = kLayoutOpaque;      // the first private name
+constexpr uint32_t kQ = kLayoutOpaque | 1;  // the second
+
+void opaque_entry_predicates() {
+  CHECK(LayoutEntryIsOpaque(kP));
+  CHECK(LayoutEntryIsOpaque(0xFFFF'FFFF));
+  CHECK(!LayoutEntryIsOpaque(0));
+  CHECK(!LayoutEntryIsOpaque(0x7FFF'FFFF));
+  const uint32_t row[] = {1, kP, 2};
+  CHECK(LayoutRowPrefixIsNamed(row, 0));
+  CHECK(LayoutRowPrefixIsNamed(row, 1));
+  CHECK(!LayoutRowPrefixIsNamed(row, 2));
+  CHECK(!LayoutRowPrefixIsNamed(row, 3));
+  CHECK(LayoutRowPrefixIsNamed(row + 2, 1));
+}
+void parse_accepts_opaque_rows() {
+  // [P], [P,a], [Q,b,c], [a,Q]: bounds 32, 32, 40, 32, with no atom at all
+  // for P and Q (atomCount 3).
+  Table tab{{{{kP}}, {{kP, 0}}, {{kQ, 1, 2}}, {{0, kQ}}}};
+  Bytes t = tab.bytes();
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(Parse(t, 4, &b, 3));
+  CheckBlockMatches(b, t, tab, false);
+}
+void parse_rejects_opaque_gap() {
+  Bytes t = Table{{{{kP}}, {{kLayoutOpaque | 2}}}}.bytes();
+  NightLayoutBlock b;
+  EXPECT_REASON(Parse(t, 2, &b), "opaque index out of order");
+  // A repeated P does not count as a new index: [P], [P], [P|2] still
+  // skips index 1.
+  Bytes repeat = Table{{{{kP}}, {{kP}}, {{kLayoutOpaque | 2}}}}.bytes();
+  EXPECT_REASON(Parse(repeat, 3, &b), "opaque index out of order");
+  Bytes first = Table{{{{kQ}}}}.bytes();
+  EXPECT_REASON(Parse(first, 1, &b), "opaque index out of order");
+}
+void parse_rejects_opaque_huge() {
+  Bytes t = Table{{{{0xFFFF'FFFF}}}}.bytes();
+  NightLayoutBlock b;
+  EXPECT_REASON(Parse(t, 1, &b), "opaque index out of order");
+}
+void parse_rejects_opaque_twice_in_row() {
+  Bytes t = Table{{{{kP, 1, kP}}}}.bytes();
+  NightLayoutBlock b;
+  EXPECT_REASON(Parse(t, 1, &b), "opaque entry twice in a row");
+  // Two rows may share one; one row may hold two different ones.
+  Bytes ok = Table{{{{kP, kQ}}, {{kP}}}}.bytes();
+  EXPECT_ACCEPTED(Parse(ok, 2, &b));
+}
+void parse_rejects_opaque_claim() {
+  // [a, P]: nfields, a, P, bound, claim(a), claim(P).
+  Bytes t;
+  t.u32(kFlags).u32(1).u32(2).u32(1).u32(kP).u32(32).u32(7).u32(1);
+  NightLayoutBlock b;
+  EXPECT_REASON(Parse(t, 1, &b), "opaque entry has a claim");
+  Bytes ok;
+  ok.u32(kFlags).u32(1).u32(2).u32(1).u32(kP).u32(32).u32(7).u32(0);
+  EXPECT_ACCEPTED(Parse(ok, 1, &b));
+}
+void parse_opaque_is_not_an_atom_id() {
+  // An opaque entry is never compared with atomCount, and a named entry
+  // still is: with no atoms at all, [P] is accepted and [P,0] is not.
+  NightLayoutBlock b;
+  Bytes ok = Table{{{{kP}}}}.bytes();
+  EXPECT_ACCEPTED(Parse(ok, 1, &b, 0));
+  Bytes t = Table{{{{kP, 0}}}}.bytes();
+  EXPECT_REASON(Parse(t, 1, &b, 0), "atom id out of range");
+}
+
+// --- what the readers decide, on synthetic installed rows ------------------------
+
+// A class word under construction with early key `k` (0: keyless).
+constexpr uint32_t CtorWord(uint32_t k) { return 0x8000'0000 | (k << 18); }
+
+// Installed rows 0..3: [a, b], [P, a], [a, P, b], []. Built in each case, not
+// at start-up: parse_input_in_reused_heap needs the heap it starts with.
+std::vector<std::vector<uint32_t>> Installed() {
+  return {{0, 1}, {kP, 0}, {0, kP, 1}, {}};
+}
+
+void prefill_row_named_requests() {
+  const std::vector<std::vector<uint32_t>> rows = Installed();
+  // The row of the word's early key, when it has n entries.
+  CHECK(NightPrefillRow(rows, CtorWord(1), 2) == &rows[0]);
+  CHECK(NightPrefillRow(rows, CtorWord(1), 0) == &rows[0]);
+  CHECK(NightPrefillRow(rows, CtorWord(4), 0) == &rows[3]);
+  // RANGES (bit 30) is not part of the key.
+  CHECK(NightPrefillRow(rows, CtorWord(1) | 0x4000'0000, 2) == &rows[0]);
+  // More fields than the row; keyless; no such row; not under construction.
+  CHECK(NightPrefillRow(rows, CtorWord(1), 3) == nullptr);
+  CHECK(NightPrefillRow(rows, CtorWord(0), 1) == nullptr);
+  CHECK(NightPrefillRow(rows, CtorWord(5), 0) == nullptr);
+  CHECK(NightPrefillRow(rows, 1 | (1u << 18), 1) == nullptr);
+}
+void prefill_row_refuses_opaque() {
+  const std::vector<std::vector<uint32_t>> rows = Installed();
+  // [P, a]: no named prefill at all (the empty one crosses nothing).
+  CHECK(NightPrefillRow(rows, CtorWord(2), 0) == &rows[1]);
+  CHECK(NightPrefillRow(rows, CtorWord(2), 1) == nullptr);
+  CHECK(NightPrefillRow(rows, CtorWord(2), 2) == nullptr);
+  // [a, P, b]: the named prefix [a], and nothing that crosses P.
+  CHECK(NightPrefillRow(rows, CtorWord(3), 1) == &rows[2]);
+  CHECK(NightPrefillRow(rows, CtorWord(3), 2) == nullptr);
+  CHECK(NightPrefillRow(rows, CtorWord(3), 3) == nullptr);
+}
+void stamp_allowed_named_rows() {
+  const std::vector<std::vector<uint32_t>> rows = Installed();
+  CHECK(NightRowStampAllowed(rows, 0));
+  CHECK(NightRowStampAllowed(rows, 3));
+  // An id with no installed row is not this function's to refuse.
+  CHECK(NightRowStampAllowed(rows, 4));
+  CHECK(NightRowStampAllowed({}, 0));
+}
+void stamp_refused_for_opaque_rows() {
+  const std::vector<std::vector<uint32_t>> rows = Installed();
+  // An opaque entry anywhere in the target row: first or not.
+  CHECK(!NightRowStampAllowed(rows, 1));
+  CHECK(!NightRowStampAllowed(rows, 2));
+}
+
+const uint32_t kWireNamedRows[] = {
+#include "tests/fixtures/layout-wire/named-rows.inc"
+};
+template <size_t N>
+Bytes Words(const uint32_t (&w)[N]) {
+  Bytes t;
+  for (uint32_t v : w) {
+    t.u32(v);
+  }
+  return t;
+}
+void wire_named_rows_accepted() {
+  Bytes t = Words(kWireNamedRows);
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(Parse(t, 8, &b, 6));
+  CHECK(b.rowCount() == 8);
+}
+
+const uint32_t kWirePrivateRows[] = {
+#include "tests/fixtures/layout-wire/private-rows.inc"
+};
+void wire_private_rows_accepted() {
+  Bytes t = Words(kWirePrivateRows);
+  NightLayoutBlock b;
+  EXPECT_ACCEPTED(Parse(t, 4, &b, 3));
+  CHECK(b.rowCount() == 4);
+}
+void wire_private_rows_collapsed_rejected() {
+  // The same table with Q written as P (one value for every private name):
+  // [P] is then a prefix of [P,b,c], and its bound is wrong.
+  Bytes t;
+  for (uint32_t v : kWirePrivateRows) {
+    t.u32(v == kQ ? kP : v);
+  }
+  NightLayoutBlock b;
+  EXPECT_REASON(Parse(t, 4, &b, 3), "wrong bound");
 }
 
 // LayoutKey::LIMIT - 1 rows of mixed lengths, 1,000 of them identical: the
@@ -1293,6 +1453,20 @@ const Case kCases[] = {
     CASE(parse_rejects_bound_ignores_far_extension),
     CASE(parse_rejects_order_row_before_trailing),
     CASE(parse_rejects_order_atom_before_cells),
+    CASE(opaque_entry_predicates),
+    CASE(parse_accepts_opaque_rows),
+    CASE(parse_rejects_opaque_gap),
+    CASE(parse_rejects_opaque_huge),
+    CASE(parse_rejects_opaque_twice_in_row),
+    CASE(parse_rejects_opaque_claim),
+    CASE(parse_opaque_is_not_an_atom_id),
+    CASE(prefill_row_named_requests),
+    CASE(prefill_row_refuses_opaque),
+    CASE(stamp_allowed_named_rows),
+    CASE(stamp_refused_for_opaque_rows),
+    CASE(wire_named_rows_accepted),
+    CASE(wire_private_rows_accepted),
+    CASE(wire_private_rows_collapsed_rejected),
     CASE(parse_work_bound),
     CASE(accept_layout_input_range),
     CASE(accept_atom_input_range),

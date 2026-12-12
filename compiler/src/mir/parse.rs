@@ -801,47 +801,43 @@ impl Parser {
                     let k = self.layout_key()?;
                     self.expect_punct("=")?;
                     self.expect_punct("{")?;
-                    let mut fields = vec![];
-                    let mut named = vec![];
+                    let mut l = Layout::default();
                     while !self.eat_punct("}") {
                         if self.eat_word("hole") {
-                            fields.push(None);
+                            l.fields.push(None);
+                        } else if self.at_word("priv")
+                            && !matches!(self.peek_at(1), Some(Tok::Punct(":")))
+                        {
+                            // `priv` alone is an opaque slot; `priv: T` is
+                            // a field named "priv", as before.
+                            self.pos += 1;
+                            if !l.define_opaque(l.fields.len()) {
+                                return self.err(format!(
+                                    "layout L{k}: `priv` at slot {}, past a row's last",
+                                    l.fields.len()
+                                ));
+                            }
                         } else if self.eat_word("named") {
                             let name = self.atom()?;
                             self.expect_punct(":")?;
                             let claim = self.ty()?;
-                            named.push(FieldDef { name, claim });
+                            l.named.push(FieldDef { name, claim });
                         } else {
                             let name = self.atom()?;
                             self.expect_punct(":")?;
                             let claim = self.ty()?;
-                            fields.push(Some(FieldDef { name, claim }));
+                            l.fields.push(Some(FieldDef { name, claim }));
                         }
                         if !self.eat_punct(",") {
                             self.expect_punct("}")?;
                             break;
                         }
                     }
-                    let elements = if self.eat_word("elements") {
-                        Some(RegionRoot::new(self.prefixed("r", "a region root")?))
-                    } else {
-                        None
-                    };
-                    let closed = self.eat_word("closed");
-                    if self
-                        .m
-                        .layouts
-                        .insert(
-                            k,
-                            Layout {
-                                fields,
-                                named,
-                                elements,
-                                closed,
-                            },
-                        )
-                        .is_some()
-                    {
+                    if self.eat_word("elements") {
+                        l.elements = Some(RegionRoot::new(self.prefixed("r", "a region root")?));
+                    }
+                    l.closed = self.eat_word("closed");
+                    if self.m.layouts.insert(k, l).is_some() {
                         return self.err(format!("layout L{k} declared twice"));
                     }
                 }

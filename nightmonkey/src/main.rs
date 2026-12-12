@@ -400,41 +400,19 @@ fn main() -> Result<()> {
     let mut snapshot_stamps_short = 0usize;
     let snapshot_stamps: Vec<(u32, u32)> = {
         use night_compiler::source::{ObjectKind, SourceObject};
-        let names = &env.facts.names;
-        let mut row_of: std::collections::HashMap<Vec<Vec<u16>>, u32> =
-            std::collections::HashMap::new();
+        let rows = StampRows::new(
+            &env.facts.names,
+            env.layout_ctors
+                .iter()
+                .map(|k| &env.likely_class_layouts[k]),
+        );
         // Per layout, the longest row extending it (the clump's extension
         // bound, as `serialize_layout_table` computes it).
         let ext_len: Vec<usize> = env
             .layout_ctors
             .iter()
-            .map(|key| {
-                let fields = &env.likely_class_layouts[key];
-                env.layout_ctors
-                    .iter()
-                    .map(|e| &env.likely_class_layouts[e])
-                    .filter(|ef| ef.len() >= fields.len() && ef[..fields.len()] == fields[..])
-                    .map(Vec::len)
-                    .max()
-                    .unwrap_or(fields.len())
-            })
+            .map(|&key| env.ext_len(key))
             .collect();
-        for (lid, key) in env.layout_ctors.iter().enumerate() {
-            let fields = &env.likely_class_layouts[key];
-            if fields.is_empty() || fields.len() > 16 {
-                continue;
-            }
-            let chars: Vec<Vec<u16>> = fields
-                .iter()
-                .map(|&n| names.get(n).chars().to_vec())
-                .collect();
-            // A field list two rows share names no row by itself: the
-            // object's constructor decides (below), or nothing does.
-            row_of
-                .entry(chars)
-                .and_modify(|r| *r = u32::MAX)
-                .or_insert(u32::try_from(lid).unwrap());
-        }
         // A prototype object -> the layout row of the constructor whose
         // `prototype` it is (`ctor_stamps`): a layout key names a class,
         // and objects of two classes can carry the same field list.
@@ -499,31 +477,8 @@ fn main() -> Result<()> {
                 continue;
             }
             let by_proto = od.proto.and_then(|p| row_of_proto.get(&p.id())).copied();
-            let row_chars = |lid: u32| -> Vec<Vec<u16>> {
-                env.likely_class_layouts[&env.layout_ctors[lid as usize]]
-                    .iter()
-                    .map(|&n| names.get(n).chars().to_vec())
-                    .collect()
-            };
-            let lid = match by_proto {
-                Some(lid) => {
-                    // The constructor's row, if the object has exactly it;
-                    // else the one row of its clump (a row extending the
-                    // constructor's: a two-phase or filled object) it has.
-                    if row_chars(lid) != chars {
-                        let base = row_chars(lid);
-                        match row_of.get(&chars) {
-                            Some(&ext) if ext != u32::MAX && chars.starts_with(&base) => ext,
-                            _ => continue,
-                        }
-                    } else {
-                        lid
-                    }
-                }
-                None => match row_of.get(&chars) {
-                    Some(&lid) if lid != u32::MAX => lid,
-                    _ => continue,
-                },
+            let Some(lid) = rows.pick(by_proto, &chars) else {
+                continue;
             };
             let Some(&addr) = walk_out.object_addr.get(&(i as u32)) else {
                 continue;
@@ -798,6 +753,67 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The layout rows the snapshot stamper matches an image object's
+/// string-keyed property names against, as text.
+struct StampRows {
+    /// Per layout id, the row's names; `None` for a row with a private id,
+    /// which is in neither route (D9 applied to the tool): its dump text
+    /// is not a property name, so an object with a public property spelled
+    /// like it must not get the row.
+    chars: Vec<Option<Vec<Vec<u16>>>>,
+    /// Name list -> the one row of 1 to 16 names with it (`u32::MAX`: two
+    /// rows share it, so it names no row by itself: the object's
+    /// constructor decides, or nothing does).
+    row_of: std::collections::HashMap<Vec<Vec<u16>>, u32>,
+}
+
+impl StampRows {
+    fn new<'a>(
+        names: &night_compiler::ids::Names,
+        rows: impl Iterator<Item = &'a Vec<night_compiler::ids::NameId>>,
+    ) -> StampRows {
+        let chars: Vec<Option<Vec<Vec<u16>>>> = rows
+            .map(|fields| {
+                (!fields.iter().any(|&n| names.is_private(n))).then(|| {
+                    fields
+                        .iter()
+                        .map(|&n| names.get(n).chars().to_vec())
+                        .collect()
+                })
+            })
+            .collect();
+        let mut row_of = std::collections::HashMap::new();
+        for (lid, c) in chars.iter().enumerate() {
+            let Some(c) = c.as_ref().filter(|c| !c.is_empty() && c.len() <= 16) else {
+                continue;
+            };
+            row_of
+                .entry(c.clone())
+                .and_modify(|r| *r = u32::MAX)
+                .or_insert(u32::try_from(lid).unwrap());
+        }
+        StampRows { chars, row_of }
+    }
+
+    /// The row for an object with property names `chars` in slot order,
+    /// whose prototype is the `prototype` of row `by_proto`'s constructor:
+    /// that row, if the object has exactly it; else the one row of its
+    /// clump (a row extending the constructor's: a two-phase or filled
+    /// object) it has. Without a constructor, the one row with its names.
+    fn pick(&self, by_proto: Option<u32>, chars: &[Vec<u16>]) -> Option<u32> {
+        let unique = || self.row_of.get(chars).copied().filter(|&l| l != u32::MAX);
+        let Some(lid) = by_proto else {
+            return unique();
+        };
+        let base = self.chars[lid as usize].as_ref()?;
+        if base == chars {
+            Some(lid)
+        } else {
+            unique().filter(|_| chars.starts_with(base))
+        }
+    }
+}
+
 /// Whether snapshot value `vid` is of claimed type `c` (its tag; an
 /// object of a typed-array claim must be a typed array of that kind).
 fn value_conforms(
@@ -827,5 +843,77 @@ fn value_conforms(
                 }
         }
         SourceObject::Script(_) | SourceObject::Scope(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StampRows;
+    use night_compiler::ids::Names;
+
+    fn chars(names: &[&str]) -> Vec<Vec<u16>> {
+        names.iter().map(|n| n.encode_utf16().collect()).collect()
+    }
+
+    /// The rows of both tests, P a private id whose dump text is "#7.2":
+    /// 0: [P, a]   1: [a]   2: [a, b]   3: [b]   4: [b]   5: [a, P]
+    fn rows() -> StampRows {
+        let mut names = Names::default();
+        let [a, b] = ["a", "b"].map(|n| names.intern_str(n));
+        let p = names.intern_private(7, 2);
+        assert_eq!(names.lossy(p), "#7.2");
+        let table = [
+            vec![p, a],
+            vec![a],
+            vec![a, b],
+            vec![b],
+            vec![b],
+            vec![a, p],
+        ];
+        StampRows::new(&names, table.iter())
+    }
+
+    /// Named rows are matched as the tool matched them inline: unique by
+    /// name, the constructor's own row, a row extending the constructor's,
+    /// a shared list with and without a constructor, a list that is no
+    /// row, and a constructor whose row the object does not extend.
+    #[test]
+    fn named_rows_are_matched_as_before() {
+        let rows = rows();
+        let got = [
+            rows.pick(None, &chars(&["a", "b"])),
+            rows.pick(Some(1), &chars(&["a"])),
+            rows.pick(Some(1), &chars(&["a", "b"])),
+            rows.pick(Some(4), &chars(&["b"])),
+            rows.pick(None, &chars(&["b"])),
+            rows.pick(None, &chars(&["c"])),
+            rows.pick(Some(3), &chars(&["a", "b"])),
+        ];
+        let want = [Some(2), Some(1), Some(2), Some(4), None, None, None];
+        assert_eq!(got, want);
+    }
+
+    /// A row with a private id is in neither stamping route, for an object
+    /// whose public property names spell its dump text: not by name, not
+    /// as its constructor's own row, and not as an extension of a named
+    /// constructor's row. And a constructor whose row has a private id
+    /// stamps nothing, as a constructor whose row the object does not
+    /// extend.
+    #[test]
+    fn private_rows_are_never_stamped() {
+        let rows = rows();
+        let got = [
+            // By name alone: [P, a] and [a, P].
+            rows.pick(None, &chars(&["#7.2", "a"])),
+            rows.pick(None, &chars(&["a", "#7.2"])),
+            // As the constructor's own row.
+            rows.pick(Some(0), &chars(&["#7.2", "a"])),
+            // As an extension of the named constructor row [a].
+            rows.pick(Some(1), &chars(&["a", "#7.2"])),
+            // A private constructor row, an object with a named row's list.
+            rows.pick(Some(0), &chars(&["a"])),
+            rows.pick(Some(5), &chars(&["a", "b"])),
+        ];
+        assert_eq!(got, [None; 6]);
     }
 }

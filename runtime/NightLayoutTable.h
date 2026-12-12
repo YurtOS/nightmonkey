@@ -15,6 +15,7 @@
 #include <string.h>  // memcpy, memmove
 
 #include <algorithm>  // std::equal, std::lexicographical_compare, std::sort
+#include <vector>
 
 #include "runtime/NightEnv.h"           // NightEnvDesc, NightEnvDescHeaderWords
 #include "runtime/NightRegistration.h"  // NightAotAbiVersion
@@ -74,6 +75,47 @@ inline bool NightRangesOverlap(NightRange a, NightRange b) {
 inline bool LayoutRowIsPrefix(const uint32_t* a, size_t an, const uint32_t* b,
                               size_t bn) {
   return an <= bn && std::equal(a, a + an, b);
+}
+
+// A row entry with this bit is opaque: its slot holds a property keyed by
+// some private name (occupancy, never identity). The low bits number the
+// private names of one table; any other entry is an atom id
+// (`LAYOUT_OPAQUE`, compiler/src/wasm/mod.rs).
+constexpr uint32_t kLayoutOpaque = 0x8000'0000;
+inline bool LayoutEntryIsOpaque(uint32_t entry) {
+  return (entry & kLayoutOpaque) != 0;
+}
+
+// Whether none of a row's first n entries is opaque.
+inline bool LayoutRowPrefixIsNamed(const uint32_t* row, size_t n) {
+  return std::none_of(row, row + n, LayoutEntryIsOpaque);
+}
+
+// The installed row a named prefill of `n` fields fills, for an allocation
+// whose stamp word is `stampWord`: the row of the word's early key, when it
+// has at least `n` entries and none of its first `n` is opaque (a named
+// prefill stops before the first opaque entry; entries past `n` are not
+// looked at). Null: not prefilled.
+inline const std::vector<uint32_t>* NightPrefillRow(
+    const std::vector<std::vector<uint32_t>>& rows, uint32_t stampWord,
+    uint32_t n) {
+  uint32_t half = stampWord >> 16;
+  uint32_t k = (half & 0x8000) ? (half >> 2) & 0xfff : 0;
+  if (k == 0 || k - 1 >= rows.size() || rows[k - 1].size() < n ||
+      !LayoutRowPrefixIsNamed(rows[k - 1].data(), n)) {
+    return nullptr;
+  }
+  return &rows[k - 1];
+}
+
+// Whether the stamp helpers may publish installed row `layoutId`: never a
+// row with an opaque entry, whatever the object's word (PR 1a; D9 admits a
+// word constructing with the row's own key). An id with no installed row
+// is not this function's to refuse.
+inline bool NightRowStampAllowed(
+    const std::vector<std::vector<uint32_t>>& rows, uint32_t layoutId) {
+  return layoutId >= rows.size() ||
+         LayoutRowPrefixIsNamed(rows[layoutId].data(), rows[layoutId].size());
 }
 
 // The atom table: `u32 count`, then `count` x (`u32 char_len`, `char_len` x
@@ -251,15 +293,19 @@ class NightLayoutBlock {
 };
 
 // The wire (compiler/src/wasm/mod.rs, serialize_layout_table): `u32 flags,
-// u32 rowCount`, then per row `u32 nfields`, `nfields` x `u32 atomId`,
-// `u32 bound`, `nfields` x `u32 claim`. The checks, in this order, each with
+// u32 rowCount`, then per row `u32 nfields`, `nfields` x `u32 entry`,
+// `u32 bound`, `nfields` x `u32 claim`. An entry is an atom id or
+// `kLayoutOpaque | k`. The checks, in this order, each with
 // its own reason; every count is checked before arithmetic that uses it:
 //   1. an 8-byte header;
 //   2. rowCount < LayoutKey::LIMIT (0x7FFF), before anything is sized by it;
 //   3. per row, in wire order: the nfields word is present; nfields <= 16
 //      (before the row's extent 4 * (2 * nfields + 1) is formed, which wraps
 //      on wasm32 for large nfields); the rest of the row is present; every
-//      atom id < atomCount;
+//      entry, in order, is an atom id < atomCount, or opaque with: k at
+//      most the number of distinct k before it in the table (dense, in
+//      first-use order: no gap, no count word needed), no equal entry
+//      earlier in its row, and claim word 0;
 //   4. no bytes remain;
 //   5. 8 * rowCount == cells.len (one [bound, own bound] cell per row);
 //   6. cells.base is 8-aligned;
@@ -319,6 +365,7 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
   }
 
   uint32_t pos = 8;
+  uint32_t opaqueSeen = 0;  // distinct k so far; at most 16 * rowCount
   for (uint32_t i = 0; i < rowCount; i++) {
     uint32_t remaining = layout.len - pos;
     if (remaining < 4) {
@@ -333,8 +380,25 @@ const char* NightParseLayoutTable(NightRange layout, NightRange cells,
       return "partial row";
     }
     for (uint32_t j = 0; j < nfields; j++) {
-      if (word(pos + 4 + 4 * j) >= atomCount) {
-        return "atom id out of range";
+      uint32_t entry = word(pos + 4 + 4 * j);
+      if (!LayoutEntryIsOpaque(entry)) {
+        if (entry >= atomCount) {
+          return "atom id out of range";
+        }
+        continue;
+      }
+      uint32_t k = entry & ~kLayoutOpaque;
+      if (k > opaqueSeen) {
+        return "opaque index out of order";
+      }
+      opaqueSeen += k == opaqueSeen;
+      for (uint32_t e = 0; e < j; e++) {
+        if (word(pos + 4 + 4 * e) == entry) {
+          return "opaque entry twice in a row";
+        }
+      }
+      if (word(pos + 4 * (nfields + 2 + j)) != 0) {
+        return "opaque entry has a claim";
       }
     }
     index.p[i] = pos;

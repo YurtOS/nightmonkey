@@ -125,7 +125,7 @@ impl<'s, 'a> Run<'s, 'a> {
     pub(super) fn ctor_layout(
         &mut self,
         key: u32,
-    ) -> Option<std::rc::Rc<Vec<(mir::entity::AtomId, MType)>>> {
+    ) -> Option<std::rc::Rc<Vec<(Option<mir::entity::AtomId>, MType)>>> {
         if let Some(l) = self.ctor_layouts.get(&key) {
             return l.clone();
         }
@@ -134,10 +134,12 @@ impl<'s, 'a> Run<'s, 'a> {
         l
     }
 
+    /// A private id gives `(None, VAL_TOP)`, an opaque slot: its text is
+    /// never interned as an atom.
     pub(super) fn make_ctor_layout(
         &mut self,
         key: u32,
-    ) -> Option<Vec<(mir::entity::AtomId, MType)>> {
+    ) -> Option<Vec<(Option<mir::entity::AtomId>, MType)>> {
         let ctx = self.s.ctx;
         // A constructor's row, or, for a construct through a shared
         // wrapper (`Class.create`'s), the site's or its init delegate's.
@@ -151,11 +153,14 @@ impl<'s, 'a> Run<'s, 'a> {
         let claims = ctx
             .layout_field_types_in
             .get(&crate::ids::LayoutKey::new(key).stamp());
-        let out: Vec<(mir::entity::AtomId, MType)> = si
+        let out: Vec<(Option<mir::entity::AtomId>, MType)> = si
             .fields
             .iter()
             .map(|&n| {
-                let a = self.mm.intern_atom(names.get(n).chars());
+                if names.is_private(n) {
+                    return (None, MType::VAL_TOP);
+                }
+                let a = Some(self.mm.intern_atom(names.get(n).chars()));
                 let claim = match claims.and_then(|m| m.get(&n)).filter(|c| !c.is_none()) {
                     Some(&c) => MType::val(claim_tags(c)),
                     None => MType::VAL_TOP,
@@ -170,18 +175,7 @@ impl<'s, 'a> Run<'s, 'a> {
             .entry(crate::ids::LayoutKey::new(key))
             .or_default();
         l.closed |= closed;
-        if l.fields.len() > out.len() {
-            return None;
-        }
-        l.fields.resize(out.len(), None);
-        for (i, &(a, claim)) in out.iter().enumerate() {
-            match &l.fields[i] {
-                None => l.fields[i] = Some(mir::module::FieldDef { name: a, claim }),
-                Some(f) if f.name == a && f.claim == claim => {}
-                Some(_) => return None,
-            }
-        }
-        Some(out)
+        describe_row(l, &out).then_some(out)
     }
 
     /// The layout a constructor `k`'s `this` is under construction for,
@@ -216,7 +210,7 @@ impl<'s, 'a> Run<'s, 'a> {
         let Some(fields) = self.ctor_layout(key) else {
             return false;
         };
-        let Some(i) = fields.iter().position(|&(f, _)| f == a) else {
+        let Some(i) = fields.iter().position(|&(f, _)| f == Some(a)) else {
             return false;
         };
         if !n.contains(u32::try_from(i).unwrap()) {
@@ -262,7 +256,7 @@ impl<'s, 'a> Run<'s, 'a> {
         let Some(fields) = self.ctor_layout(key) else {
             return false;
         };
-        let Some(i) = fields.iter().position(|&(f, _)| f == a) else {
+        let Some(i) = fields.iter().position(|&(f, _)| f == Some(a)) else {
             return false;
         };
         let iu = u32::try_from(i).unwrap();
@@ -482,9 +476,11 @@ impl<'s, 'a> Run<'s, 'a> {
             if i >= fields.len() || usize::from(j) >= args.len() {
                 break;
             }
+            // A named prefill stops at an opaque position.
+            let Some(f) = fields[i].0 else { break };
             let named = ks.gcthings.get(gc as usize).is_some_and(|&g| {
                 !g.is_other()
-                    && matches!(ctx.source.object(g), crate::source::SourceObject::String(s) if s.chars() == self.mm.atoms[fields[i].0].chars())
+                    && matches!(ctx.source.object(g), crate::source::SourceObject::String(s) if s.chars() == self.mm.atoms[f].chars())
             });
             if !named {
                 break;
@@ -523,5 +519,73 @@ impl<'s, 'a> Run<'s, 'a> {
             })
             .collect();
         Some((key, t, xs, c))
+    }
+}
+
+/// Write a constructor's row into the module's layout `l`: `false` where
+/// `l` already describes more slots than the row has, or one of them
+/// otherwise.
+fn describe_row(l: &mut mir::module::Layout, row: &[(Option<mir::entity::AtomId>, MType)]) -> bool {
+    if l.fields.len() > row.len() {
+        return false;
+    }
+    l.fields.resize(row.len(), None);
+    row.iter().enumerate().all(|(i, &(a, claim))| match a {
+        Some(name) => l.define_field(i, mir::module::FieldDef { name, claim }),
+        None => l.define_opaque(i),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mir::module::{FieldDef, Layout};
+    use mir::types::FieldSet;
+
+    /// A constructor's row goes into the module's layout through the
+    /// layout's own rule: an opaque position and a named one never agree,
+    /// in either order.
+    #[test]
+    fn describe_row_opaque_slots() {
+        let a = mir::entity::AtomId::from_u32(0);
+        let named = |slot: usize| {
+            let mut fields = vec![None; slot + 1];
+            fields[slot] = Some(FieldDef {
+                name: a,
+                claim: MType::VAL_TOP,
+            });
+            Layout {
+                fields,
+                ..Default::default()
+            }
+        };
+        let opaque = |slot: u32| Layout {
+            fields: vec![None; slot as usize + 1],
+            opaque: FieldSet(1 << slot),
+            ..Default::default()
+        };
+        let priv_a = [(None, MType::VAL_TOP), (Some(a), MType::VAL_TOP)];
+        let only_a = [(Some(a), MType::VAL_TOP)];
+        let mut failures = vec![];
+        let mut l = Layout::default();
+        if !describe_row(&mut l, &priv_a) || !l.is_opaque(0) || l.fields[0].is_some() {
+            failures.push(format!("the row [priv, a] on an empty layout: {l:?}"));
+        }
+        if l.fields.get(1).and_then(|f| f.as_ref()).map(|f| f.name) != Some(a) || l.is_opaque(1) {
+            failures.push(format!("the named field of [priv, a]: {l:?}"));
+        }
+        if !describe_row(&mut l, &priv_a) {
+            failures.push("the same row again is refused".to_string());
+        }
+        if describe_row(&mut opaque(0), &only_a) {
+            failures.push("a named field accepted on an opaque slot".to_string());
+        }
+        if describe_row(&mut named(0), &priv_a) {
+            failures.push("opaque accepted on a slot a typed site named".to_string());
+        }
+        if describe_row(&mut named(2), &priv_a) {
+            failures.push("a layout describing more slots than the row accepted".to_string());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

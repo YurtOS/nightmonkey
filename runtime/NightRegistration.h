@@ -28,9 +28,9 @@
 namespace js {
 namespace night {
 
-// Bump on any change to the registration block, the layout descriptor, or
-// the NIGHT_ENV_REGIONS wire.
-static constexpr uint32_t NightAotAbiVersion = 13;
+// Bump on any change to the registration block, the layout descriptor, the
+// NIGHT_ENV_REGIONS wire, or what a layout-table entry may be.
+static constexpr uint32_t NightAotAbiVersion = 14;
 
 // Every field-offset / size / flag-bit constant the external reader
 // dereferences. Order is the wire order of `NightLayoutDescriptor::fields`;

@@ -1135,7 +1135,7 @@ struct Run<'s, 'a> {
     boxed_as: BTreeMap<mir::Value, mir::Value>,
     /// Each constructed layout's fields and claims, registered in the
     /// module (`ctor_layout`); `None` where the table cannot hold them.
-    ctor_layouts: BTreeMap<u32, Option<std::rc::Rc<Vec<(mir::entity::AtomId, MType)>>>>,
+    ctor_layouts: BTreeMap<u32, Option<std::rc::Rc<Vec<(Option<mir::entity::AtomId>, MType)>>>>,
     /// The state `this` (a `Ctor`) is in at every return seen so far
     /// (`Callee::this_out`): `None` before the first, `Some(None)` once
     /// two disagree or one is anything else.

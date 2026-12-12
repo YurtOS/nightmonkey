@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::ids::{EnvSlot, JsString, LayoutKey, RegionRoot, ScriptId};
 use crate::mir::entity::{AtomId, BindingId, EntityVec, FuseId, NativeId, RegionId, SnapObj};
 use crate::mir::func::Func;
-use crate::mir::types::{KeyRange, ObjKind, Type};
+use crate::mir::types::{FieldSet, KeyRange, ObjKind, Type};
 use crate::opsem::TaKind;
 
 /// One predicted field of a layout: its name and the type its `TYPES`
@@ -19,10 +19,15 @@ pub struct FieldDef {
 }
 
 /// A predicted instance layout. Field `i` is fixed slot `i`; a `None`
-/// is a slot the module does not describe (`hole` in the text format).
+/// is a slot the module does not describe (`hole` in the text format),
+/// or, with bit `i` of `opaque`, an opaque one (`priv`).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Layout {
     pub fields: Vec<Option<FieldDef>>,
+    /// The opaque positions: slot `i` holds a property keyed by some
+    /// private name. Occupancy, never identity: such a slot has no
+    /// `FieldDef`, so no by-name op can reach it.
+    pub opaque: FieldSet,
     /// Typed fields with no slot prediction (`named` in the text format):
     /// a `TYPES` claim by name, whose accesses find the slot by IC.
     pub named: Vec<FieldDef>,
@@ -35,6 +40,48 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Describe slot `slot` as the named field `def`. `false` (no slot's
+    /// description changes; `fields` may grow by holes up to `slot`) where
+    /// the slot is opaque or holds another definition. With
+    /// `define_opaque`, the one rule for what two descriptions of a slot
+    /// agree on: named with named iff equal, opaque with opaque, never
+    /// named with opaque.
+    pub fn define_field(&mut self, slot: usize, def: FieldDef) -> bool {
+        if self.fields.len() <= slot {
+            self.fields.resize(slot + 1, None);
+        }
+        if self.is_opaque(slot) {
+            return false;
+        }
+        match &self.fields[slot] {
+            None => self.fields[slot] = Some(def),
+            Some(f) => return *f == def,
+        }
+        true
+    }
+
+    /// Describe slot `slot` as opaque. `false` (no slot's description
+    /// changes) where it holds a named field, or is past the entries a
+    /// constructor's row can have (`LAY_CAP`): only such a row has a
+    /// private name.
+    pub fn define_opaque(&mut self, slot: usize) -> bool {
+        if slot >= crate::constants::LAY_CAP {
+            return false;
+        }
+        if self.fields.len() <= slot {
+            self.fields.resize(slot + 1, None);
+        }
+        if self.fields[slot].is_some() {
+            return false;
+        }
+        self.opaque = self.opaque.with(slot as u32);
+        true
+    }
+
+    pub fn is_opaque(&self, slot: usize) -> bool {
+        u32::try_from(slot).is_ok_and(|i| self.opaque.contains(i))
+    }
+
     pub fn named_field(&self, name: AtomId) -> Option<&FieldDef> {
         self.named.iter().find(|f| f.name == name)
     }
@@ -209,5 +256,70 @@ mod tests {
         assert!(!Region::Unknown.overlaps(&Region::FrameSlots));
         assert!(Region::FrameSlots.overlaps(&Region::FrameSlots));
         assert!(!Region::FrameSlots.overlaps(&Region::FrameEnv));
+    }
+
+    /// What two descriptions of one slot agree on: named with named iff
+    /// equal, opaque with opaque, never named with opaque; a hole takes
+    /// either.
+    #[test]
+    fn layout_slot_rule() {
+        let def = |a: u32, claim: Type| FieldDef {
+            name: AtomId::from_u32(a),
+            claim,
+        };
+        let x = || def(0, Type::VAL_TOP);
+        let mut failures = vec![];
+        let mut check = |ok: bool, what: &str| {
+            if !ok {
+                failures.push(what.to_string());
+            }
+        };
+        let mut l = Layout::default();
+        check(l.define_opaque(1), "opaque refused on an undescribed slot");
+        check(
+            l.fields == vec![None, None],
+            "an opaque slot has a FieldDef, or no slot",
+        );
+        check(
+            l.is_opaque(1) && !l.is_opaque(0),
+            "the opaque bit is not exactly slot 1's",
+        );
+        check(l.define_opaque(1), "opaque refused on an opaque slot");
+        check(
+            !l.define_field(1, x()),
+            "a named field accepted on an opaque slot",
+        );
+        check(
+            l.fields[1].is_none() && l.is_opaque(1),
+            "the refused field changed the slot",
+        );
+        check(l.define_field(0, x()), "a named field refused on a hole");
+        check(l.define_field(0, x()), "the same named field refused");
+        check(
+            !l.define_field(0, def(1, Type::VAL_TOP)),
+            "another name accepted",
+        );
+        check(
+            !l.define_field(0, def(0, Type::OBJ_TOP)),
+            "another claim accepted",
+        );
+        check(!l.define_opaque(0), "opaque accepted on a named slot");
+        check(
+            l.fields[0] == Some(x()) && !l.is_opaque(0),
+            "the refused opaque changed the slot",
+        );
+        check(l.define_field(3, x()), "a named field refused past the end");
+        check(
+            l.fields.len() == 4 && l.fields[2].is_none() && !l.is_opaque(2),
+            "slot 2 is not a hole",
+        );
+        // A constructor's row has at most LAY_CAP (16) entries.
+        check(l.define_opaque(15), "opaque refused at slot 15");
+        check(!l.define_opaque(16), "opaque accepted at slot 16");
+        check(
+            l.fields.len() == 16 && !l.is_opaque(16) && !l.is_opaque(40),
+            "the refused slot 16 exists, or a slot past 15 reads as opaque",
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

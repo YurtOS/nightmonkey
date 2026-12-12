@@ -1250,6 +1250,7 @@ mod tests {
                         )),
                     }),
                 ],
+                opaque: FieldSet::EMPTY,
                 named: vec![],
                 elements: None,
                 closed: false,
