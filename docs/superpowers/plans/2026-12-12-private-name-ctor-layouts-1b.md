@@ -4,10 +4,10 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-1b` (branch `pr-1b`).
 
-Revision 4 (2026-12-12): after plan review round 2 (Claude, Codex, Astra: changes required
-at revision 3, `cc5c201`). Each finding was checked against `3681f78`, and what a finding
-named that can run was run on the prototype; see "Plan review round 2". Revision 3
-answered round 1 ("Plan review round 1").
+Revision 5 (2026-12-12): after plan review round 3 (Claude: approved with nits; Codex and
+Astra: changes required, medium and low findings only, at revision 4, `71fafb7`). Each
+finding was checked against `3681f78`, and what a finding named that can run was run on
+prototype v5; see "Plan review round 3". Revisions 3 and 4 answered rounds 1 and 2.
 
 **Goal:** A base-class constructor whose leading field definitions include private fields
 with number-literal initializers (the shape the engine inlines into the constructor) gets a
@@ -87,6 +87,25 @@ revision 4 those of round 2.
   - night tests on prototype v3: 148 passed, 0 failed in each of the four tiers (and
     again on v5 in revision 4);
   - a second timing set that re-measures the per-define cost (Measurement).
+- **Measured in revision 5** (evidence under `/home/user/nm-logs/1b-plan/r5/`, fixtures in
+  its `fx/`; every control's log ends with the script's own exit status):
+  - the gate script's fifth version (`nochange-1b-r5.sh`: coverage inputs checked before
+    the corpus, program output compared verbatim and apart from the MIR text, the address
+    mask on MIR instruction lines only): status 0 in both modes over the 148-program
+    manifest and on the protected programs, and each of fourteen controls with its
+    status recorded (Verification 6);
+  - **the benchmark manifest**: the engine release's seven `v8-v5/check-*.js` programs,
+    base against prototype, in the in-process lane (six programs, both modes) and in the
+    snapshot-tool lane (seven): facts equal (Verification 7);
+  - **`construct_site_keys` has a contributor in the snapshot-tool lane** (a
+    `Class.create` fixture, and `check-raytrace.js` itself); `class_layout_typed_masks`
+    has none in any dump of this revision, and by reading cannot have one at `3681f78`
+    (Verification 6);
+  - **a class constructor is never inlined at a `new` site** at `3681f78`, so the
+    spec's "inlined" variant of the fallback fixture cannot exist (Task 3 Step 6);
+  - the pref pinned in every pref-on fixture, and the N5 directive in its robust form
+    on the file that will land: red on prototype v4, green on v5 (Task 4 Step 3);
+  - mutants R5, N5 and D6m again, against the reworked files.
 - **Measured in revision 4** (evidence under `/home/user/nm-logs/1b-plan/r4/`, fixtures in
   its `fx/`; timing under `/home/user/nm-logs/1b-step0/r4/`):
   - `private-semantics.js` (spec section 8's language-level list) and
@@ -245,6 +264,14 @@ questions for 1b's plan"), and the measurement of decision b.
   Night tests that are red are committed with the task that turns them green, in the red
   commit, and the task records the failing run (`scripts/run-night-tests.sh` output for that
   file) before the fix.
+- **Every night test of this PR that relies on the pref being on pins it** (review round
+  3, Claude L2; the spec's section 8 says "`setpref=...=true` unless stated"): its first
+  line is `// |night-test| setpref=experimental.inline_simple_field_initializers=true`.
+  The one pref-off file pins `false`. Without the pin a results-only file would go on
+  passing, on the initializer-function path, if the engine's default flipped. **Measured:**
+  the five written files with the pin are green in the four tiers on the prototype, and
+  the expected diff of `private-facts-mixed.js` is byte-equal to the unpinned one (33
+  lines: a comment line moves no site number).
 - **Every commit passes** `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 - **Mutants are run at execution and reported per sample** (the tests that failed and the
@@ -305,7 +332,8 @@ questions for 1b's plan"), and the measurement of decision b.
 | Which bytecode is "a private define on `this`" | `Scanner::init_hidden_elem` (`scan.rs`) | it records the event and the `private_inits` site together; nobody else looks at the op |
 | Whether a `this` event is admitted (dedup and caps) | `record_this_event` (through the pure `admit_this_event`) | the op handlers call it; `primary_events` stays the reader's count |
 | Which private defines enter a constructor's row | `CtorRowExpander::expand_ctor_row` (`emit.rs`) | the three constructor-row call sites call it; `collect` and `emit_ctor_publish` drop `WritePrivate` |
-| "A generic private define advanced the predicted state" | `ctor_note_private_add` (`build/ctors.rs`) | `op_objects.rs` calls it after the define; nothing else touches the hint for a private |
+| "A generic private define advanced the predicted state" | `ctor_note_private_add` (`build/ctors.rs`) | `op_objects.rs` calls it after the define; nothing else advances the hint for a private |
+| "A complete hint ends where its object is published" (the state the note creates: every field of the row on a `this` that is not yet published) | `publish_this` (`build/ctors.rs:34-58`; Task 4 Step 3) | its seven callers get it with the stamp; `ctor_reguard` and the return stamp only read the hint |
 | Which stamps a row with a private id may take, compiler | `stamp::own_key_only` (`mir/stamp.rs`), stored once as `StampCtorIn.own_key_only` in `layout_env` (`wasm/mod.rs:1343`, the one literal) | MIR's first stamp: `ctor_stamp` picks the exact arm. Restamps, both tiers: `restamp_args` returns none (MIR `build/ctors.rs:110`; baseline `codegen.rs:240-244` and `codegen/stamps.rs:82`, all through `typed_restamp_args`). **The baseline first stamp is not the compiler's**: `codegen.rs:230-236` passes the id to the runtime helper, and the runtime row below decides |
 | The same, runtime (every helper stamp: the baseline tier's first stamp and restamps, MIR's slow paths) | `NightRowStampAllowed(rows, layoutId, word)` (`NightLayoutTable.h`) | both helpers ask it once, after the word's own gates and before anything is written |
 | Which add a private key may be at an opaque slot | `NightAddPropCheck` (D6) | the engine hook's one callee |
@@ -333,9 +361,11 @@ questions for 1b's plan"), and the measurement of decision b.
 | `tests/jit-test/night/private-readers.js`, `private-readers-own-add.js`, `private-readers-own-table.js`, `private-no-prefill.js` (new) | 7 | test |
 | `tests/jit-test/night/private-facts-mixed.js`, `private-facts-prefoff.js` (new; gate fixtures) | 3 | test |
 
-Seventeen new night-test files. **Not committed:** the gate script, the expected-diff tool
-and the expected diffs (they need a base build, which no lane of the repository has); they
-are evidence, attached to the PR (Verification 6 and 7).
+Seventeen new night-test files. **Not committed:** the two gate scripts (in-process and
+snapshot-tool lane), the expected-diff tool, the expected diffs, the `shared-ctor.js`
+fixture of the tool lane and the timing harness (they need a base build, which no lane of
+the repository has); they are evidence, attached to the PR (Verification 6 and 7,
+Measurement). The timing harness as evidence is spec delta 24 and open choice 12.
 
 ## Task 0: rebuild from the branch, and what is left to measure
 
@@ -940,6 +970,7 @@ choice 3.
       with the private in the prefix:
 
 ```js
+// |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| mir-has=ctor.publish
 // |night-test| mir-lacks=restamp
 // |night-test| mir-lacks=ctor.stamp
@@ -962,6 +993,7 @@ assertEq(s, 300 * 6);
       delegate restamp cannot satisfy or hide the assertion (review round 1, Codex M4):
 
 ```js
+// |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| mir-has=ctor.publish
 // |night-test| mir-lacks=ctor.stamp
 class CL { x = 1; #last = 2; get last() { return this.#last; } }
@@ -1031,26 +1063,62 @@ assertEq(s, 900);
       `tests/jit-test/night/private-fallback.js`, `lane-marker=required`:
       `class C { #p = 5; constructor() { helper.call(this); this.a = 1 } }` in four
       variants: `helper` resolved, and a callee the analysis cannot see
-      (`Function("this.z = 1;")`), each as a constructor that can be inlined at its `new`
-      site and as one kept standalone by a `try`/`catch` in its body (the eligibility
-      rule the spec cites). The word is read at the top of the constructor body, right
-      after the inlined private define. **Measured** (`r4/`): results equal the
+      (`Function("this.z = 1;")`), each with a plain body and with a `try`/`catch` in
+      the body; the `new` sites are in functions that the MIR tier compiles (revision 4
+      had them in the global script, which stays in the baseline tier: `--viz` shows
+      `baseline [mir: global script]`). The word is read at the top of the constructor
+      body, right after the private define.
+
+      **The spec's "inlined at its `new` site" variant does not exist** (review round 3,
+      Codex; spec delta 23). The spec wants each variant "with both a standalone-compiled
+      constructor and one inlined at its `new` site", because the two enter with the
+      hint set up differently. At `3681f78` a class constructor is never inlined: the
+      inline candidate filter drops it for a construct and for a call
+      (`build/calls/inline.rs:484-485`), `inline_eligible` requires
+      `!script.is_class_ctor` (`mir/mod.rs:37`), and `direct_ok` excludes it
+      (`mir/build.rs:294`). A class with a private field is always a class constructor.
+      **Checked with the frame notes of `--viz`** (the evidence of inline provenance the
+      spec names; `r5/fx/private-fallback.viz`, `inl.viz`): the four functions holding
+      the `new` sites are in tier `mir`, each `new` is a generic `construct` op, and no
+      instruction of a caller carries the constructor's script id; the same for a
+      top-level class, `var B = class`, a class nested in a function and a class passed
+      as a parameter (`r5/fx/inl.js`). So every variant enters through the standalone
+      hint (`build/guards.rs:169-186`), the `Ty::Ctor` entry of an inlining `new` is not
+      reachable for these classes, and the `try`/`catch` variants only vary the body.
+      Whether to keep them is the user's (open choice 11).
+
+      **Measured** (`r4/`, and again in `r5/` with the reworked file): results equal the
       interpreter's in the four tiers on both builds; the facts show the four sites in
       `apply_sites`, the unresolved pair with `apply_target_sets ... = []` and no
       `apply_targets` or `apply_targets_in` line, rows `[a]` (unresolved) and `[z, a]`
       (resolved) with no private, and four `private_inits` lines as the only difference
-      from the base; the words are `80110000` and `800d0000` for the resolved pair
-      (constructing, SLOTS clear, field bit 0 clear) in every pipeline, and for the
-      unresolved pair `80090000`/`80050000` in the baseline and stress pipelines but
-      **already stamped** (`00010002`, `00010001`: an id, SLOTS clear) in the default MIR
-      pipeline, at the base too. So the test asserts SLOTS clear always and the field bit
-      clear where the word is constructing; the spec's "asserts the constructing sentinel
-      first" does not hold for the unresolved variants (spec delta 20). The facts
+      from the base. **The words at the probe, by pipeline** (`r5/fx/fallback-words.js`,
+      the fixture with a print; prototype v5, and the base in brackets where it differs):
+
+      | Variant | default MIR pipeline | `--pipeline baseline` | `--pipeline mir --mir-stress 3` |
+      |---|---|---|---|
+      | resolved, plain | `80110000` (base `80100000`) | the same | the same |
+      | resolved, `try`/`catch` | `800d0000` (base `800c0000`) | the same | the same |
+      | unresolved, plain | **`00010002`** (base `00000002`) | `80090000` (base `80080000`) | `80090000` (base `80080000`) |
+      | unresolved, `try`/`catch` | **`00010001`** (base `00000001`) | `80050000` (base `80040000`) | `80050000` (base `80040000`) |
+
+      So the resolved pair is constructing with SLOTS and field bit 0 clear in every
+      pipeline, and the unresolved pair is constructing in the baseline and stress
+      pipelines but **already published** in the default MIR pipeline (an id, SLOTS
+      clear; at the base too, there without TYPES). The spec's "asserts the constructing
+      sentinel first" therefore cannot hold for the unresolved variants. **The oracle
+      the file uses instead, stated exactly** (review round 3, Codex; spec delta 20):
+      SLOTS is clear, always; where the word is constructing, field bit 0 is clear; where
+      it is not constructing, the variant must be an unresolved one and the word must
+      carry a nonzero id (the published state that justifies skipping the field-bit
+      check). A resolved variant that is not constructing fails. What the file does not
+      pin: the exact words of the table, and which pipeline it runs under (a test cannot
+      tell, follow-up 11); the table is the record of the observed states. The facts
       statements are checked with the gate tools, not in the night test (a night test
-      cannot read facts). Whether the two plain variants are in fact inlined at their
-      `new` sites was not established: the plain dump carries no inline provenance. It is
-      green at the base and at every commit; its killers are mutants R5 and D6m
-      (measured, below and Task 5).
+      cannot read facts). It is green at the base and at every commit; its killers are
+      mutants R5 and D6m (**measured again on the reworked file**: R5 fails it in the
+      strict AOT tier, D6m in the AOT and baseline tiers; `r5/mutant-R5-night-aot.log`,
+      `mutant-D6m-night-*.log`; below and Task 5).
 
       `nightmonkey/src/main.rs`, test `rows_of_private_field_classes_are_never_stamped`
       (the spec's unit test of the snapshot tool's stamping routine, `:1068-1075`): a
@@ -1104,6 +1172,7 @@ layout" is `private-ctor-hint.js` below plus Task 6's census.
 - [ ] **Step 1: red.** `tests/jit-test/night/private-ctor-hint.js`:
 
 ```js
+// |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| mir-has=L0, 2 types
 // |night-test| mir-has=publish_layout
 class T { a = 0; #t = 1; b = 2; get t() { return this.#t; } }
@@ -1124,6 +1193,7 @@ assertEq(s, 900);
       **not** the row's next entry must not advance the hint.
 
 ```js
+// |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| mir-has=L0, 0 types
 // |night-test| mir-lacks=L0, 1 types
 // |night-test| mir-has=ctor.stamp
@@ -1171,8 +1241,10 @@ pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
         // row's entry `i` is that id and the module's layout has it opaque.
         // The layout exists: every producer of a constructor hint checked
         // `ctor_layout(key)` before setting it (`build/guards.rs:181-186`).
+        // A pure read of the cache: `ctor_layout` would fill it, a side
+        // effect a debug build alone would have.
         debug_assert!(
-            self.ctor_layout(key).is_some()
+            self.ctor_layouts.get(&key).is_some_and(Option::is_some)
                 && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
         );
         self.ctor_hint.insert(recv.v, (key, n.with(i), t));
@@ -1194,7 +1266,7 @@ delta 17.
       v4 found by the census of review round 2).** The note creates a state the base
       never has: a hint with **every** field of the row on a `this` that is not yet
       published (at the base the last field is an `init_field`, which publishes at
-      once, `ctor_set`). Before a call on `this`, `publish_this` (`build/ctors.rs:33-65`)
+      once, `ctor_set`). Before a call on `this`, `publish_this` (`build/ctors.rs:34-58`)
       emits `ctor.publish`, which at run time stamps such an object; the call's receiver
       is then guarded back to "under construction with all fields" (`ctor_reguard`,
       `build/op_calls.rs:101`), which a published object never is. **Measured on
@@ -1236,10 +1308,25 @@ delta 17.
       `ctor.publish` to `publish_layout`, which Tasks 2 and 3 test. Not taken; say so
       if the head's numbers for the L shape argue for it.
 
-      **The test:** add `// |night-test| mir-lacks=L0, 2 types` to `private-rows-facts.js`
-      in this task's red commit. It passes there (predicted: before the note the guard reads
-      `L0, 1 types`): a control. After Step 2 alone it is red; record that run, then
-      add the fix. **Measured** (as a separate file with the same class,
+      **The test:** add `// |night-test| mir-lacks=L0, 2` to `private-rows-facts.js`
+      in this task's red commit. The directive has no `types` suffix (review round 3,
+      Claude L3): `guard.ctor` prints `L{key}, {n}` and appends ` types` only when the
+      hint has TYPES (`mir/print.rs:597-602`), so the longer text would pass with the
+      defect present if the hint had no TYPES; `L0, 2` matches both forms and nothing
+      else in this one-class dump (`ctor.publish` prints `0, 2, ...` with no `L`; the
+      result type prints `obj{L0 types constructing(2)}`). It passes at the red commit
+      (before the note the guard reads `L0, 1`): a control. After Step 2 alone it is
+      red; record that run, then add the fix. **Measured on the file that will land**
+      (review round 3, Codex; `r5/fx/private-rows-facts.js`, with the pin): on prototype
+      v4 it fails in the strict AOT tier with `the compiled module still contains L0, 2`
+      and nothing else (status 1, `r5/mutant-N5-night-aot.log`), and the dump shows the
+      order in L's constructor, the only function with a `guard.ctor`: `guard.ctor v9
+      L0, 0 types`, `ctor.publish v22 0, 2, ...`, then `guard.ctor v60 L0, 2 types -> ok
+      b15(v31: obj{L0 types constructing(2)})` (`r5/mutant-N5-rows-facts.mir`); on v5 the
+      second guard is gone and a second `ctor.publish` stands in its place
+      (`r5/v5-rows-facts.mir`), green in the four tiers. At the base the file fails on
+      its other three directives and passes this one (the control). **Measured in
+      revision 4** (as a separate file with the same class,
       `r4/fx/private-ctor-hint-call.js`): on prototype v4 the file fails in the strict AOT tier (`the compiled module still contains L0, 2 types`: the dump has `ctor.publish` and then `guard.ctor v60 L0, 2 types`; `r4/v4-new-aot.log`); green on v5 in the four
       tiers. The observable itself, "no exit per construction", is the census of Lpriv
       in Measurement: **0 exits taken on v5** (`census5/Lpriv.p1b.log`), 1 on v4. The
@@ -1263,7 +1350,7 @@ actual word, whose field bit the runtime sets only in D6. Nothing here trusts a 
 | N1 | call site removed from `op_objects.rs` | predicted: `private-ctor-hint.js` (`L0, 2 types`) |
 | N2 | `n.with(i + 1)` | predicted: the same directive, or a builder assertion |
 | N3 | drop `si.fields.get(i) == Some(&name)` (any private define advances) | **measured on the prototype's two-condition form:** alone it survives (the opaque test stands in for it); with the opaque test also gone it is killed by `private-ctor-hint-deleg.js` (`L0, 0 types` becomes `L0, 1 types`, `ctor.stamp` disappears). In the planned one-condition form N3 **is** that joint mutant: required kill, by that file. It survived the first fixture tried (`hint.js`, class F with row `[z, a, b]`): there the hint is not a prefix when the define runs, so `as_prefix` already returns. The fixture must have the define first |
-| N5 | drop the hint removal in `publish_this` | **measured: this is prototype v4.** Killed by `mir-lacks=L0, 2 types` on the L class, and by the census of Lpriv (one exit per construction) |
+| N5 | drop the hint removal in `publish_this` | **measured: this is prototype v4.** Killed by `mir-lacks=L0, 2` in `private-rows-facts.js` (revision 5, the file that will land), and by the census of Lpriv (one exit per construction) |
 | N4 | (the opaque test) | no longer a condition: a `debug_assert!`. Its mutant in a debug build is "assert removed", which no test can see; said here so that it is not counted as covered |
 
 ## Task 5: the runtime's D6 and D9
@@ -1624,16 +1711,42 @@ void stamp_opaque_row_unrepresentable_key() {
       `CLASS_WORD_SHALLOW`).** A reading, not a test; the fixture pins the word, not
       the absence of a reader.
 
-      *Where a TYPES-only claim can arise.* `GuardLayout { keys, types, slots, closed }`
-      tests each requested bit (`lower/inst_construct.rs:159-176`); the call-receiver
-      guard builds it with the two claims passed separately, `Ty::Obj(keys, gt, gs)`
-      (`build/props.rs:876-885`), so a receiver type with `types` and without `slots`
-      exists by design. The type says so: "`SLOTS` ... independent of `types` (a type
-      claim holds by name); an access with a slot prediction needs it, one without reads
-      through an IC" (`mir/types.rs:486-498`). The `this` guard of a constructor always
-      asks for SLOTS (`build/guards.rs:219-221`).
+      *Where a TYPES-only claim can arise* (corrected in revision 5: review round 3,
+      Codex and Astra). Revision 4 named the method-call receiver guard. That guard
+      cannot produce it: `(gt, gs, miss) = if typed_recv { (types, true, exit) } else
+      { (false, false, generic) }` (`build/props.rs:855-858`) gives TYPES with SLOTS or
+      neither. The producer is the named site: `named_site` returns `TypedSite { types:
+      true, slotted: false, .. }` for a typed access by name (`build/props.rs:741-748`;
+      a slotted site sets `slotted: true`, `:788`), and it is reached only for a
+      receiver that is already typed. The typed-site guard copies the two flags into the
+      claim and into the guard unchanged (`guard_layout_or`, `build/guards.rs:278-303`:
+      `types: site.types, slots: site.slotted`), and `GuardLayout { keys, types, slots,
+      closed }` tests exactly the bits asked for (`lower/inst_construct.rs:159-176`). So
+      a MIR value of type "object with TYPES, without SLOTS" has one reachable producer,
+      the typed-by-name site, and the type says it is meant: "`SLOTS` ... independent of
+      `types` (a type claim holds by name); an access with a slot prediction needs it,
+      one without reads through an IC" (`mir/types.rs:486-498`). From there:
+      - the access itself lowers through the inline cache: `field_op` keeps the slot
+        only with the SLOTS claim (`slot.filter(|_| claim.slots)`, `lower/props.rs:277`,
+        in `:249-277`);
+      - a later access at a **slotted** site on the same receiver does not reuse the
+        claim: `proven_recv` takes the existing value only when `slots || !site.slotted`
+        and otherwise emits a fresh `GuardLayout { types: t, slots: site.slotted }`
+        (`build/elems.rs:123-144`);
+      - a slot op is not formed from it: `slot_of` begins `o.layout.filter(|c|
+        c.slots)?` (`mir/ops/signature.rs:268`);
+      - a constructor's `this` is never such a value: `GuardCtor` asks for
+        `CLASS_WORD_SLOTS`, plus `CLASS_WORD_SHALLOW` when typed
+        (`lower/inst_construct.rs:199-212`), and the `this` guard of a constructor always
+        asks for SLOTS (`build/guards.rs:219-221`).
 
-      *Every consumer of the claim, and where a by-slot access requires SLOTS.*
+      Representable and without a reachable producer on these paths: `GuardLayout` with
+      `types` and no `slots` from the method-call receiver guard (its two branches, above).
+
+      *Every consumer of the claim, and where a by-slot access requires SLOTS* (every
+      use of `CLASS_WORD_SHALLOW` under `compiler/src` and of `kWordTypes` under
+      `runtime/` is a guard mask, a keep mask, a writer or a row below; the baseline
+      tier reads neither: review round 3, Claude).
 
       | Consumer | What it does with TYPES alone | Where SLOTS is required for the slot |
       |---|---|---|
@@ -1643,6 +1756,8 @@ void stamp_opaque_row_unrepresentable_key() {
       | `named_site` (`build/props.rs:696-701`) | a typed access by name through the IC | no slot involved |
       | escape analysis (`mir/pea.rs:546`) and `ctor_layout`'s typed flag (`build/ctors.rs:200`) | read the alloc word's TYPES bit to type a virtual or constructing object | their slot accesses are `load_slot`/`store_slot` or `init_field`, under SLOTS or the constructing state |
       | the keep masks passed to helpers (`lower/inst_calls.rs:121`, `lower/props.rs:729`, `lower/inst_construct.rs:208`, `:236`, `mir/stamp.rs:40`, `:166`) | masks of bits to keep in `w0 & keepBits`, not claims | SLOTS is in the mask and survives only if the word has it |
+      | the guard-miss census (`lower/guards.rs:59`) | reads the TYPES bit of the word to classify a miss | no slot read |
+      | the store choke `drop_types` (`lower/stamps.rs:314-349`) | clears the bit on a store that breaks the claim | no slot read; it is the writer that keeps the by-name claim true |
       | runtime: `DefineKeepsTypes`, `DemotedForMir`, the census traces | decide whether a define or store keeps or drops TYPES | no slot read |
 
       So each by-slot read or write in compiled code is conditioned on the SLOTS claim or
@@ -1697,7 +1812,8 @@ return JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs));
       against the control `timing4-variant-gold.log`, six passes each, median of
       bests): Priv 481.0 ns against 407.2, P2 349.6 against 290.6, W3priv 455.9 against
       398.6, so **about 29 to 37 ns per define** (revision 3 wrote "about 28" from a run
-      whose log was not kept). So the four conditions stay as the define's own
+      whose log was not kept). The two runs are unpaired; the base build's drift between
+      them is under 2% (Measurement). So the four conditions stay as the define's own
       predicate, with this comment at the site; the owner table names it. The spec's
       nesting assertion in `AutoVouchedStore` (`:719-721`, a test-build diagnostic) is one
       `MOZ_ASSERT` that the mask is the default when a vouch goes up; add it only if the
@@ -1895,79 +2011,161 @@ passed totals, not exit codes alone.
      release has no jstests sources; fetching them is a download the coordinator has to
      approve (Task 0). Until then this line is open and the PR says so.
 6. **Strict no-change gate, pref forced off: the base's corpus and the protected
-   programs.** The script is `/home/user/nm-logs/1b-plan/r4/nochange-1b-r4.sh OLD NEW OUT
+   programs.** The script is `/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh OLD NEW OUT
    MODE MANIFEST EXPECT [NOMIR [TABLES]]` (evidence, attached to the PR; not committed,
-   because no lane of the repository has a base build). It runs every manifest program
-   on both builds and requires, per program:
+   because no lane of the repository has a base build). **Before any program runs** it
+   requires `MANIFEST` and `EXPECT` to exist and `NOMIR` and `TABLES`, when named, to be
+   readable files, and exits 2 otherwise (review round 3, Codex: revision 4's script
+   went on with an unreadable `TABLES` as if it were empty). It then runs every manifest
+   program on both builds and requires, per program:
    - the program to exist (the manifest is made from the base commit: `git ls-tree -r
      --name-only 3681f78 -- tests/jit-test | grep '\.js$' | LC_ALL=C sort`, 148 lines,
      `r3/manifest-3681f78.txt`), exit 0 and a nonempty facts dump on both sides;
    - byte-equal facts apart from `private_inits`, whose lines must be exactly those
      `EXPECT` lists for the program (a missing, extra or changed line fails);
-   - byte-equal output and MIR dump and an equal MIR function count. **One token is
-     masked first** (new in revision 4): `method.load vN <address>` prints the run-time
-     address of a method cell, which differs between two builds of different code
-     (measured on `night/mir-method-fuse`: 75909704 against 74336856, stable from run to
-     run). The script writes `CELL` for it and prints how many it masked; nothing else
-     is normalized. Without the mask the gate fails on that one program
-     (`gate4-off.first-run-unmasked.log`); revision 3's run of the unmasked comparison
-     passed, on a prototype build whose address happened to match, which was not
-     investigated further (follow-up 14);
-   - **at least one MIR function on each side, unless the program is listed in `NOMIR`**
-     (review round 2, Codex); a listed program that does compile fails too, so the
-     list cannot go stale. For this manifest the list is empty;
+   - **byte-equal program output, verbatim** (stdout, captured apart from the MIR
+     text: nothing in it is masked);
+   - byte-equal MIR text (`--dump-mir`, stderr) and an equal MIR function count. **One
+     token of the MIR text is masked first**: `method.load vN <address>` prints the
+     run-time address of a method cell, which differs between two builds of different
+     code (measured on `night/mir-method-fuse`: 75909704 against 74336856, stable from
+     run to run). The substitution applies only to a line that is that instruction
+     (`^ +(vN = )?method\.load vN <number>,`; review round 3, Codex: revision 4's was
+     unanchored and ran over output and MIR together). The script writes `CELL` and
+     prints how many it masked; nothing else is normalized. Without the mask the gate
+     fails on that one program (`r4/gate4-off.first-run-unmasked.log`). The mask hides
+     the address and with it the order of cells; comparing the two sides' addresses up
+     to one constant offset would keep the order (review round 3, Claude; not done,
+     follow-up 14);
+   - **at least one MIR function on each side, unless the program is listed in `NOMIR`**;
+     a listed program that does compile fails too, so the list cannot go stale. For
+     this manifest the list is empty;
    - and over the whole run: every table named in `TABLES` has a row in some old dump
      (the script prints each table's first contributor), and the effective pref cohorts
      are printed (forced off, own `true`, own `false`).
 
-   **Measured, `build-prk` against prototype v4 and again against v5, `off`**
-   (`gate4-off.log`, `v5-gate-off.log`; the same line both times): status
-   0, `148 of 148 manifest programs, 148 equal, 0 failed; pref cohorts: forced off 146,
-   own true 2, own false 0; 5074 MIR functions compared (29 method-cell addresses
-   masked), 0 programs with none; private_inits: 2 found, 2 expected; 0 required tables
-   uncovered`. The two expected lines are `night/mir-misc-ops private_inits 121:25` and
-   `night/mir-rare-ops private_inits 55:30` (the two tests that set the pref themselves).
+   **Measured, `build-prk` against prototype v5, `off`** (`r5/full-off.log`; the same
+   line as revision 4's runs on v4 and v5): status 0, `148 of 148 manifest programs, 148
+   equal, 0 failed; pref cohorts: forced off 146, own true 2, own false 0; 5074 MIR
+   functions compared (29 method-cell addresses masked), 0 programs with none;
+   private_inits: 2 found, 2 expected; 0 required tables uncovered`. The two expected
+   lines are `night/mir-misc-ops private_inits 121:25` and `night/mir-rare-ops
+   private_inits 55:30` (the two tests that set the pref themselves).
 
-   **The spec's gate design (`:1171-1205`), part by part** (review round 2, Claude M1;
-   what is not taken is spec delta 19):
+   **The spec's gate design (`:1171-1205`), part by part** (what is not taken is spec
+   delta 19). **Every control below was run again in revision 5 and its log ends with
+   `gate status N`, the script's own exit status** written by the driver from `$?` with
+   no pipe after the script (review round 3, Claude L1: revision 4 recorded `cut`'s
+   status for R5, and no status for ten controls). Logs: `r5/<name>.log`.
 
-   | Spec | Here, measured on the prototype |
-   |---|---|
-   | the programs the rule protects, pref off, among them the regression class with a probe that it is still stamped | `private-facts-prefoff.js` (Task 3 Step 5), run through the gate with `manifest-protected.txt` and `expect-protected.tsv`: status 0, 1 of 1 equal, 68 MIR functions, `private_inits: 10 found, 10 expected` (`gate4-protected.log`). The file's own assertion: the regression class's objects are stamped with the validity bits of the public twin. Its row at the base, pref off, is `[a]`, not the spec's `[a, b]` (delta 19) |
-   | both field orders with the pref off, base and derived | in the same file (`Base1`/`Der1`, `Base2`/`Der2`) |
-   | the benchmark corpora | none exists in the repository (Verification 7, delta 21) |
-   | table-union coverage of 14 named tables, each with its contributor | 12 of the 14 have a contributor in the 148-program manifest; the script names it (`ctor_layouts`, `ctor_layout_masks`, `ctor_stamps`, `ctor_nslots`, `ctor_publish`, `this_layouts`: `night/mir-construct-callee-moves`; `deleg_restamps`: `night/mir-ctor-types`; `deleg_inits`: `night/mir-arguments`; `local_restamp`: `night/mir-method-fuse`; `class_layout_masks`, `class_layout_types`, `lit_stamps`: `night/mir-forin-shape-cache`). **`construct_site_keys` and `class_layout_typed_masks` have no row in any dump of the corpus, at the base or on the prototype**, and one attempt to write a program that has them failed (`fx/tabs.js`). They are not covered; with them in `TABLES` the gate exits 1 naming both (`gate4-tables-uncovered.log`), so the omission is explicit (`tables-required.txt`, `tables-uncovered.txt`) |
-   | a clean pair | `build-prk` against itself on the protected manifest: status 0 (`gate4-clean-pair.log`) |
-   | three doctored after-dumps of the regression class | `NOCHANGE_DOCTOR="PROGRAM\|facts or out\|SED"` edits the new side's dump before the comparison and fails if the edit changed nothing. The class's `ctor_layouts`, `ctor_nslots` and `ctor_layout_masks` lines: each exits 1 with `facts differ`. One MIR line (`init_field v21, v68 a` to `b`): exits 1 with `output or MIR differs`. The spec names the class as the contributor of `deleg_restamps`; it has no such line, so that control is a doctored `deleg_restamps 48` line of `night/mir-stamps`: exits 1 (`gate4-doctor-*.log`) |
-   | a run against a build with the revision-8 behaviour | mutant R5 built in `build-p1b`: `FAIL night/private-facts-prefoff: facts differ: < ctor_nslots 136 = 1`, status 1 (`mutants-4.log`) |
-   | a program with no MIR | cannot be made: `var x = 1;` compiles 22 self-hosted functions. Shown red on the other branch only: a program listed in `NOMIR` that compiles exits 1 (`gate4-nomir-listed.log`, `gate4-nomir-stale.log`); the unlisted control exits 0 (`gate4-nomir-unlisted.log`) |
+   | Spec | Here, measured on prototype v5 | Log, status |
+   |---|---|---|
+   | the programs the rule protects, pref off, among them the regression class with a probe that it is still stamped | `private-facts-prefoff.js` (Task 3 Step 5), with `manifest-protected.txt` and `expect-protected.tsv`: 1 of 1 equal, 68 MIR functions, `private_inits: 10 found, 10 expected`. The file's own assertion: the regression class's objects are stamped with the validity bits of the public twin. Its row at the base, pref off, is `[a]`, not the spec's `[a, b]` (delta 19) | `protected`, 0 |
+   | both field orders with the pref off, base and derived | in the same file (`Base1`/`Der1`, `Base2`/`Der2`) | the same |
+   | the benchmark corpora | the engine release's `v8-v5` programs (Verification 7) | `v8v5-six-off`, 0 |
+   | table-union coverage of 14 named tables, each with its contributor | 12 have a contributor in the 148-program manifest; the script names it (`ctor_layouts`, `ctor_layout_masks`, `ctor_stamps`, `ctor_nslots`, `ctor_publish`, `this_layouts`: `night/mir-construct-callee-moves`; `deleg_restamps`: `night/mir-ctor-types`; `deleg_inits`: `night/mir-arguments`; `local_restamp`: `night/mir-method-fuse`; `class_layout_masks`, `class_layout_types`, `lit_stamps`: `night/mir-forin-shape-cache`). **`construct_site_keys`: covered in the snapshot-tool lane**, below. **`class_layout_typed_masks`: no contributor, and none can be written at `3681f78`**, below. With both in `TABLES` for the in-process manifest the gate exits 1 naming both | `full-off`, 0; `tables-uncovered`, 1 |
+   | a clean pair | `build-prk` against itself on the protected manifest, expecting no `private_inits` | `clean-pair`, 0 |
+   | three doctored after-dumps of the regression class | `NOCHANGE_DOCTOR="PROGRAM\|facts or out\|SED"` edits the new side's dump before the comparison and fails if the edit changed nothing. The class's `ctor_layouts`, `ctor_nslots` and `ctor_layout_masks` lines: each `facts differ`. One MIR line (`init_field v21, v68 a` to `b`): `MIR differs`. The spec names the class as the contributor of `deleg_restamps`; it has no such line, so that control is a doctored `deleg_restamps 48` line of `night/mir-stamps` | `doctor-row`, `doctor-nslots`, `doctor-mask`, `doctor-mir`, `doctor-deleg`: 1 each |
+   | a run against a build with the revision-8 behaviour | mutant R5 built in `build-p1b`, the protected manifest: `FAIL night/private-facts-prefoff: facts differ: < ctor_nslots 136 = 1` | `mutant-R5-gate`, 1 |
+   | a program with no MIR | no such program can be written (`var x = 1;` compiles 22 self-hosted functions), so the branch is driven by a doctored comparison (review round 3, Codex): `NOCHANGE_DOCTOR="PROGRAM\|nomir\|"` empties the MIR text of **both** sides of one program (it refuses if either had none to remove); the unlisted program then fails with `no MIR function (0 old, 0 new) and not listed in NOMIR`. The inverse branch: a listed program that compiles fails | `doctor-nomir`, 1; `nomir-listed`, 1; `nomir-stale`, 1; `nomir-unlisted` (the control: unlisted and compiling), 0 |
+   | (not in the spec) unreadable coverage inputs | a `TABLES` path that does not exist, and a `NOMIR` path that does not exist: `nochange: cannot read ...`, before any program runs | `unreadable-tables`, 2; `unreadable-nomir`, 2 |
+   | (not in the spec) `EXPECT` is exact | the protected manifest with an empty `EXPECT`: `private_inits differ from EXPECT` | `clean-pair-prot`, 1 |
+
+   **`construct_site_keys`** (review round 3, Codex, Astra and a Claude nit: revision
+   4's one attempt, `fx/tabs.js`, had direct writes in the shared constructor, which the
+   producer skips, so it was no evidence). The producer, `resolve_shared_ctor_sites`
+   (`likelier/heap.rs:783-960`), wants a constructor script with no direct write and a
+   delegation (`this.<init>.apply`), a callee the snapshot resolves to one function with
+   a `.prototype` holding the init member, and at least two distinct prototypes for the
+   constructor. `r5/fx/shared-ctor.js` is that shape (a `Class.create` with two
+   prototypes). **In the snapshot-tool lane it has the rows** (`construct_site_keys
+   45:13 = 1`, `48:18 = 2`) on both builds, and so does `check-raytrace.js` of the
+   benchmark manifest (four rows). **In the in-process lane it has none**, and neither
+   have `night/mir-apply-wrapper.js` (the corpus program with the idiom) nor
+   `check-raytrace.js` there; which precondition fails in that lane was not established
+   (the resolver is "the snapshot pre-solve", `likelier/mod.rs:206`; follow-up 15). So
+   the table is covered by a second evidence script,
+   `/home/user/nm-logs/1b-plan/r5/toollane-1b-r5.sh OLD NEW OUT TABLES PROGRAM...`: each
+   program is built by `<build>/bin/nightmonkey --shell <build>/bin/js PROGRAM
+   --dump-facts`, both builds must exit 0 with a nonempty dump, the dumps must be
+   byte-equal apart from `private_inits`, and every table in `TABLES` needs a
+   contributor. **Measured** (`toollane-v8v5.log`, status 0): `8 programs, 8 equal, 0
+   failed; ... 0 required tables uncovered`, `table construct_site_keys:
+   check-raytrace`. Its red control: the same script with the twelve in-process tables
+   required of `shared-ctor.js` alone exits 1 naming the six it lacks
+   (`toollane-uncovered.log`). This lane compares facts only (it produces no MIR text).
+
+   **`class_layout_typed_masks`: the specific precondition that fails.** The dump
+   prints the line only when a field's `typed_prims` differs from its `prims`
+   (`dump.rs:141`). `emit_class_rows` (`emit.rs:2868-2905`) sets the typed mask of a
+   position to `class_view_prims(key_class[key], name)` only where the row's own mask is
+   empty and the position has a covered typed read; and the row's own mask is
+   `class_view_prims(class, name)` of the class `add_row` was given (`emit.rs:1576-1586`).
+   `key_class` is set in two places, both with that same class: constructor keys
+   (`:1201-1205`, `class_lookup_fn(f)`, as `assign_ctor_key` passes) and shared-constructor
+   rows (`:1455-1463`); extension and literal rows have no `key_class` and are skipped.
+   There is one `class_view_prims` (`:3081`), a function of the solver's cells. So "row
+   mask empty and class view numeric" asks one function for two different answers on
+   the same class and name; it can hold only if the cells change between `add_row` and
+   `emit_class_rows`, which was not seen. **Tried:** three fixtures with a field written
+   `null` or `undefined` and then a number, read hot in typed code (`r5/fx/tm1.js` to
+   `tm3.js`, both lanes): the row masks are already nonempty and no line appears. **No
+   dump of this revision has the line**: the 148 night programs, the seven v8-v5
+   programs in both lanes, the fixtures. This is a reading, not a proof, and the table
+   stays uncovered: **whether to accept that is the user's** (open choice 10); nothing
+   in 1b writes or reads the table.
 
    The `private_inits` branch was shown red in revision 3 (a wrong site, a missing line
-   and an extra line; `r3/gate3-neg-*.log`). Mutant S5 was not run again under this
-   script; the doctored dumps and R5 are the controls of its facts and MIR branches.
-   Rerun all of it at the head (the protected manifest, the clean pair, the five
-   doctored dumps, R5). If the claim were false the script prints `FAIL night/<name>`
-   with the differing table or file and exits nonzero.
+   and an extra line; `r3/gate3-neg-*.log`) and again here (`clean-pair-prot`). Mutant
+   S5 was not run again under this script; the doctored dumps and R5 are the controls of
+   its facts and MIR branches. Rerun all of it at the head, each with its status. If
+   the claim were false the script prints `FAIL night/<name>` with the differing table
+   or file and exits nonzero.
 
    **What the 148-program run does not show.** With 146 of 148 programs forced off and
    no base test having an inlinable private field in a base class, the old corpus says
    little about the changed path; the protected programs above are the pref-off
    evidence, and `private-facts-mixed.js` (Verification 7) the pref-on evidence.
-7. **Facts-change-expected gate, default pref.** The same script, `default`. **Measured**
-   (`gate4-default.log`, and `v5-gate-default.log` on v5): status 0, `148 equal, 0 failed; forced off 0, own true 2, own
-   false 0; 5071 MIR functions compared (31 method-cell addresses masked); private_inits:
-   2 found, 2 expected`. For the old corpus that is equality: **no program of the
-   corpus changes**, and the PR description says so. The changed rows are shown by
-   `/home/user/nm-logs/1b-plan/r4/facts-diff-expect.sh` on `private-facts-mixed.js`
-   (Task 3 Step 5): 33 changed lines, byte-equal to the expected diff, and red on its
-   wrong-slot and wrong-mask controls (measured). Attach the expected diff to the PR
+7. **Facts-change-expected gate, default pref, and the benchmark manifest.** The same
+   script, `default`. **Measured** (`r5/full-default.log`): status 0, `148 equal, 0
+   failed; forced off 0, own true 2, own false 0; 5071 MIR functions compared (31
+   method-cell addresses masked); private_inits: 2 found, 2 expected`. For the old
+   corpus that is equality: **no program of the corpus changes**, and the PR description
+   says so. The changed rows are shown by
+   `/home/user/nm-logs/1b-plan/r5/facts-diff-expect.sh` (unchanged from revision 4) on
+   `private-facts-mixed.js` (Task 3 Step 5): 33 changed lines, byte-equal to the
+   expected diff (`fde-control.log`, status 0), and red on its wrong-slot and wrong-mask
+   controls (`fde-neg-*.log`, status 1 each). The tool takes the program's path
+   relative to the working directory; given an absolute path the shell cannot open the
+   doubled path and the tool fails with `the old run exited 3` (`fde-neg-abspath.log`,
+   status 1; first met by accident in revision 4, `r4/v5-recheck.log`): an unopenable
+   program is a failure, not an empty diff. Attach the expected diff to the PR
    description: it is the list of changes the spec asks for (`:292-294`).
-   **The benchmark corpora the spec names do not exist in this repository**: no
-   benchmark directory at `3681f78`, `tools/` holds scripts only, and
-   `tests/differential/corpus` is six semantics programs without classes. Revision 3
-   named the step without a path (review round 2, Claude L5); it is dropped as a spec
-   delta (21). If the coordinator names a corpus, run `tools/diff-facts.py` over it
-   before and after and list every changed program.
+
+   **The benchmark manifest** (review round 3, Astra: revision 4 dropped the spec's
+   facts diff "on the benchmark corpora" because the repository vendors none; the
+   engine release has one, and `tools/v8v5-long.sh` already builds on it). The seven
+   programs `js/src/jit-test/tests/v8-v5/check-{crypto,deltablue,earley-boyer,raytrace,
+   regexp,richards,splay}.js` of the engine release's test sources
+   (`NIGHT_FIREFOX_TESTS`; here `/home/user/nm-engine/rel/testsrc`), copied unchanged.
+   **Run, base against prototype v5:**
+
+   | Lane | Programs | Result |
+   |---|---|---|
+   | in-process, `off` and `default` (the gate script; `v8v5-six-off.log`, `v8v5-six-default.log`) | six | status 0 in each mode: `6 equal, 0 failed; 864 MIR functions compared (180 method-cell addresses masked); private_inits: 0 found, 0 expected`. Facts, output and MIR equal. The dumps have 31 constructor rows (crypto 6, deltablue 6, earley-boyer 12, richards 7) |
+   | snapshot tool (`toollane-v8v5.log`; each source with `function main() {}` appended, which the tool requires) | seven, and `shared-ctor.js` | status 0: `8 equal, 0 failed; private_inits on the new build: 0`; facts lines per program 3270, 1323, 3709, 1754, 1106, 813, 301 |
+
+   **Exclusions and prerequisites, recorded:** `check-splay.js` is out of the in-process
+   manifest: it calls `gczeal()`, a testing function the night shell does not have, and
+   exits 3 on both builds, in the interpreter too (`v8v5-off.log`: the seven-program
+   run, status 1 for that reason alone). In the tool lane its top level throws the same
+   error, the tool still exits 0, and the compared dump is of the program up to the
+   throw. `check-earley-boyer.js` carries `skip-if: getBuildConfiguration("wasi")`, a
+   directive of the engine's own harness; it runs here and is kept. `check-crypto.js`
+   is marked `slow` there and runs in under a minute here. **What this corpus is evidence
+   of:** none of the seven has a private field, so it is a second no-change corpus
+   (constructor rows, delegation and the `Class.create` idiom unchanged), not evidence
+   about the changed path. Rerun both lanes at the head.
 8. **Snapshot round trip.** `scripts/snapshot-roundtrip.sh` with `build-p1b`. **Measured:**
    it passes (status 0) on the prototype and on the base when `WASMTIME` points at the
    local binary (`WASMTIME=/home/user/nm-tools/wasmtime-v45.0.0-x86_64-linux/wasmtime`;
@@ -2118,6 +2316,10 @@ was stated for shapes that had not been censused; they are censused now).
   with the fix the census reads 0 exits taken, and Lpriv measures 281.1 ns against 294.5 at the base, **-14.2 ns paired (-17.1 to -10.6): 5% faster than the base, where v4 was 2% slower**
   (`timing4-fix5.log`, `analysis4-fix5.log`, 96 cells; the other programs of that run
   are close to run 4: Priv 407.5, Pub 130.9, W3priv 391.6 (+13.1 paired, 4.6 to 15.5), P5priv 262.6 (+9.0, 5.6 to 62.2)).
+  In that run the prototype is 0 to 3.3 ns **faster** than the base on the public
+  programs (Pub -3.3, P5pub -3.2, W3pub -0.6, Lpub 0.0), so the small private penalties
+  (W3priv, P5priv) are if anything understated by a build-wide offset of that size
+  (review round 3, Claude).
 - *Per field.* Two private fields cost, against two public ones on an object with a
   class word (W3priv - W3pub), 256.8 ns at the base and 279.6 on the prototype: about
   130 to 140 per field, on both builds. One private against one public is 113 and 120
@@ -2129,7 +2331,11 @@ after it). With the define's `CheckPrivateField` helper returning "absent" at on
 scratch edit, wrong for a double initialization, which the timed programs do not do),
 Priv goes from 407.2 to 368.5, P2 from 290.6 to 256.8 and W3priv from 398.6 to 352.9:
 **about 17 to 23 ns per private field is the body of that helper** (the
-`canAddPrivateElement` hook and the own-property lookup). The call itself stays. The
+`canAddPrivateElement` hook and the own-property lookup). The variant runs are not
+paired with their control (the stub build and the control ran one after the other, not
+in the same passes); the base build's medians across the three runs (Priv 674.5 to
+679.5, Pub 134.1 to 135.6) put the drift between runs under 2% (review round 3,
+Claude), small against a 34 to 46 ns difference and not small against a few ns. The call itself stays. The
 other helper, `initelem`, was not stubbed: without the define the object has other
 slots and the constructor takes another path, so the number would measure something
 else. So of the roughly 130 ns per field, about a sixth is known to be the presence
@@ -2200,6 +2406,10 @@ reader loops; each fixture has a named mutant or, for `private-semantics.js`, is
 spec's own list. Review round 1 added six night-test files, each for a mutant that had
 no killer; round 2 added two (`private-semantics.js`, `private-fallback.js`) and two
 unit tests, all four named by spec section 8. Nothing was added beyond that list.
+**Revision 5 changes no count:** no production line (the `debug_assert!` reads the cache
+instead of calling `ctor_layout`, two comment lines more), no task, no file; the pin is
+one line in each pref-on night test, and the N5 directive stays one line of
+`private-rows-facts.js`.
 
 ## Spec deltas (none is silently adopted)
 
@@ -2256,35 +2466,62 @@ unit tests, all four named by spec section 8. Nothing was added beyond that list
     each item is". Not carried as the spec words them: the JavaScript fixtures that need
     a restamp to a private-bearing target (delta 2: none is emitted; the unit test and
     matrix rows e and f stand in); a row for a privates-only class (delta 12); "inlined
-    at its `new` site" for the fallback variants is intended by the fixture and not
-    established (the dump carries no inline provenance); the snapshot tool's test uses
+    at its `new` site" for the fallback variants (delta 23: no such variant can exist);
+    the snapshot tool's test uses
     hand-written rows of the measured shapes, not rows obtained by compiling a program.
-19. **The spec's pref-off gate** (`:1171-1205`) is implemented by the evidence script of
-    Verification 6, with these differences: two of the 14 named tables
-    (`construct_site_keys`, `class_layout_typed_masks`) have no contributor in the corpus
-    and are not covered; the regression class's row with the pref off is `[a]` at the
-    base, not `[a, b]`, and it has no `deleg_restamps` line, so the probe asserts
-    "stamped as its public twin" and the doctored `deleg_restamps` control uses another
-    program; one run-time address in the MIR text is masked; the script is evidence
-    and is not committed.
-20. **The unresolved fallback variants are not constructing at the probe** in the default
-    MIR pipeline (they are already stamped, without SLOTS, at the base too), so
-    `private-fallback.js` cannot "assert the constructing sentinel first" for them
-    (Task 3 Step 6); it asserts SLOTS clear always and the field bit where the word is
-    constructing.
-21. **No benchmark corpus exists in the repository**, so the facts diff "on the benchmark
-    corpora" (`:292-294`, `:1174`) is not run; the night-test corpus and the two gate
-    fixtures stand in (Verification 6, 7).
+19. **The spec's pref-off gate** (`:1171-1205`) is implemented by the evidence scripts of
+    Verification 6, with these differences: `construct_site_keys` has no contributor in
+    the in-process lane and is covered in the snapshot-tool lane by a second script;
+    **`class_layout_typed_masks` is not covered**, and by reading cannot have a row at
+    `3681f78` (the row mask and the typed mask are the same function of the same class
+    and name; Verification 6 has the citation and what was tried), which is a reduction
+    of the spec's table-union requirement that the user is asked to accept (open choice
+    10); the regression class's row with the pref off is `[a]` at the base, not `[a,
+    b]`, and it has no `deleg_restamps` line, so the probe asserts "stamped as its
+    public twin" and the doctored `deleg_restamps` control uses another program; one
+    run-time address in the MIR text is masked; "a program with no MIR" is a doctored
+    comparison, because no such program can be written; the scripts are evidence and
+    are not committed.
+20. **The fallback fixture's oracle is reduced for the unresolved variants.** The spec
+    has `private-fallback.js` "assert the constructing sentinel first". In the default
+    MIR pipeline the unresolved variants are already published at the probe (`00010002`,
+    `00010001`: an id, TYPES, SLOTS clear; at the base `00000002`, `00000001`), and
+    constructing in the baseline and stress pipelines (`80090000`, `80050000`). The file
+    asserts: SLOTS clear always; field bit 0 clear where the word is constructing; and
+    where it is not constructing, that the variant is an unresolved one and the word
+    has a nonzero id. It does not pin the words per pipeline, which a test cannot tell
+    apart; Task 3 Step 6 records them by tier.
+21. **The benchmark corpus is the engine release's `v8-v5` programs**, not a corpus of
+    this repository (it vendors none): seven programs, compared before and after in two
+    lanes with `check-splay.js` excluded from the in-process one (Verification 7). None
+    has a private field, so the corpus shows no change and says nothing about the
+    changed path.
 
 22. **`publish_this` removes a complete hint** (Task 4 Step 3). The spec's section 5 has the
     note and not this consequence of it: a row whose last entry is private leaves a
     complete, unpublished hint, which the base never has.
 
+23. **No fallback variant is "inlined at its `new` site"** (spec `:1081-1085`): a class
+    constructor is never inlined at `3681f78` (Task 3 Step 6, with the code and the
+    `--viz` evidence), so the hint always enters through the standalone guard and the
+    `Ty::Ctor` entry the spec wants covered is unreachable for a class with a private
+    field. The fixture keeps four standalone variants (open choice 11).
+24. **The benchmark is not a `tools/` script and is best of 7, not best of 5** (spec
+    `:1210`). The harness (`stage4.sh`, `time4.sh`, `analyze4.py` in
+    `/home/user/nm-logs/1b-step0/r4/`) compares two builds, which no lane of the
+    repository has, so it is kept as evidence with its logs; it takes 7 repetitions per
+    cell and reports the median over passes of per-pass bests (Measurement). Committing
+    it under `tools/` is open choice 12.
+
 **Three of these change what the approved spec promises and are the user's to decide, not
 this plan's:** 1 (the pref is on by default: default programs change), 2 (no restamp to a
 private-bearing target) and 12 (privates-only classes stay rowless). The plan is written
 for the proposed answer to each and says under "Open choices" what the other answer
-costs. Execution should not start before the user has answered them.
+costs. Execution should not start before the user has answered them. **Three more are
+reductions of what spec section 8 and its gate ask for, found to be unreachable or
+impractical, and need the user's approval rather than a decision between designs:** 19
+(`class_layout_typed_masks` uncovered), 23 (no inlined variant) and 24 (the benchmark
+harness as evidence); open choices 10 to 12.
 
 ## What of 1a's hand-over is carried where
 
@@ -2308,14 +2545,17 @@ costs. Execution should not start before the user has answered them.
 The jit-tests spec section 8 asks of 1b (`:1068-1130`), each checked against the
 interpreter (review round 2, Claude H1: revision 3 carried none of the language-level
 ones and listed no delta). "Run" means run on the prototype and on the base build in the
-four tiers, the interpreter among them (`r4/night-new-*.log`).
+four tiers, the interpreter among them (`r4/night-new-*.log`; the five files written so
+far ran again in revision 5 with the pref pinned, `r5/night-*.log`). Every pref-on file
+pins the pref (Global constraints).
 
 | Spec item | File | State |
 |---|---|---|
 | field orders: privates only, private then public, public then private, private last; the benchmark class | results: `private-semantics.js`; words: `private-ctor-path.js` (Task 6), `private-add-check.js` (Task 5) | results run; words measured in revision 2 |
 | derived over base in both declaration orders, pref on | `private-semantics.js` (`DerPFirst`, `DerPLast`, `DerOverA`) | run |
 | the same with the pref off, and the regression class | `private-facts-prefoff.js` (results, the word of the regression class; facts through the gate) | run (Verification 6) |
-| pref-on fallbacks: resolved and unresolved `helper.call(this)`, standalone and inlinable, with the `apply_sites`/`apply_targets` proof | `private-fallback.js`; the facts proof with the gate tools (Task 3 Step 6) | run; deltas 18 and 20 |
+| pref-on fallbacks: resolved and unresolved `helper.call(this)`, with the `apply_sites`/`apply_targets` proof | `private-fallback.js`; the facts proof with the gate tools (Task 3 Step 6) | **standalone variants: run. Inlined variants: do not exist** (delta 23, open choice 11). Oracle reduced for the unresolved variants (delta 20) |
+| own opaque slot: SLOTS and the field's set bit, read right after the define | `private-add-check.js`, the "own row, first" rows (Task 5) | measured in revision 2; killed by D6m |
 | invisibility (`Object.keys`, `Reflect.ownKeys`, `for-in`, `JSON.stringify`, `getOwnPropertySymbols`) and the public order | `private-semantics.js` | run |
 | a class body evaluated twice (cross `#x in`, cross getter throws) | `private-semantics.js` (`make()`); it is the program-level guard of "occupancy, not identity": two classes, one row, two private names | run |
 | `Reflect.construct(A1, [], N)` and `(A2, [], N)` with the same `N` on one warmed site | `private-semantics.js` (`rc`) | run |
@@ -2381,6 +2621,22 @@ are open: this plan proposes an answer and does not decide them.**
    assert. Measured for the planned form only: zero exits, and the L shape 5% faster
    than the base.
 
+10. **`class_layout_typed_masks` stays uncovered by the facts gate (proposed), or the
+    gate waits for a program that has the line.** No dump has it, and by reading the
+    producer cannot emit it at `3681f78` (Verification 6). 1b neither writes nor reads
+    the table. Accepting means the spec's "union of 14 tables" is 13 covered and one
+    named as unreachable; the alternative is a follow-up to find out whether the line is
+    dead code, before or after 1b.
+11. **The fallback fixture has standalone variants only** (delta 23). The spec's
+    inlined variants cannot be built, because class constructors are not inlined.
+    Proposed: accept, and keep the two `try`/`catch` variants as body variations (they
+    cost nothing and their words differ); or drop them as redundant.
+12. **The timing harness stays evidence (proposed), or is committed under `tools/`** as
+    the spec words it (delta 24). Committed, it would be about 250 lines of shell and
+    Python that no lane can run without a second build; as evidence it is attached to
+    the PR with its logs. Best of 7 against the spec's best of 5 is not offered as a
+    choice: more repetitions per cell, same statistic.
+
 Closed since revision 2: the own-row reader question (built and killed) and the
 slot-reporting test hook (not needed).
 
@@ -2429,16 +2685,23 @@ slot-reporting test hook (not needed).
 12. **Scoped jstests need the jstests sources** in the local engine release (Task 0,
     Verification 5).
 13. **TYPES without SLOTS** exists at the base (Task 6) and the spec lists the audit of
-    its readers as not done; this plan traced each claim to its consumers by reading
-    (the table in Task 6, with where each by-slot read requires SLOTS) and tested none.
+    its readers as not done; this plan traced the one reachable producer (the
+    typed-by-name site) to its consumers by reading (Task 6, with where each by-slot
+    read requires SLOTS) and tested none.
 14. **The MIR dump prints a run-time address** (`method.load vN <address>`), so two
     builds' dumps of one program differ in that token; the gate masks it
     (Verification 6). A dump that printed the cell's index would need no mask.
-15. **Two facts tables have no contributor in the night-test corpus**
-    (`construct_site_keys`, `class_layout_typed_masks`), so no before/after comparison
-    covers them.
-16. **The spec names benchmark corpora for the facts diff; the repository has none**
-    (spec delta 21).
+15. **`construct_site_keys` never appears in the in-process lane**, not for the
+    `Class.create` idiom of `night/mir-apply-wrapper.js` and not for `check-raytrace.js`,
+    which has four rows in the snapshot-tool lane. Which precondition of
+    `resolve_shared_ctor_sites` fails there was not established; if the lane is meant
+    to have the rows, that is a defect of the base.
+16. **`class_layout_typed_masks` looks unreachable** (Verification 6, open choice 10):
+    either the typed-tier mask of `emit_class_rows` is dead code, or its intended input
+    is not the one `add_row` already used.
+17. **A facts corpus in the repository.** The benchmark manifest is the engine release's
+    `v8-v5` directory (delta 21); `check-splay.js` needs `gczeal`, which the night shell
+    lacks.
 
 ## Review log
 
@@ -2550,3 +2813,42 @@ Size after the round: production about 274 added (was about 255), 44 removed; 7 
 (unchanged; three steps added, to Tasks 1, 3 and 4); night-test files 17 (were 15); two
 unit tests more. Below the 2x flag (490 lines), and the added tests are the ones spec section
 8 lists.
+
+### Plan review round 3
+
+Three reviewers read revision 4 (`71fafb7`): Claude **APPROVED with nits**, Codex and
+Astra **CHANGES REQUIRED** with medium and low findings only. All three accept the
+`publish_this` fix of Task 4 Step 3, the stamp-and-SLOTS contract, S6's unit test, the
+r4 timing harness and the size. Every finding was checked against `3681f78`; what could
+run was run on prototype v5 (`/home/user/nm-logs/1b-plan/r5/`).
+
+| Finding | Disposition | What was done, and the evidence |
+|---|---|---|
+| **Codex M, Astra 1**: the TYPES-without-SLOTS audit cites a producer that cannot produce the claim | fixed, by reading | confirmed: the method receiver guard gives `(types, true)` or `(false, false)` (`build/props.rs:855-858`). The trace now starts at `named_site` (`types: true, slotted: false`, `:741-748`), through `guard_layout_or` (`build/guards.rs:278-303`), to the IC fallback of `field_op` (`lower/props.rs:277`), the re-guard of `proven_recv` (`build/elems.rs:123-144`), `slot_of` (`signature.rs:268`) and `GuardCtor` (`inst_construct.rs:199-212`); the representable claim with no reachable producer is named (Task 6) |
+| **Claude nit**: the audit's "every consumer" omits the guard-miss census and `drop_types` | fixed | two rows added (`lower/guards.rs:59`, `lower/stamps.rs:314-349`); neither reads a slot |
+| **Codex M, Astra 2, Claude nit**: delta 19 drops two tables after a fixture that could not reach either producer | fixed for one table; the other is an approval item | `construct_site_keys`: a delegation-only `Class.create` fixture with two prototypes has the rows in the snapshot-tool lane, and so has `check-raytrace.js`; a second gate script compares that lane (status 0, contributor printed; red control status 1). In the in-process lane the idiom yields no row, for `mir-apply-wrapper.js` and raytrace alike; the reason is not established (follow-up 15). `class_layout_typed_masks`: three targeted fixtures in both lanes and every other dump have no line; the failed precondition is that the row mask and the typed mask are `class_view_prims` of the same class and name (Verification 6). Not proven by a test: open choice 10 |
+| **Astra 3**: delta 21 drops the benchmark facts comparison although the engine release has `v8-v5` | fixed | the seven `check-*.js` programs are the benchmark manifest. Run now, base against prototype v5: in-process, six programs, `off` and `default`, status 0, 864 MIR functions, facts, output and MIR equal; snapshot tool, seven programs, status 0, facts equal. Excluded in-process: `check-splay.js` (`gczeal` is not defined in the night shell; exits 3 on both builds). None has a private field, which Verification 7 says |
+| **Codex M**: the gate does not fail closed on missing coverage inputs; the zero-MIR branch has no control | fixed | `nochange-1b-r5.sh` checks `NOMIR` and `TABLES` before the corpus (status 2 for each, run); `NOCHANGE_DOCTOR="PROGRAM\|nomir\|"` empties both sides' MIR and the unlisted program fails (`doctor-nomir.log`, status 1) |
+| **Codex low**: the address mask runs over output and MIR together, unanchored | fixed | stdout is captured apart and compared verbatim; the mask is anchored to the `method.load` instruction line of the MIR text. Same counts as revision 4 (29 and 31 masked; 5074 and 5071 functions) |
+| **Codex M**: section 8 reductions are not explicit: the inlined fallback variant; delta 20's oracle | fixed, and a finding | **no class constructor is inlined at `3681f78`** (three conditions in the code; `--viz` frame notes show generic `construct` ops and no instruction of the constructor's script in any caller, also with the `new` sites moved into MIR-compiled functions, which revision 4's fixture did not have). The variant cannot exist: delta 23, open choice 11. Delta 20 states the oracle exactly; the file now also requires "unresolved and a nonzero id" where the word is not constructing; the words are pinned by tier in Task 3 Step 6 |
+| **Claude L1**: R5's logged status is `cut`'s; ten controls have no status | fixed | every control rerun with the script's own status appended to its log (the driver reads `$?` with no pipe): R5 status 1, the five doctored dumps 1, `doctor-nomir` 1, `nomir-listed` and `nomir-stale` 1, `nomir-unlisted` 0, the clean pair 0, `tables-uncovered` 1, unreadable inputs 2, the expected-diff control 0 and its negatives 1 (Verification 6 and 7) |
+| **Claude L2**: the pref-on night tests do not pin the pref | fixed | a Global constraint; the pin is in the five written files and in the files the plan shows. Rerun: four tiers green on the prototype; on the base all but `private-rows-facts.js`, which is red there by design; the expected diff unchanged (33 lines) |
+| **Claude L3, Codex low**: N5's directive can pass vacuously; record the red run on the file that will land | fixed | `mir-lacks=L0, 2` in `private-rows-facts.js`: red on prototype v4 with that message only, the dump shows the guard after the publish in L's constructor; green on v5; a control at the base (Task 4 Step 3). The census stays the behavioural check |
+| **Claude L4**: the Owners table lacks `publish_this` ending the complete hint | fixed | a row added; the note's row says "advances" |
+| **Claude L5**: the benchmark tool is not under `tools/` and uses best of 7 | listed | spec delta 24, open choice 12 |
+| **Claude nit**: `publish_this` is `build/ctors.rs:34-58` | fixed | |
+| **Claude nit**: the `debug_assert!` calls `ctor_layout`, which fills a cache | fixed | a pure read: `self.ctor_layouts.get(&key).is_some_and(Option::is_some)` (the field is `ctor_layouts`, `mir/build.rs:1138`) |
+| **Claude nit**: the mask could keep cell order by checking one constant offset | not taken | said in Verification 6 and follow-up 14 |
+| **Claude nit**: "own opaque slot" is not in the section 8 map | fixed | a row added |
+| **Claude nit**: the expected-diff tool's first failure on an absolute path | fixed | recorded as a control (`fde-neg-abspath.log`, status 1; Verification 7) |
+| **Claude nit**: timing caveats (unpaired variants, base drift under 2%; the prototype is 0 to 3.3 ns faster on public programs) | fixed | said where the stub and `PlainStore` numbers are quoted and beside the fix5 numbers |
+
+Found while doing this, not by a reviewer: revision 4's `private-fallback.js` had its
+`new` sites in the global script, which never reaches the MIR tier, so it could not have
+shown an inlined constructor even if one existed (the file is reworked; R5 and D6m still
+kill it); `check-raytrace.js` contributes `construct_site_keys` in the tool lane with no
+fixture needed.
+
+Size after the round: production about 274 added, 44 removed (unchanged); 7 tasks
+(unchanged); 17 night-test files (unchanged). Spec deltas 23 and 24 are new; open choices
+10 to 12 are new and are approvals of reductions, not design decisions.
