@@ -4,10 +4,10 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-1b` (branch `pr-1b`).
 
-Revision 5 (2026-12-12): after plan review round 3 (Claude: approved with nits; Codex and
-Astra: changes required, medium and low findings only, at revision 4, `71fafb7`). Each
-finding was checked against `3681f78`, and what a finding named that can run was run on
-prototype v5; see "Plan review round 3". Revisions 3 and 4 answered rounds 1 and 2.
+Revision 6 (2026-12-12): after plan review round 4, a delta review of revision 5
+(`3fbf0cc`; Codex and Astra: changes required, three small items). Each was checked
+against `3681f78` and the one that can run was run on prototype v5; see "Plan review
+round 4". Revisions 3 to 5 answered rounds 1 to 3.
 
 **Goal:** A base-class constructor whose leading field definitions include private fields
 with number-literal initializers (the shape the engine inlines into the constructor) gets a
@@ -99,7 +99,7 @@ revision 4 those of round 2.
     snapshot-tool lane (seven): facts equal (Verification 7);
   - **`construct_site_keys` has a contributor in the snapshot-tool lane** (a
     `Class.create` fixture, and `check-raytrace.js` itself); `class_layout_typed_masks`
-    has none in any dump of this revision, and by reading cannot have one at `3681f78`
+    has none in any dump of this revision: no contributor found at `3681f78`
     (Verification 6);
   - **a class constructor is never inlined at a `new` site** at `3681f78`, so the
     spec's "inlined" variant of the fallback fixture cannot exist (Task 3 Step 6);
@@ -1711,37 +1711,68 @@ void stamp_opaque_row_unrepresentable_key() {
       `CLASS_WORD_SHALLOW`).** A reading, not a test; the fixture pins the word, not
       the absence of a reader.
 
-      *Where a TYPES-only claim can arise* (corrected in revision 5: review round 3,
-      Codex and Astra). Revision 4 named the method-call receiver guard. That guard
-      cannot produce it: `(gt, gs, miss) = if typed_recv { (types, true, exit) } else
-      { (false, false, generic) }` (`build/props.rs:855-858`) gives TYPES with SLOTS or
-      neither. The producer is the named site: `named_site` returns `TypedSite { types:
-      true, slotted: false, .. }` for a typed access by name (`build/props.rs:741-748`;
-      a slotted site sets `slotted: true`, `:788`), and it is reached only for a
-      receiver that is already typed. The typed-site guard copies the two flags into the
-      claim and into the guard unchanged (`guard_layout_or`, `build/guards.rs:278-303`:
-      `types: site.types, slots: site.slotted`), and `GuardLayout { keys, types, slots,
-      closed }` tests exactly the bits asked for (`lower/inst_construct.rs:159-176`). So
-      a MIR value of type "object with TYPES, without SLOTS" has one reachable producer,
-      the typed-by-name site, and the type says it is meant: "`SLOTS` ... independent of
+      *Where a TYPES-only claim can arise: reuse, not production* (corrected in
+      revision 5 and again in revision 6: review rounds 3 and 4). Two things have to be
+      kept apart: the run-time **word** with TYPES and without SLOTS, which exists
+      (measured above), and a MIR **claim** of that shape, `Ty::Obj(keys, true, false)`.
+
+      *No producer of the claim was found on the builder's paths.* Every place that
+      makes a `Ty::Obj`:
+      - the `this` guard of a constructor: `Ty::Obj(keys, types, true)`
+        (`build/guards.rs:219-221`);
+      - a published `this` after its last field: `(t, true)` (`build/ctors.rs:335`);
+      - the method-call receiver guard: `(gt, gs) = (types, true)` for a typed receiver
+        and `(false, false)` otherwise (`build/props.rs:855-858`, `:876`); revision 4
+        named this guard as the producer, which it cannot be;
+      - `proven_recv`'s re-guard: `Ty::Obj(keys, t, site.slotted)`
+        (`build/elems.rs:146-151`), taken for a hinted receiver (`t` false) or for a
+        receiver without SLOTS at a slotted site (`slotted` true), so `(false, _)` or
+        `(_, true)`;
+      - the entry type of an inlined callee and a call's receiver type, which pass on
+        the caller's flags (`build/entry.rs:355`, `build/op_calls.rs:132`); the meet of
+        two slots and the join of two claims, which AND each flag
+        (`mir/build.rs:173`, `mir/types.rs:515-523`) and so cannot make `(true, false)`
+        from inputs that are not already that;
+      - `guard.ctor`, `init_field`, `publish_layout` and escape analysis: `slots: true`
+        (`mir/ops/signature.rs:420-428`, `:1022-1030`, `mir/pea.rs:544-550`).
+      The typed-site guard `guard_layout_or` (`build/guards.rs:278-303`) would make the
+      claim from a site with `types: true, slotted: false`, and `GuardLayout { keys,
+      types, slots, closed }` tests exactly the bits asked for
+      (`lower/inst_construct.rs:159-176`); but the only site with `slotted: false` is the
+      named site, and a named site never reaches that guard (next paragraph). So the
+      claim is **representable** (the type says it is meant: "`SLOTS` ... independent of
       `types` (a type claim holds by name); an access with a slot prediction needs it,
-      one without reads through an IC" (`mir/types.rs:486-498`). From there:
-      - the access itself lowers through the inline cache: `field_op` keeps the slot
-        only with the SLOTS claim (`slot.filter(|_| claim.slots)`, `lower/props.rs:277`,
-        in `:249-277`);
-      - a later access at a **slotted** site on the same receiver does not reuse the
-        claim: `proven_recv` takes the existing value only when `slots || !site.slotted`
-        and otherwise emits a fresh `GuardLayout { types: t, slots: site.slotted }`
-        (`build/elems.rs:123-144`);
+      one without reads through an IC", `mir/types.rs:486-498`) and no reachable
+      producer of it was found in the builder. This is a reading of the producers
+      listed, not a proof that none exists elsewhere.
+
+      *The named site consumes a claim; it does not produce one* (review round 4,
+      Codex: revision 5 called it the producer). `named_site` applies only to a receiver
+      that is already `Ty::Obj(keys, true, _)`, takes the receiver's own key range and
+      returns `TypedSite { types: true, slotted: false, .. }` (`build/props.rs:696-748`;
+      a slotted site sets `slotted: true`, `:788`). Both property callers try
+      `proven_recv` before any guard (the get at `build/props.rs:288-292`, the store at
+      `:424-432`), and for a named site it always returns the existing receiver: the key
+      range is the receiver's, and `slots || !site.slotted` holds because the site is
+      not slotted (`build/elems.rs:123-147`). So the access reuses whatever claim the
+      receiver has, with or without SLOTS, and emits no guard. If a TYPES-only claim
+      did reach it, this is where it would be consumed, and safely:
+      - the access lowers through the inline cache: `field_op` keeps the slot only
+        with the SLOTS claim (`slot.filter(|_| claim.slots)`, `lower/props.rs:277`, in
+        `:249-277`), and a named field has no slot prediction in any case;
+      - a later access at a **slotted** site on the same receiver does not reuse a
+        claim without SLOTS: `proven_recv` then emits a fresh `GuardLayout { types: t,
+        slots: true }` (`build/elems.rs:146-158`), which a word without SLOTS fails;
       - a slot op is not formed from it: `slot_of` begins `o.layout.filter(|c|
         c.slots)?` (`mir/ops/signature.rs:268`);
       - a constructor's `this` is never such a value: `GuardCtor` asks for
         `CLASS_WORD_SLOTS`, plus `CLASS_WORD_SHALLOW` when typed
-        (`lower/inst_construct.rs:199-212`), and the `this` guard of a constructor always
-        asks for SLOTS (`build/guards.rs:219-221`).
+        (`lower/inst_construct.rs:199-212`).
 
-      Representable and without a reachable producer on these paths: `GuardLayout` with
-      `types` and no `slots` from the method-call receiver guard (its two branches, above).
+      So the lowering conclusion does not depend on whether the claim has a producer:
+      a by-slot access needs the SLOTS claim, and the SLOTS claim comes only from a
+      guard that tests the SLOTS bit of the word, which a TYPES-without-SLOTS word
+      fails.
 
       *Every consumer of the claim, and where a by-slot access requires SLOTS* (every
       use of `CLASS_WORD_SHALLOW` under `compiler/src` and of `kWordTypes` under
@@ -2063,7 +2094,7 @@ passed totals, not exit codes alone.
    | the programs the rule protects, pref off, among them the regression class with a probe that it is still stamped | `private-facts-prefoff.js` (Task 3 Step 5), with `manifest-protected.txt` and `expect-protected.tsv`: 1 of 1 equal, 68 MIR functions, `private_inits: 10 found, 10 expected`. The file's own assertion: the regression class's objects are stamped with the validity bits of the public twin. Its row at the base, pref off, is `[a]`, not the spec's `[a, b]` (delta 19) | `protected`, 0 |
    | both field orders with the pref off, base and derived | in the same file (`Base1`/`Der1`, `Base2`/`Der2`) | the same |
    | the benchmark corpora | the engine release's `v8-v5` programs (Verification 7) | `v8v5-six-off`, 0 |
-   | table-union coverage of 14 named tables, each with its contributor | 12 have a contributor in the 148-program manifest; the script names it (`ctor_layouts`, `ctor_layout_masks`, `ctor_stamps`, `ctor_nslots`, `ctor_publish`, `this_layouts`: `night/mir-construct-callee-moves`; `deleg_restamps`: `night/mir-ctor-types`; `deleg_inits`: `night/mir-arguments`; `local_restamp`: `night/mir-method-fuse`; `class_layout_masks`, `class_layout_types`, `lit_stamps`: `night/mir-forin-shape-cache`). **`construct_site_keys`: covered in the snapshot-tool lane**, below. **`class_layout_typed_masks`: no contributor, and none can be written at `3681f78`**, below. With both in `TABLES` for the in-process manifest the gate exits 1 naming both | `full-off`, 0; `tables-uncovered`, 1 |
+   | table-union coverage of 14 named tables, each with its contributor | 12 have a contributor in the 148-program manifest; the script names it (`ctor_layouts`, `ctor_layout_masks`, `ctor_stamps`, `ctor_nslots`, `ctor_publish`, `this_layouts`: `night/mir-construct-callee-moves`; `deleg_restamps`: `night/mir-ctor-types`; `deleg_inits`: `night/mir-arguments`; `local_restamp`: `night/mir-method-fuse`; `class_layout_masks`, `class_layout_types`, `lit_stamps`: `night/mir-forin-shape-cache`). **`construct_site_keys`: covered in the snapshot-tool lane**, below. **`class_layout_typed_masks`: no contributor found at `3681f78`**, below (13 of 14 covered). With both in `TABLES` for the in-process manifest the gate exits 1 naming both | `full-off`, 0; `tables-uncovered`, 1 |
    | a clean pair | `build-prk` against itself on the protected manifest, expecting no `private_inits` | `clean-pair`, 0 |
    | three doctored after-dumps of the regression class | `NOCHANGE_DOCTOR="PROGRAM\|facts or out\|SED"` edits the new side's dump before the comparison and fails if the edit changed nothing. The class's `ctor_layouts`, `ctor_nslots` and `ctor_layout_masks` lines: each `facts differ`. One MIR line (`init_field v21, v68 a` to `b`): `MIR differs`. The spec names the class as the contributor of `deleg_restamps`; it has no such line, so that control is a doctored `deleg_restamps 48` line of `night/mir-stamps` | `doctor-row`, `doctor-nslots`, `doctor-mask`, `doctor-mir`, `doctor-deleg`: 1 each |
    | a run against a build with the revision-8 behaviour | mutant R5 built in `build-p1b`, the protected manifest: `FAIL night/private-facts-prefoff: facts differ: < ctor_nslots 136 = 1` | `mutant-R5-gate`, 1 |
@@ -2085,15 +2116,32 @@ passed totals, not exit codes alone.
    `check-raytrace.js` there; which precondition fails in that lane was not established
    (the resolver is "the snapshot pre-solve", `likelier/mod.rs:206`; follow-up 15). So
    the table is covered by a second evidence script,
-   `/home/user/nm-logs/1b-plan/r5/toollane-1b-r5.sh OLD NEW OUT TABLES PROGRAM...`: each
+   `/home/user/nm-logs/1b-plan/r6/toollane-1b-r6.sh OLD NEW OUT TABLES PROGRAM...`: each
    program is built by `<build>/bin/nightmonkey --shell <build>/bin/js PROGRAM
-   --dump-facts`, both builds must exit 0 with a nonempty dump, the dumps must be
-   byte-equal apart from `private_inits`, and every table in `TABLES` needs a
-   contributor. **Measured** (`toollane-v8v5.log`, status 0): `8 programs, 8 equal, 0
-   failed; ... 0 required tables uncovered`, `table construct_site_keys:
-   check-raytrace`. Its red control: the same script with the twelve in-process tables
-   required of `shared-ctor.js` alone exits 1 naming the six it lacks
-   (`toollane-uncovered.log`). This lane compares facts only (it produces no MIR text).
+   --dump-facts`, both builds must exit 0 with a nonempty dump, **the dumps must be
+   byte-equal with nothing set aside, a `private_inits` line on either build fails the
+   program, and the run fails unless the total of such lines is zero** (review round 4,
+   Astra: revision 5's script stripped the lines, counted them and left the count out of
+   its exit condition, so a spurious row would have passed; no program of this lane's
+   manifest has a private field, so none is expected), and every table in `TABLES`
+   needs a contributor. **Measured again with the r6 script** (`r6/toollane-v8v5.log`,
+   status 0): `8 programs, 8 equal, 0 failed; private_inits lines: 0 (must be 0); 0
+   required tables uncovered`, `table construct_site_keys: check-raytrace`. **Red
+   controls, each log ending with the script's status:**
+   - one unexpected row and nothing else: `check-raytrace.js` with
+     `r6/fx/only-private-row.js` (a privates-only class, whose dumps differ by the one
+     line `private_inits 20:21`): `FAIL only-private-row: the new build wrote 1
+     private_inits lines ...; facts differ: > private_inits 20:21 = %00234.4`, status 1
+     (`r6/toollane-one-unexpected-row.log`). **The r5 script on the same input exits
+     0** (`2 equal, 0 failed; private_inits on the new build: 1`;
+     `r6/toollane-r5-script-same-input.log`): the defect, reproduced;
+   - the eight programs with `r6/fx/one-private.js` (a private field in a class with a
+     public field, whose row changes too): status 1
+     (`r6/toollane-unexpected-private.log`);
+   - a table without a contributor: the twelve in-process tables required of
+     `shared-ctor.js` alone, status 1 naming the six it lacks (run with the r5
+     script, whose table check is unchanged; `r5/toollane-uncovered.log`).
+   This lane compares facts only (it produces no MIR text).
 
    **`class_layout_typed_masks`: the specific precondition that fails.** The dump
    prints the line only when a field's `typed_prims` differs from its `prims`
@@ -2153,7 +2201,7 @@ passed totals, not exit codes alone.
    | Lane | Programs | Result |
    |---|---|---|
    | in-process, `off` and `default` (the gate script; `v8v5-six-off.log`, `v8v5-six-default.log`) | six | status 0 in each mode: `6 equal, 0 failed; 864 MIR functions compared (180 method-cell addresses masked); private_inits: 0 found, 0 expected`. Facts, output and MIR equal. The dumps have 31 constructor rows (crypto 6, deltablue 6, earley-boyer 12, richards 7) |
-   | snapshot tool (`toollane-v8v5.log`; each source with `function main() {}` appended, which the tool requires) | seven, and `shared-ctor.js` | status 0: `8 equal, 0 failed; private_inits on the new build: 0`; facts lines per program 3270, 1323, 3709, 1754, 1106, 813, 301 |
+   | snapshot tool (`r6/toollane-v8v5.log`; each source with `function main() {}` appended, which the tool requires) | seven, and `shared-ctor.js` | status 0: `8 equal, 0 failed; private_inits lines: 0 (must be 0)` (the r6 script, Verification 6); facts lines per program 3270, 1323, 3709, 1754, 1106, 813, 301 |
 
    **Exclusions and prerequisites, recorded:** `check-splay.js` is out of the in-process
    manifest: it calls `gczeal()`, a testing function the night shell does not have, and
@@ -2472,9 +2520,10 @@ one line in each pref-on night test, and the N5 directive stays one line of
 19. **The spec's pref-off gate** (`:1171-1205`) is implemented by the evidence scripts of
     Verification 6, with these differences: `construct_site_keys` has no contributor in
     the in-process lane and is covered in the snapshot-tool lane by a second script;
-    **`class_layout_typed_masks` is not covered**, and by reading cannot have a row at
-    `3681f78` (the row mask and the typed mask are the same function of the same class
-    and name; Verification 6 has the citation and what was tried), which is a reduction
+    **`class_layout_typed_masks` is not covered**: no contributor was found at
+    `3681f78` (by reading, the row mask and the typed mask are the same function of the
+    same class and name, unless the solver's cells change between the two reads;
+    Verification 6 has the citation and what was tried), which is a reduction
     of the spec's table-union requirement that the user is asked to accept (open choice
     10); the regression class's row with the pref off is `[a]` at the base, not `[a,
     b]`, and it has no `deleg_restamps` line, so the probe asserts "stamped as its
@@ -2518,8 +2567,8 @@ this plan's:** 1 (the pref is on by default: default programs change), 2 (no res
 private-bearing target) and 12 (privates-only classes stay rowless). The plan is written
 for the proposed answer to each and says under "Open choices" what the other answer
 costs. Execution should not start before the user has answered them. **Three more are
-reductions of what spec section 8 and its gate ask for, found to be unreachable or
-impractical, and need the user's approval rather than a decision between designs:** 19
+reductions of what spec section 8 and its gate ask for, where what is asked was not
+found reachable or is impractical, and need the user's approval rather than a decision between designs:** 19
 (`class_layout_typed_masks` uncovered), 23 (no inlined variant) and 24 (the benchmark
 harness as evidence); open choices 10 to 12.
 
@@ -2621,12 +2670,18 @@ are open: this plan proposes an answer and does not decide them.**
    assert. Measured for the planned form only: zero exits, and the L shape 5% faster
    than the base.
 
-10. **`class_layout_typed_masks` stays uncovered by the facts gate (proposed), or the
-    gate waits for a program that has the line.** No dump has it, and by reading the
-    producer cannot emit it at `3681f78` (Verification 6). 1b neither writes nor reads
-    the table. Accepting means the spec's "union of 14 tables" is 13 covered and one
-    named as unreachable; the alternative is a follow-up to find out whether the line is
-    dead code, before or after 1b.
+10. **Accept 13 of the spec's 14 tables as the facts gate's coverage (proposed), or
+    hold the gate until `class_layout_typed_masks` has a contributor.** Measured: 12
+    tables have a contributor in the in-process manifest and `construct_site_keys` has
+    one in the snapshot-tool lane; for `class_layout_typed_masks` **no contributor was
+    found at `3681f78`**: no dump of this plan has the line (the 148 night programs, the
+    seven v8-v5 programs in both lanes, three fixtures written for it). The reason
+    offered is a reading, with its qualification (Verification 6): the line needs a
+    row mask and a typed mask that differ, both are `class_view_prims` of the same
+    class and name, so they can differ only if the solver's cells change between
+    `add_row` and `emit_class_rows`, and whether they can was not settled. 1b neither
+    writes nor reads the table. Accepting does not endorse "unreachable": it accepts
+    the measured coverage; follow-up 16 asks whether the line is dead code.
 11. **The fallback fixture has standalone variants only** (delta 23). The spec's
     inlined variants cannot be built, because class constructors are not inlined.
     Proposed: accept, and keep the two `try`/`catch` variants as body variations (they
@@ -2696,7 +2751,7 @@ slot-reporting test hook (not needed).
     which has four rows in the snapshot-tool lane. Which precondition of
     `resolve_shared_ctor_sites` fails there was not established; if the lane is meant
     to have the rows, that is a defect of the base.
-16. **`class_layout_typed_masks` looks unreachable** (Verification 6, open choice 10):
+16. **`class_layout_typed_masks` has no contributor found** (Verification 6, open choice 10):
     either the typed-tier mask of `emit_class_rows` is dead code, or its intended input
     is not the one `add_row` already used.
 17. **A facts corpus in the repository.** The benchmark manifest is the engine release's
@@ -2824,7 +2879,7 @@ run was run on prototype v5 (`/home/user/nm-logs/1b-plan/r5/`).
 
 | Finding | Disposition | What was done, and the evidence |
 |---|---|---|
-| **Codex M, Astra 1**: the TYPES-without-SLOTS audit cites a producer that cannot produce the claim | fixed, by reading | confirmed: the method receiver guard gives `(types, true)` or `(false, false)` (`build/props.rs:855-858`). The trace now starts at `named_site` (`types: true, slotted: false`, `:741-748`), through `guard_layout_or` (`build/guards.rs:278-303`), to the IC fallback of `field_op` (`lower/props.rs:277`), the re-guard of `proven_recv` (`build/elems.rs:123-144`), `slot_of` (`signature.rs:268`) and `GuardCtor` (`inst_construct.rs:199-212`); the representable claim with no reachable producer is named (Task 6) |
+| **Codex M, Astra 1**: the TYPES-without-SLOTS audit cites a producer that cannot produce the claim | fixed, by reading; **corrected again in round 4** | confirmed: the method receiver guard gives `(types, true)` or `(false, false)` (`build/props.rs:855-858`). Revision 5 then named `named_site` as the producer, which was also wrong: it consumes an existing claim (round 4). The lowering trace holds as written: the IC fallback of `field_op` (`lower/props.rs:277`), the re-guard of `proven_recv` at a slotted site (`build/elems.rs:123-158`), `slot_of` (`signature.rs:268`) and `GuardCtor` (`inst_construct.rs:199-212`) |
 | **Claude nit**: the audit's "every consumer" omits the guard-miss census and `drop_types` | fixed | two rows added (`lower/guards.rs:59`, `lower/stamps.rs:314-349`); neither reads a slot |
 | **Codex M, Astra 2, Claude nit**: delta 19 drops two tables after a fixture that could not reach either producer | fixed for one table; the other is an approval item | `construct_site_keys`: a delegation-only `Class.create` fixture with two prototypes has the rows in the snapshot-tool lane, and so has `check-raytrace.js`; a second gate script compares that lane (status 0, contributor printed; red control status 1). In the in-process lane the idiom yields no row, for `mir-apply-wrapper.js` and raytrace alike; the reason is not established (follow-up 15). `class_layout_typed_masks`: three targeted fixtures in both lanes and every other dump have no line; the failed precondition is that the row mask and the typed mask are `class_view_prims` of the same class and name (Verification 6). Not proven by a test: open choice 10 |
 | **Astra 3**: delta 21 drops the benchmark facts comparison although the engine release has `v8-v5` | fixed | the seven `check-*.js` programs are the benchmark manifest. Run now, base against prototype v5: in-process, six programs, `off` and `default`, status 0, 864 MIR functions, facts, output and MIR equal; snapshot tool, seven programs, status 0, facts equal. Excluded in-process: `check-splay.js` (`gczeal` is not defined in the night shell; exits 3 on both builds). None has a private field, which Verification 7 says |
@@ -2852,3 +2907,18 @@ fixture needed.
 Size after the round: production about 274 added, 44 removed (unchanged); 7 tasks
 (unchanged); 17 night-test files (unchanged). Spec deltas 23 and 24 are new; open choices
 10 to 12 are new and are approvals of reductions, not design decisions.
+
+### Plan review round 4
+
+A delta review of revision 5 (`3fbf0cc`): Codex and Astra **CHANGES REQUIRED**, three
+small items; every other round-3 disposition was accepted. Evidence:
+`/home/user/nm-logs/1b-plan/r6/`.
+
+| Finding | Disposition | What was done, and the evidence |
+|---|---|---|
+| **Codex**: Task 6's trace calls `named_site` the producer of a TYPES-only claim; it consumes one | fixed, by reading | confirmed: `named_site` requires `Ty::Obj(keys, true, _)`, inherits the receiver's key range and is not slotted (`build/props.rs:696-748`); both property callers try `proven_recv` first (`:288-292`, `:424-432`), which returns the existing receiver for such a site (`build/elems.rs:123-147`), so no guard is emitted and `guard_layout_or` is not reached with a named site. The audit now separates the two: every maker of a `Ty::Obj` is listed with the flags it can give, none gives `(true, false)`, so the claim is representable with no producer found; the named site is where one would be reused. The `field_op`/`slot_of`/`GuardCtor` conclusion is kept and stated as independent of the producer question. The round-3 disposition is corrected in place |
+| **Astra Medium**: the snapshot-tool gate strips `private_inits` and leaves their count out of its exit condition | fixed, run | `toollane-1b-r6.sh`: dumps compared whole; a `private_inits` line on either build fails the program and a nonzero total fails the run. Passing run again: status 0 (8 equal, 0 lines). Red controls: one unexpected row and no other difference, status 1, where the r5 script on the same input exits 0; a private field whose row also changes, status 1 (Verification 6) |
+| **Codex nit, Astra Low**: the table summary and open choice 10 state unreachability categorically | fixed | both say "no contributor found at `3681f78`"; choice 10 is the acceptance of 13-of-14 coverage and carries Verification 6's qualification (the cells could change between the two reads; not settled); delta 19, follow-up 16 and "What was measured" reworded the same way |
+
+Size after the round: unchanged (production about 274 added, 44 removed; 7 tasks; 17
+night-test files). No delta and no open choice is new.
