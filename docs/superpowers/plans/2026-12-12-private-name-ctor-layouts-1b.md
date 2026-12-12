@@ -4,7 +4,8 @@
 > Read `AGENTS.md` and `docs/agents/org.md` first. Work only in the worktree
 > `/home/user/nightmonkey/.worktrees/pr-1b` (branch `pr-1b`).
 
-Revision 2 (2026-12-12): the runtime half was built and measured; see the Review log.
+Revision 3 (2026-12-12): after plan review round 1 (Claude, Codex, Astra: changes required).
+Every route the reviewers named was run on the prototype; see "Plan review round 1".
 
 **Goal:** A base-class constructor whose leading field definitions include private fields
 with number-literal initializers (the shape the engine inlines into the constructor) gets a
@@ -39,58 +40,70 @@ one pinned count (`scripts/test-layout-table.py`). **No ABI change** (the wire i
 
 ## What was measured for this plan, and what was not
 
-**Read this first.** Revision 1 was written without an engine build and marked everything in
-`runtime/` **derived**. The user then allowed one build directory,
-`/home/user/nm-engine/build-p1b`. For revision 2 the whole prototype (compiler and runtime
-halves) was built there from a scratch clone of `3681f78` and run. In this revision a
-statement about behaviour was observed on that prototype unless it is marked **derived**,
-**predicted** or **not run**.
+**Read this first.** A statement about behaviour in this plan was observed on the prototype
+unless it is marked **derived**, **predicted** or **not run**. Revision 1 had no engine
+build; revision 2 built and ran the whole prototype in `/home/user/nm-engine/build-p1b`;
+revision 3 ran the routes and test designs the three reviewers of round 1 named.
 
-- **The prototype.** `/home/user/nm-logs/1b-plan/proto-v2.patch` (production code) and
-  `proto-v2-with-tests.patch` (with the C++ cases). It is a prototype: not written
-  test-first, without `admit_this_event` and the group-table line, and none of the Rust unit
-  tests of Tasks 1 to 3 exist. `build-p1b` holds a build of it **plus a scratch-only debug
-  print** (`NIGHT_DBG_ATOMS`, in `BuildAtomIds`) that must never reach the branch: the
-  executing agent rebuilds `build-p1b` from the worktree before relying on it.
-- **Measured on the prototype** (evidence under `/home/user/nm-logs/1b-plan/`, fixtures and
-  goldens in its `fx/`; timing and census under `/home/user/nm-logs/1b-step0/`):
-  - configure and build exit 0; the revision-1 C++ compiled unchanged;
-  - `python3 scripts/test-layout-table.py`: 105 passed (104 at the base);
-  - class words in the AOT lane, base against prototype (Task 6, `private-ctor-path.js`);
-  - the stamp matrix, all six rows and their named controls (Task 5);
-  - the add check: own-row cases, the private past the own row, the foreign private (Task 5);
-  - the vouch: TYPES kept on a private define, dropped on a public computed define (Task 6);
-  - the reader fixtures of the two extension loops, with the alias found (Task 7);
-  - the runtime mutants D1 to D7, D4a to D4c, V1 to V4, L1 to L4, and the compiler mutant
-    S5, each built in `build-p1b` (tables in Tasks 1, 5, 6, 7; logs `fx/mutants-1.log`,
-    `fx/mutants-2.log`, `gate-off-mutant-S5.log`);
-  - night tests: 148 passed, 0 failed in each of the four tiers (strict AOT and interpreter
-    on the final prototype; baseline and mir-stress on the prototype before the
-    privates-only rule of Task 3);
-  - both facts gates over the 148 night tests (Verification 6 and 7), and the strict gate
-    red on S5;
-  - the in-process facts diff of Priv against the host tool's and against Task 3 Step 5;
-  - census: zero taken exits in Priv and PrivSum with no allowance;
-  - timing: six paired passes, twice (Measurement).
-- **Predictions of revision 1 that were wrong** (each is corrected where it stood):
-  1. the timing expectation, 2.14x to 2.30x: measured **3.08x** (Measurement, with the
-     cause);
-  2. mutant D2 is killed by the C++ case only, not by matrix f (Task 5);
-  3. the add-check control "wrong slot, with an extension installed: advance-ineligible":
-     the word stays eligible, only CLOSED is cleared (Task 5);
-  4. the non-extensible vouch case cannot be observed: `Object.preventExtensions` zeroes
-     the class word (Task 6);
-  5. how the matrix receivers are made: a constructor without a row has word 0, not a
-     keyless sentinel, and the MIR tier publishes before `this` escapes, so a probe after
-     the last field sees a stamped word, private-last rows included (Task 5);
-  6. V2 has a killing fixture after all (Task 6);
-  7. a privates-only class should **not** get a row: it gains nothing and its construction
-     got 31% slower (Task 3, spec delta 12, open choice 7).
-- **Not run on the prototype:** the Rust-side mutants (S1 to S4, S6, S7, C1 to C4, R1 to R7,
-  N1 to N4: their tests are not written); the Rust unit tests of this plan; full jit-tests
-  in either lane; the snapshot round trip; the baseline and mir-stress tiers on the final
-  prototype (they ran on the one before the privates-only rule); the benchmark corpora of
-  Verification 7; `cargo clippy` (`cargo fmt --check` passed).
+- **The prototype.** `/home/user/nm-logs/1b-plan/r3/proto-v3-with-unit-tests.patch` (all
+  production code, and the Rust unit tests of Task 1 and of the row-mask rule of Task 3);
+  the C++ cases are in `/home/user/nm-logs/1b-plan/proto-v2-with-tests.patch`. It is a
+  prototype: not written test-first, and the Rust unit tests of Tasks 2 to 4 do not exist.
+  `build-p1b` holds a build of it **plus a scratch-only debug print** (`NIGHT_DBG_ATOMS`,
+  in `BuildAtomIds`) that must never reach the branch: the executing agent rebuilds
+  `build-p1b` from the worktree before relying on it.
+- **Measured in revision 2** (evidence under `/home/user/nm-logs/1b-plan/`, fixtures and
+  goldens in its `fx/`; timing and census under `/home/user/nm-logs/1b-step0/`): configure
+  and build; `scripts/test-layout-table.py` 105 passed; class words; the stamp matrix; the
+  add check; the vouch; the two extension-loop reader fixtures; runtime mutants D1 to D7,
+  D4a to D4c, V1 to V4, L1 to L4 and the compiler mutant S5; night tests in four tiers;
+  both facts gates; the in-process facts diff of Priv; the census; the first timing.
+- **Measured in revision 3** (evidence under `/home/user/nm-logs/1b-plan/r3/`: `fx/`,
+  `compiler-mutants/`, `snapshot/`, the gate files; timing under
+  `/home/user/nm-logs/1b-step0/r3/`):
+  - three routes to a foreign private on a receiver that is still constructing, and with
+    them mutant D6m **killed** (Task 5);
+  - the own-row reader fixtures, and with them L3 and L4 **killed** (Task 7);
+  - a `new` site that runs another callee than the one predicted, in both pipelines
+    (Task 5, "What a key proves");
+  - compiler mutants C3, C4, N3, N4, N3+N4, R1, R2, S6 and a reachability mutant of the
+    prefill stop, each built in `build-p1b`; unit mutants S1 to S4 and R7 under
+    `cargo test` (the tables of Tasks 1 to 4 and 7);
+  - the row-mask rule at `LayoutPlan::add_row` with its three unit tests (Task 3);
+  - the corrected `admit_this_event` tests, green on the prototype and red on S1 to S4;
+  - the vouch built on `PlainStore`, timed against the four-condition one (Task 6);
+  - a pref-off fixture with private-then-public fields in a base class, a derived class
+    and a non-inlinable initializer; a mixed fixture at the default pref (Verification 6,
+    7);
+  - the gate rewritten (manifest of `3681f78`, pref cohorts, exact `private_inits`,
+    per-program MIR), green in both modes and red on three tampered expectations;
+  - the `fields` and `class` jit-test directories in both lanes, on both builds;
+  - `scripts/snapshot-roundtrip.sh` on both builds;
+  - night tests on the final prototype: 148 passed, 0 failed in each of the four tiers;
+  - a second timing set that re-measures the per-define cost (Measurement).
+- **Statements of revision 2 that review round 1 showed wrong** (each corrected where it
+  stood; the full list of findings is in "Plan review round 1"):
+  1. "D6m, L3, L4 and the foreign-private-first case are not expressible, the own-row
+     mutants are equivalent": all four are reachable and all three mutants are killed;
+  2. "only `group_tables` is built from row masks": `region_tables` is too
+     (`emit.rs:1387`), from the same `prefix_masks`;
+  3. "a privates-only class whose public names come from a two-phase delegate keeps its
+     private row": it gets no row, and `ctor_nslots` goes from 1 to 3 (Task 3);
+  4. the test `write_private_leaves_the_legacy_caps` could not pass on correct code;
+  5. "under `--pipeline baseline` no class has TYPES": a class with privates has it there
+     where its public twin has not (Task 6);
+  6. "the vouch and D6 are where none of the remaining time goes, so it is the engine's
+     add path": the timing shows a difference between programs, not where it is spent
+     (Measurement).
+- **Predictions of revision 1 that were wrong**, corrected in revision 2: the timing
+  expectation (3.08x measured, not 2.14x to 2.30x); D2's killer (the C++ case only); the
+  foreign private on a stamped `[P, a]` (stays eligible); the non-extensible vouch case
+  (no word to observe); the matrix receivers; V2 (has a fixture); privates-only rows.
+- **Not run on the prototype:** the Rust unit tests of Tasks 2 to 4 and their mutants (C1,
+  C2, R3 to R6, R8, N1, N2); full jit-tests in either lane; scoped jstests (the local
+  engine release has no jstests sources: `testsrc/js/src/tests` holds only `Math` and
+  `reflect-parse`); the benchmark corpora of Verification 7; `cargo clippy` (`cargo fmt
+  --check` passed).
 - **Read, not run:** the engine path of the vouched define, in `yurt-firefox` patches
   (`patches/0009`, `0010`) and a local Firefox 161 checkout (`/home/user/ffwork/ff`,
   `js/src/vm/NativeObject.cpp`). Task 6 says what was read.
@@ -185,27 +198,27 @@ questions for 1b's plan"), and the measurement of decision b.
 - **Every commit passes** `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 - **Mutants are run at execution and reported per sample** (the tests that failed and the
-  first diagnostic). The mutant tables below are **predictions**: none was run by the
-  planner unless the table says **measured** (revision 2 ran the runtime mutants and S5 on
-  the prototype; the Rust-side ones wait for their unit tests). A measured mutant is run
+  first diagnostic). A mutant table row is a **prediction** unless it says **measured**
+  (revision 2 ran
+  the runtime mutants and S5 on the prototype; revision 3 ran D6m, L3, L4, C3, C4, N3, N4,
+  R1, R2, R7, S1 to S4, S6; the others wait for their unit tests). A measured mutant is run
   again at execution, on the branch's code and the committed tests. A mutant that survives
   is a finding to report, not a row to delete.
 - **Scratch edits never reach a commit**: one file, build, run, `git checkout -- <file>`;
   `git status --porcelain` before every commit.
-- **Proportion.** Spec: 185-245 production lines, 6 tasks. Plan: about 235 added, 36
+- **Proportion.** Spec: 185-245 production lines, 6 tasks. Plan: about 255 added, 43
   removed, 7 tasks (Estimates). If the diff passes about 2x the plan, stop and tell the
   user.
 - **Disk.** `/home/user/nm-engine/build-p1b` exists (1.9 GB) and is the one build directory
   the user allowed; reuse it, and `/home/user/nm-engine/build-prk` as the base build.
-  **2.2 GB free at revision 2**, under the 2.5 GB the coordinator asked to keep (the build
-  took 4.9 to 3.0; about 0.7 GB more went to files that are not this work's). A debug cargo
-  test target is about 2.3 GB with
-  `export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`: it
-  does **not** fit next to `build-p1b` today. Check `df -h /home/user` first and report to
-  the coordinator before `cargo test`; do not delete anything that is not this task's. A
-  gate run writes about 250 MB of `.wasm` per build: delete each output directory after its
-  comparison. Mutants rebuild in place in `build-p1b` (runtime-only rebuild about 7 s, a
-  compiler change about 70 s).
+  **9.4 GB free at revision 3** (the user had other outputs deleted after revision 2 found
+  2.2 GB); keep at least 3 GB free and check `df -h /home/user` before each build. The
+  Rust gates fit: the unit-test target of `night-compiler` is 0.6 GB with
+  `export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`
+  (measured), the whole workspace about 2.3 GB. Use one cargo target directory outside the
+  worktree and say where. A gate run writes about 175 MB per mode: delete each output
+  directory after its comparison. Mutants rebuild in place in `build-p1b` (runtime-only
+  rebuild about 7 s, a compiler change about 80 s). Delete only this task's own files.
 - **Environment trap.** An `rm` guard on `PATH` refuses `rm` from scripts; at the base
   `python3 -m unittest discover -s scripts/tests` reports 234 tests with 22 failures, all in
   `test_snapshot_roundtrip.py`. Base behaviour on this machine; do not work around it.
@@ -222,7 +235,8 @@ questions for 1b's plan"), and the measurement of decision b.
 | 1 | scanner ops | `compiler/src/likelier/scan.rs`: `special()` `:1086-1150`, generic path `:1298-1314`, `get_aliased_var` `:1719-1733` (`CKey::Aliased { scope, slot }`) | both ops take the generic path: operands popped, results unknown |
 | 2 | `this` events | `scan.rs`: `primary_events` `:58`, `TEvent` `:68`, `ScanTables` `:89`, `record_this_event` `:301-318` | `Write`, `Deleg`, `DelegM`; caps 64 primary, 128 total |
 | 3 | facts | `compiler/src/facts.rs:265` (next to `apply_sites`), `compiler/src/likelier/dump.rs:51` | no private fact |
-| 4 | rows | `compiler/src/likelier/emit.rs`: `CtorRowExpander` `:211-325` (`collect` match `:298-307`), `emit_ctor_publish` match `:695-699`, `collect_rows` (three `expand` calls near `:788`, `:801`, `:809`; `row_is_prefix` `:812`), suffix test `:1265`, `emit_class_rows` `:2868-2954` (group tables copied near `:2949`) | rows hold names only |
+| 4 | rows | `compiler/src/likelier/emit.rs`: `CtorRowExpander` `:211-325` (`collect` match `:298-307`, the cap count `:319`), `emit_ctor_publish` match `:695-699`, `collect_rows` (three `expand` calls near `:788`, `:801`, `:809`; `row_is_prefix` `:812`), suffix test `:1265`, `emit_class_rows` `:2868-2954` (group tables copied near `:2949`) | rows hold names only |
+| 4a | row masks | `emit.rs`: `LayoutPlan::add_row` `:1576-1603` ("the one place a layout row is created"), read by `name_mask` `:330`, `prefix_masks` `:344` for the group tables (`assign_keys`, `:1193`) and the region tables (`add_region_tables`, `:1387`), by `table_slot_fact` `:1609` (the readers at `:2445-2549`, `:2489`, `:2831`) and by `emit_class_rows` | a private id's mask is whatever its class-view cell holds; empty today only because nothing writes that cell |
 | 5 | builder | `compiler/src/wasm/mir/build/op_objects.rs:91-107` (`InitHiddenElem` to `RtOp::InitElem`), `build/ctors.rs`: `ctor_stamp` `:9-25`, `make_ctor_layout` `:122-178`, `ctor_set` `:240-330` | the hint advances only on `init_field` |
 | 6 | compiler D9 | `compiler/src/wasm/mir/stamp.rs` (`early_key`, `row_is_prefix`, `restamp_args`), `compiler/src/wasm/translate.rs:1457-1479` (`StampCtorIn`), `compiler/src/wasm/mod.rs:1325-1355` (the one `StampCtorIn` literal outside tests), `lower/stamps.rs:12-108` (`ctor_stamp_inline`, exact arm), `:463-552` (inline restamp), `baseline/codegen.rs:229-245` | every row may take the keyless arm and prefix-keyed restamps |
 | 7 | runtime D9 | `runtime/NightLayoutTable.h:60-125` (`NightRowStampAllowed(rows, layoutId)`), `runtime/NightRuntime.cpp`: `night_runtime_ctor_stamp` `:5647-5670`, `night_runtime_ctor_restamp` `:5675-5714` | blanket refusal of an opaque-bearing row (1a) |
@@ -239,11 +253,13 @@ questions for 1b's plan"), and the measurement of decision b.
 | Whether a `this` event is admitted (dedup and caps) | `record_this_event` (through the pure `admit_this_event`) | the op handlers call it; `primary_events` stays the reader's count |
 | Which private defines enter a constructor's row | `CtorRowExpander::expand_ctor_row` (`emit.rs`) | the three constructor-row call sites call it; `collect` and `emit_ctor_publish` drop `WritePrivate` |
 | "A generic private define advanced the predicted state" | `ctor_note_private_add` (`build/ctors.rs`) | `op_objects.rs` calls it after the define; nothing else touches the hint for a private |
-| Which stamps a row with a private id may take, compiler | `stamp::own_key_only` (`mir/stamp.rs`), stored once as `StampCtorIn.own_key_only` in `layout_env` | `ctor_stamp` (first stamp: exact arm) and `restamp_args` (no restamp), which both tiers share |
-| The same, runtime | `NightRowStampAllowed(rows, layoutId, word)` (`NightLayoutTable.h`) | both helpers ask it once, after the word's own gates and before anything is written |
+| Which stamps a row with a private id may take, compiler | `stamp::own_key_only` (`mir/stamp.rs`), stored once as `StampCtorIn.own_key_only` in `layout_env` (`wasm/mod.rs:1343`, the one literal) | MIR's first stamp: `ctor_stamp` picks the exact arm. Restamps, both tiers: `restamp_args` returns none (MIR `build/ctors.rs:110`; baseline `codegen.rs:240-244` and `codegen/stamps.rs:82`, all through `typed_restamp_args`). **The baseline first stamp is not the compiler's**: `codegen.rs:230-236` passes the id to the runtime helper, and the runtime row below decides |
+| The same, runtime (every helper stamp: the baseline tier's first stamp and restamps, MIR's slow paths) | `NightRowStampAllowed(rows, layoutId, word)` (`NightLayoutTable.h`) | both helpers ask it once, after the word's own gates and before anything is written |
 | Which add a private key may be at an opaque slot | `NightAddPropCheck` (D6) | the engine hook's one callee |
-| When a private define is a plain add that keeps TYPES | the four-condition test in `night_runtime_init_elem` | baseline and MIR both call this helper |
-| "An opaque entry carries no claim" in class rows and group tables | `emit_class_rows` (1a) | Task 3 adds the group-table test |
+| When a private define is a plain add that keeps TYPES | the four-condition test in `night_runtime_init_elem` (its own predicate, not `PlainStore`: Task 6 says why) | baseline and MIR both call this helper |
+| "An opaque entry carries no claim": row masks, and every table built from them (group, region) | `LayoutPlan::add_row` (Task 3) | `prefix_masks`, `name_mask`, `table_slot_fact` and the class rows read the row |
+| The same for the class-view claims of a class row (types, typed prims) | `emit_class_rows` (1a) | unchanged |
+| What a stamp of an opaque-bearing row proves | "What a key proves" under Task 5 (a contract, not code) | D6, D9 and `NightSlotsCovered` each enforce their part |
 
 ## File structure
 
@@ -254,38 +270,38 @@ questions for 1b's plan"), and the measurement of decision b.
 | `compiler/src/wasm/mir/stamp.rs`, `compiler/src/wasm/translate.rs` (`StampCtorIn`), `compiler/src/wasm/mod.rs`, `compiler/src/wasm/mir/build/ctors.rs` (`ctor_stamp`) | 2 | production |
 | `compiler/src/wasm/mir/stamp.rs` and `compiler/src/wasm/translate.rs` (tests) | 2 | test |
 | `compiler/src/likelier/emit.rs` (`expand_ctor_row`, three call sites) | 3 | production |
-| `compiler/src/likelier/emit.rs` (tests), `tests/jit-test/night/private-rows-facts.js` (new) | 3 | test |
+| `compiler/src/likelier/emit.rs` (tests), `tests/jit-test/night/private-rows-facts.js`, `private-rows-last.js` (new) | 3 | test |
 | `compiler/src/wasm/mir/build/ctors.rs`, `build/op_objects.rs` | 4 | production |
-| `tests/jit-test/night/private-ctor-hint.js` (new) | 4 | test |
+| `tests/jit-test/night/private-ctor-hint.js`, `private-ctor-hint-deleg.js` (new) | 4 | test |
 | `runtime/NightLayoutTable.h`, `runtime/NightRuntime.cpp` | 5 | production |
-| `tests/runtime/layout_table_test.cpp`, `scripts/test-layout-table.py`, `tests/jit-test/night/private-add-check.js`, `private-stamp-matrix.js` (new) | 5 | test |
+| `tests/runtime/layout_table_test.cpp`, `scripts/test-layout-table.py`, `tests/jit-test/night/private-add-check.js`, `private-stamp-matrix.js`, `private-stamp-keyless.js` (new) | 5 | test |
 | `runtime/NightRuntime.cpp` (`night_runtime_init_elem`) | 6 | production |
 | `tests/jit-test/night/private-vouch.js`, `private-ctor-path.js` (new) | 6 | test |
-| `tests/jit-test/night/private-readers.js` (new) | 7 | test |
+| `tests/jit-test/night/private-readers.js`, `private-readers-own-add.js`, `private-readers-own-table.js`, `private-no-prefill.js` (new) | 7 | test |
+| `tests/jit-test/night/private-facts-mixed.js`, `private-facts-prefoff.js` (new; gate fixtures, no hook words) | 3 | test |
 
 ## Task 0: rebuild from the branch, and what is left to measure
 
-No commit. Revision 2 already measured most of what revision 1 put here (the build, the
-acceptance condition of spec 6.3, the words, the matrix, the mutants of the runtime half).
-What remains before Task 1:
+No commit. What remains before Task 1:
 
 - [ ] `df -h /home/user` (see "Disk"). Rebuild `/home/user/nm-engine/build-p1b` from the
       worktree at `3681f78` (it currently holds the prototype with a scratch debug print):
       the configure line is in `/home/user/nm-logs/1b-plan/p1b-configure.log`
       (`-DNIGHT_TEST_HOOKS=ON`, the dist and toolchain of `build-prk`).
-- [ ] Base totals not yet measured: `cargo test --workspace --locked` with the default
-      features (the prototype run, with `--no-default-features --features ff161`: lib 152,
-      `domtree_diff` 5, `reducify_limit` 3, `night_snapshot` 3, `digest-validation` 3,
-      `nightmonkey` main 2, `wasm_jit_runner` 3); full jit-tests in both lanes on
-      `build-prk` (1a's record: 14297 AOT, 14453 interpreter). Already measured at the base
-      and on the prototype: `python3 scripts/test-layout-table.py` 104, night tests 148 in
-      each of the four tiers.
-- [ ] Confirm `ThrowCondition::ThrowHas == 0` in the pinned engine's headers and that a
-      field define's `CheckPrivateField` carries it while `this.#x`, `this.#x = v` and
-      `#x in o` do not (`dis` in `js-inproc`). Task 1 depends on it. Measured indirectly
-      twice: the define's operands are `0 3`, and mutant S5 (operands kept for every use)
-      moves the facts of `mir-misc-ops.js` and `mir-rare-ops.js` while the rule as written
-      moves none.
+- [ ] Base totals not yet measured: `cargo test --workspace --locked` and `cargo clippy
+      --workspace --all-targets --locked -- -D warnings` with the default features (the
+      prototype's `night-compiler` lib alone: 152 tests at the base); full jit-tests in
+      both lanes on `build-prk` (1a's record: 14297 AOT, 14453 interpreter).
+- [ ] The scoped jstests `AGENTS.md` asks for ("For affected language semantics") need the
+      jstests sources, which the local engine release lacks. Fetching them
+      (`scripts/fetch-engine-release.sh --jstests true`) is a download: ask the coordinator
+      before doing it. Then record the base totals of the scope in Verification 5 in both
+      lanes.
+- [ ] The name of the operand: `dis` shows `CheckPrivateField 0 3` for a field define,
+      `1 5` for `this.#x`, `1 6` for `this.#x = v` and `2 3` for `#x in o` (measured,
+      `r3/dis3.js`), so "operand 0 is the define" holds. The engine dist ships no header
+      that names the enum; confirm against the pinned source that 0 is
+      `ThrowCondition::ThrowHas` and name it so in the comment, or say "operand 0" there.
 - [ ] Re-read the vouch's engine path at the pinned tag (Task 6 Step 1).
 
 **Already measured (do not redo, but stop if the branch's build disagrees):**
@@ -297,8 +313,17 @@ What remains before Task 1:
   the prototype the same object is `000b0002`: id 2, SLOTS, TYPES, CLOSED, the flags of the
   public twin `Pub`.
 - *D6 sets the field bit.* `class C { #p = 0; constructor(i) { probe(this); this.a = i } }`:
-  in the probe the word is constructing with `C`'s key, field set `0b1`, SLOTS, TYPES. At
-  the base it is already without SLOTS.
+  in the probe the word is constructing with `C`'s key, field set `0b1`, SLOTS. At the base
+  it is already without SLOTS.
+- *The engine's own class and private-field tests.* `scripts/run-jit-tests.sh "$R/testsrc"
+  "$B" -- --format=automation fields class`: 139 passed, 0 failed in the AOT lane and 141
+  passed, 0 failed in the interpreter lane, on the prototype and on `build-prk` alike
+  (`r3/jit-subset-*.log`; "137" and "139 passing execution results verified").
+- *Inlined field defines come before anything a parameter default can run.* `dis` of
+  `class D { #x = 0; y = 1; constructor(a = f(), b) { ... } }`: `InitHiddenElem` and
+  `InitProp "y"` at pcs 31 and 38, the default's call at 73 (`r3/dis2.js`).
+- *Night tests* on the final prototype: 148 passed, 0 failed in each tier
+  (`r3/p1b-v3-night-{aot,interp,baseline,stress}.log`).
 
 ## Task 1: the scanner sees a private define on `this`
 
@@ -306,7 +331,20 @@ What remains before Task 1:
 
 **What changes.** Two ops leave the generic path. A new event, `WritePrivate(NameId)`, with
 its own dedup and cap. A site-keyed fact. **No row changes in this task**: both readers of
-the events drop the new variant.
+the events drop the new variant. `heap.rs:787-789` (a constructor with no `Write` event is
+a shared-generated one) matches on `Write` only and is not edited: a class constructor with
+privates and only apply delegates is classified as at the base.
+
+**The receiver rule (spec delta 15, measured).** At the base both ops take the generic
+path, which pushes a fresh empty entry for the result. `init_hidden_elem` pushes the same
+`obj` entry back, for **every** `InitHiddenElem`, also in a pref-off initializer function
+and in a derived class. The entry is popped by the `Pop` that follows each field define,
+so nothing downstream should move, and nothing does: for
+`class Base1 { #p = 1; a = 2; b = 3 }`, `class Der1 extends Base1 { #q = 4; c = 5 }` and
+`class NonInl { #r = f(); d = f(); e = 1 }` with the pref forced off, the prototype's facts
+differ from the base's by three `private_inits` lines and the MIR is byte-equal
+(`r3/compiler-mutants/prefoff.off.factsdiff`). That program is the gate fixture
+`private-facts-prefoff.js` (Verification 6).
 
 **The operand rule (a spec delta, measured).** The spec expected that modelling the two ops
 could move a site-level table (`:272-275`). It did: with `CheckPrivateField` keeping its
@@ -319,73 +357,96 @@ from the base by one `private_inits` line each and nothing else
 
 - [ ] **Step 1: red.** Add to `scan.rs` the stub
       `fn admit_this_event(_: &[TEvent], _: &TEvent) -> Admit { Admit::Push }` with
-      `enum Admit { Push, Duplicate, Capped }`, the variant `TEvent::WritePrivate(NameId)`
-      (with the two `emit.rs` arms so the crate compiles), and a test module:
+      `#[derive(Debug, PartialEq)] enum Admit { Push, Duplicate, Capped }` (`assert_eq!`
+      needs both derives), the variant `TEvent::WritePrivate(NameId)` (with the two
+      `emit.rs` arms so the crate compiles), and this test module, which compiles and runs
+      as written on the prototype (`Deleg` and `DelegM` carry a `Pc`):
 
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::constants::LAY_CAP;
-    fn ids(n: usize) -> (Vec<NameId>, Vec<NameId>) {
-        let mut names = crate::ids::Names::default();
-        let public = (0..n).map(|i| names.intern_str(&format!("f{i}"))).collect();
-        let private = (0..n).map(|i| names.intern_private(1, i as u32)).collect();
-        (public, private)
+
+    fn privates(names: &mut crate::ids::Names, n: usize) -> Vec<TEvent> {
+        (0..n as u32)
+            .map(|i| TEvent::WritePrivate(names.intern_private(1, i)))
+            .collect()
     }
+    fn write(names: &mut crate::ids::Names, i: usize) -> TEvent {
+        TEvent::Write(names.intern_str(&format!("w{i}")))
+    }
+    fn delegm(i: u32) -> TEvent {
+        TEvent::DelegM(Pc::new(i))
+    }
+
     /// A private define is deduplicated like a write, and against its own
     /// kind only.
     #[test]
     fn write_private_dedups() {
-        let (_, p) = ids(2);
-        let ev = [TEvent::WritePrivate(p[0])];
-        assert_eq!(admit_this_event(&ev, &TEvent::WritePrivate(p[0])), Admit::Duplicate);
-        assert_eq!(admit_this_event(&ev, &TEvent::WritePrivate(p[1])), Admit::Push);
+        let mut names = crate::ids::Names::default();
+        let p = privates(&mut names, 2);
+        let ev = [p[0].clone()];
+        assert_eq!(admit_this_event(&ev, &p[0]), Admit::Duplicate);
+        assert_eq!(admit_this_event(&ev, &p[1]), Admit::Push);
     }
+
     /// Its cap is its own: LAY_CAP private defines, whatever else is there.
     #[test]
     fn write_private_has_its_own_cap() {
-        let (f, p) = ids(LAY_CAP + 1);
-        let mut ev: Vec<TEvent> = f.iter().map(|&n| TEvent::Write(n)).collect();
-        ev.extend(p[..LAY_CAP].iter().map(|&n| TEvent::WritePrivate(n)));
-        assert_eq!(admit_this_event(&ev, &TEvent::WritePrivate(p[LAY_CAP])), Admit::Capped);
-        ev.pop();
-        assert_eq!(admit_this_event(&ev, &TEvent::WritePrivate(p[LAY_CAP])), Admit::Push);
-    }
-    /// Private defines do not use up the two legacy budgets: with 16 of
-    /// them present, the 64th primary event and the 128th event are still
-    /// admitted, and the 65th and 129th are not.
-    #[test]
-    fn write_private_leaves_the_legacy_caps() {
         let mut names = crate::ids::Names::default();
-        let mut ev: Vec<TEvent> =
-            (0..LAY_CAP as u32).map(|i| TEvent::WritePrivate(names.intern_private(1, i))).collect();
-        let mut w = |i: usize| TEvent::Write(names.intern_str(&format!("w{i}")));
+        let p = privates(&mut names, LAY_CAP + 1);
+        let mut ev: Vec<TEvent> = (0..LAY_CAP + 1).map(|i| write(&mut names, i)).collect();
+        ev.extend(p[..LAY_CAP].iter().cloned());
+        assert_eq!(admit_this_event(&ev, &p[LAY_CAP]), Admit::Capped);
+        ev.pop();
+        assert_eq!(admit_this_event(&ev, &p[LAY_CAP]), Admit::Push);
+    }
+
+    /// LAY_CAP private defines do not use up the primary budget: the 64th
+    /// primary event is admitted, the 65th is not.
+    #[test]
+    fn write_private_leaves_the_primary_cap() {
+        let mut names = crate::ids::Names::default();
+        let mut ev = privates(&mut names, LAY_CAP);
         for i in 0..PRIMARY_EVENT_CAP - 1 {
-            ev.push(w(i));
+            ev.push(write(&mut names, i));
         }
-        assert_eq!(admit_this_event(&ev, &w(1000)), Admit::Push);
-        ev.push(w(1000));
-        assert_eq!(admit_this_event(&ev, &w(1001)), Admit::Capped);
+        let (w64, w65) = (write(&mut names, 1000), write(&mut names, 1001));
+        assert_eq!(admit_this_event(&ev, &w64), Admit::Push);
+        ev.push(w64);
         assert_eq!(primary_events(&ev), PRIMARY_EVENT_CAP);
-        let d = |i: u32| TEvent::DelegM(ScriptId::new(i));
-        for i in 0..(TOTAL_EVENT_CAP - PRIMARY_EVENT_CAP - 1) as u32 {
-            ev.push(d(i));
+        assert_eq!(admit_this_event(&ev, &w65), Admit::Capped);
+    }
+
+    /// Nor the total budget of a `DelegM`, tested with the primaries under
+    /// their own cap: the 128th legacy event is admitted, the 129th is not.
+    #[test]
+    fn write_private_leaves_the_total_cap() {
+        let mut names = crate::ids::Names::default();
+        let mut ev = privates(&mut names, LAY_CAP);
+        for i in 0..10 {
+            ev.push(write(&mut names, i));
         }
-        assert_eq!(admit_this_event(&ev, &d(9000)), Admit::Push);
-        ev.push(d(9000));
-        assert_eq!(admit_this_event(&ev, &d(9001)), Admit::Capped);
+        for i in 0..(TOTAL_EVENT_CAP - 10 - 1) as u32 {
+            ev.push(delegm(i));
+        }
+        assert!(primary_events(&ev) < PRIMARY_EVENT_CAP);
+        assert_eq!(admit_this_event(&ev, &delegm(9000)), Admit::Push);
+        ev.push(delegm(9000));
+        assert_eq!(admit_this_event(&ev, &delegm(9001)), Admit::Capped);
     }
 }
 ```
 
-      (Adjust constructors such as `ScriptId::new` to the crate's; the cases are the
-      contract.) **Predicted red:** `write_private_dedups` fails on the first assertion
-      (`left: Push, right: Duplicate`); `write_private_has_its_own_cap` and
-      `write_private_leaves_the_legacy_caps` fail on their `Capped` assertions. Commit
+      The two budgets are tested apart: revision 2's single test filled the primary budget
+      first, after which the base's rule (`scan.rs:313-314`) refuses a `DelegM` too, so its
+      second half could not pass. **Measured red on the stub:** all four fail
+      (`left: Push, right: Duplicate`; `left: Push, right: Capped` three times;
+      `r3/compiler-mutants/umut.log`, "S-stub"). Commit
       `test: this-event admission for private defines (red)`.
-- [ ] **Step 2: implement.** From the prototype (`proto-v1.patch`), restructured so the rule
-      is the pure function:
+- [ ] **Step 2: implement.** From the prototype (`proto-v3-with-unit-tests.patch`), where
+      the rule is the pure function:
 
 ```rust
 /// The events the reader's first budget counts.
@@ -395,6 +456,13 @@ pub(super) fn primary_events(ev: &[TEvent]) -> usize {
 /// The events the two legacy budgets count: every one but a `WritePrivate`.
 fn legacy_events(ev: &[TEvent]) -> usize {
     ev.iter().filter(|e| !matches!(e, TEvent::WritePrivate(_))).count()
+}
+/// What `record_this_event` does with an event.
+#[derive(Debug, PartialEq)]
+enum Admit {
+    Push,
+    Duplicate,
+    Capped,
 }
 /// Whether `ev` joins `events`: a write, public or private, once; a private
 /// define under its own cap (LAY_CAP: a row holds no more), so that it
@@ -416,8 +484,8 @@ fn admit_this_event(events: &[TEvent], ev: &TEvent) -> Admit {
       `record_this_event` becomes: `Duplicate` returns, `Capped` counts
       `caps.this_events` and returns, `Push` pushes. **Check against the base while
       writing:** the base's dedup and cap expressions at `:301-318` must be reproduced
-      exactly for the three old variants (the test `write_private_leaves_the_legacy_caps`
-      pins the two limits; the strict gate pins the rest). Then the ops:
+      exactly for the three old variants (the two cap tests pin the two limits; the strict
+      gate pins the rest). Then the ops:
 
 ```rust
 // special(): add InitHiddenElem and CheckPrivateField.
@@ -469,17 +537,17 @@ fn init_hidden_elem(&mut self) {
       every night test.
 - [ ] Commit `feat: scanner records private field defines on this`.
 
-**Mutants (predicted, except S5: measured).**
+**Mutants (measured on the prototype, except S7).**
 
-| # | Mutant | Must fail |
+| # | Mutant | Result |
 |---|---|---|
-| S1 | `admit_this_event`: drop `WritePrivate` from the dedup test | `write_private_dedups` |
-| S2 | the private cap compares with `PRIMARY_EVENT_CAP` | `write_private_has_its_own_cap` |
-| S3 | `primary_events` counts `WritePrivate` | `write_private_leaves_the_legacy_caps` (the 64th write is refused) |
-| S4 | `legacy_events` counts `WritePrivate` | the same test, at the `DelegM` half |
-| S5 | `check_private_field` keeps the operands for every `throw_condition` | **measured:** the strict gate exits 1 with `FAIL night/mir-misc-ops` (`call_types`, `elem_sites` differ, MIR differs) and `FAIL night/mir-rare-ops` (`/home/user/nm-logs/1b-plan/gate-off-mutant-S5.log`) |
-| S6 | `init_hidden_elem` matches any receiver, not `CKey::This` | Task 3's fixture `private-rows-facts.js` (a private stamped on another object's class would enter no row, but `private_inits` gains a site; the fixture's `mir-lacks` for the derived class) and Task 4's negative case. If neither kills it, report: the row builder may make it unobservable |
-| S7 | call site: `record_this_event` not called from `init_hidden_elem` | Task 3's e2e fixture (no row with a private) |
+| S1 | `admit_this_event`: drop `WritePrivate` from the dedup test | killed: `write_private_dedups` (`left: Push, right: Duplicate`) |
+| S2 | the private cap compares with `PRIMARY_EVENT_CAP` | killed: `write_private_has_its_own_cap` |
+| S3 | `primary_events` counts `WritePrivate` | killed: `write_private_leaves_the_primary_cap` (`left: Capped, right: Push`) |
+| S4 | `legacy_events` counts `WritePrivate` | killed: `write_private_leaves_the_total_cap` (`left: Capped, right: Push`) and `write_private_has_its_own_cap` |
+| S5 | `check_private_field` keeps the operands for every use | killed: the strict gate exits 1 with `FAIL night/mir-misc-ops` (`call_types`, `elem_sites` differ, MIR differs) and `FAIL night/mir-rare-ops` (`gate-off-mutant-S5.log`) |
+| S6 | `init_hidden_elem` matches any receiver, not `CKey::This` | **survives**, with the facts compared line by line (rows, `ctor_nslots` and every `private_inits` site) over nine programs: base, derived, static, returning-base and method-private classes (`r3/compiler-mutants/cmut.S6` equals `cmut.gold`). No bytecode the engine emits has an `InitHiddenElem` whose receiver is not `this`: a derived class's and a static initializer's are `this` too, and both already have their site in `private_inits` on correct code. The condition states whose events these are and stays; only a scanner test on hand-made bytecode could kill S6, and the crate has no such harness. Recorded as a survivor |
+| S7 | call site: `record_this_event` not called from `init_hidden_elem` | predicted: Task 3's fixtures (no row with a private) |
 
 ## Task 2: the compiler's D9, before any row can need it
 
@@ -496,7 +564,7 @@ restamp a key test that starts from false and compares the target's own key only
   change. Consequence for the census: a private-last class counts `ctor.publish`, not
   `ctor.stamp`. Measured: such a class ends stamped with SLOTS (and TYPES where typed) in
   the AOT lane, and under `--pipeline baseline` through the runtime helper's own-key route
-  (`id=5 SLOTS CLOSED`; no TYPES in that tier, for public classes either).
+  (matrix b there: `id=5 SLOTS CLOSED`; what TYPES does in that tier is Task 6's).
 - *Restamp.* **No restamp is emitted to a target that has a private id** (`restamp_args`
   returns `None`, in both tiers, which share it). The spec's inline arm would admit only a
   word constructing with the target's own key; the spec itself finds that such a word
@@ -507,10 +575,10 @@ restamp a key test that starts from false and compares the target's own key only
   is replaced by: no `restamp` to that target in the MIR (Task 3, `mir-lacks`), and the
   helper-level rows e and f of the matrix (Task 5), which the spec keeps "in any case".
   Open choice 1 costs the spec-literal alternative.
-- *D10.* A row whose id has no early key has no exact arm. Step 2 reads what
-  `ctor.publish` lowers to for such an id; if it is not "nothing", `ctor_stamp` returns
-  early for `own_key_only && early_key(si.layout_id).is_none()`, with a test at id `0x0FFF`
-  in the style of `early_key_inline_stamp` (`translate.rs:6457`).
+- *D10.* A row whose id has no early key has no exact arm, and needs no guard:
+  `ctor_stamp_inline` returns before emitting anything when `exact` and the id has no key
+  (`lower/stamps.rs:20-22`), and K's `early_key_inline_stamp` (`translate.rs:6457`) already
+  tests that arm at an unrepresentable id.
 
 - [ ] **Step 1: red.** Stub `pub fn own_key_only(_: &Names, _: &[NameId]) -> bool { false }`
       in `stamp.rs` and the field `own_key_only: bool` in `StampCtorIn` (`false` at every
@@ -540,12 +608,20 @@ fn no_restamp_to_an_own_key_only_target() {
 }
 ```
 
-      plus, in `translate.rs` beside `early_key_inline_restamp` (`:6487`), the same check
-      through `typed_restamp_args` for the MIR tier and through the baseline tier's caller,
-      using the existing `lowered_restamp` helper: a module whose delegate target is
-      own-key-only lowers **no** restamp call, and the same module with the flag off lowers
-      one (the control). **Predicted red:** `own_key_only_is_a_row_with_a_private_id` fails
-      at `own_key_only(&names, &[p])`; the two restamp tests fail at `is_none()`.
+      **Where the callers are tested.** `restamp_args` is the one function every restamp
+      emission asks: MIR's `restamp` (`build/ctors.rs:110`, for the delegate, argument and
+      local producers of `:60-100`) and the baseline tier's three (`codegen.rs:240-244`,
+      `codegen/stamps.rs:82`), all through `typed_restamp_args` (`stamp.rs:152`). K's
+      `lowered_restamp` helper (`translate.rs:6375`) is **not** used for this: it writes
+      the restamp arguments itself and so goes around the decision. The MIR callers are
+      tested end to end by Task 3's `private-rows-facts.js` (`mir-lacks=restamp`; measured:
+      the base emits two restamps for that class, the prototype none, and with the flag
+      forced false, mutant C3, both are back). The baseline callers have no observable of
+      their own: a restamp the baseline tier emitted to such a target would be refused by
+      the runtime (matrix e and f), so the object's word is the same either way. They are
+      covered by the unit test of the shared function and by reading; say so in the PR.
+      **Predicted red:** `own_key_only_is_a_row_with_a_private_id` fails at
+      `own_key_only(&names, &[p])`; the restamp test fails at `is_none()`.
 - [ ] **Step 2: implement.** `own_key_only` is
       `row.iter().any(|&n| names.is_private(n))`, with the doc comment of the prototype (why
       only the own key proves the opaque slots). `layout_env` sets
@@ -566,7 +642,6 @@ let op = if si.own_key_only {
 };
 ```
 
-      Then the D10 reading above, and its test if a guard is needed.
 - [ ] **Step 3:** green; fmt, clippy, tests. Nothing sets the flag yet: the strict gate of
       Task 1 still holds (run it: facts and MIR equal to Task 1's).
 - [ ] Commit `feat: a row with a private id is stamped on its own key only (compiler)`.
@@ -576,18 +651,19 @@ compiler half to feed in this design: the compiler has no predicate over words, 
 an existing arm. What ties the two sides: Task 5's C++ cases over words, and K's existing
 lowering test of the exact arm. Spec delta 3.
 
-**Mutants (predicted).**
+**Mutants (C3 and C4 measured on the prototype; C1 and C2 predicted).**
 
-| # | Mutant | Must fail |
+| # | Mutant | Result |
 |---|---|---|
-| C1 | `own_key_only` uses `all` instead of `any` | `own_key_only_is_a_row_with_a_private_id` (`[a, p]`) |
-| C2 | `restamp_args` ignores the flag | `no_restamp_to_an_own_key_only_target`, the lowering test, and Task 3's `mir-lacks` |
-| C3 | call site: `layout_env` passes `false` | Task 3's `private-rows-facts.js` (`mir-has=ctor.publish` on the private-last class), Task 5's matrix is unaffected. Predicted to survive every Rust unit test: that is why Task 3 carries the directive |
-| C4 | call site: `ctor_stamp` always emits `CtorStamp` | the same directive |
+| C1 | `own_key_only` uses `all` instead of `any` | predicted: `own_key_only_is_a_row_with_a_private_id` (`[a, p]`) |
+| C2 | `restamp_args` ignores the flag | predicted: `no_restamp_to_an_own_key_only_target`, and `mir-lacks=restamp` of `private-rows-facts.js` (C3 shows the directive sees it) |
+| C3 | call site: `layout_env` passes `false` | killed by both of Task 3's night tests: the two-phase class gains `ctor.stamp` and two `restamp`s; the private-last class without a delegate (`private-rows-last.js`) has `ctor.stamp` where it had `ctor.publish` (`r3/compiler-mutants/cmut.log`). Survives every Rust unit test, which is why Task 3 carries the directives |
+| C4 | call site: `ctor_stamp` always emits `CtorStamp` | killed by the same two files (`ctor.stamp` appears in each). In the class without a delegate nothing else emits `ctor.publish`, so `publish_this` cannot stand in for it |
 
 ## Task 3: `expand_ctor_row`, the row producer
 
-**Files:** `emit.rs`; new night test `private-rows-facts.js`.
+**Files:** `emit.rs`; new night tests `private-rows-facts.js`, `private-rows-last.js`; gate
+fixtures `private-facts-mixed.js`, `private-facts-prefoff.js`.
 
 **Rule (spec section 4, plus one condition).** A constructor's row gets its private defines
 only in the simple shape: no `Deleg` event at all, every `WritePrivate` before the first
@@ -625,9 +701,44 @@ fn expand_ctor_row(&mut self, top: ScriptId) -> Vec<NameId> {
     for n in public {
         out.push(n);
     }
+    self.caps.layout_fields += out.dropped;
     out.into_names()
 }
 ```
+
+`out.dropped` is counted as `collect` counts it (`:319`), so a row cut at `LAY_CAP` by its
+privates shows in the cap statistics (the prototype lacks this line; the `cap` test below
+asserts the counter).
+
+**Row masks: an opaque entry carries no claim, at the producer (review round 1, Astra H1;
+measured).** Row masks are made in one place, `LayoutPlan::add_row`, and read by
+`prefix_masks` for **both** the group tables (`assign_keys`, `:1193`) and the region tables
+(`add_region_tables`, `:1387`), by `table_slot_fact` (the consumers at `:2489`, `:2831`)
+and by the class rows. Revision 2 said only group tables exist and patched the final copy
+in `emit_class_rows`, after both tables had been built and consumed: wrong. The rule goes
+into `add_row`:
+
+```rust
+let masks: Vec<Prims> = names
+    .iter()
+    .map(|n| {
+        // An opaque entry carries no claim: every table built from a
+        // row's masks (group and region prefix tables, class rows)
+        // reads this one.
+        if sv.names.is_private(*n) {
+            return Prims::EMPTY;
+        }
+        class
+            .and_then(|c| sv.class_view_prims(c, *n))
+            .unwrap_or(Prims::EMPTY)
+    })
+    .collect();
+```
+
+`pair_ranges` pairs a range with a mask, so an empty mask carries no range (check its body
+while implementing; assert it in `add_row_private_position_claims_nothing`). Nothing is
+added to `emit_class_rows`: 1a's suppression there covers the class-view types of a class
+row, a different table, and stays.
 
 The three constructor-row call sites in `collect_rows` (near `:788`, `:801`, `:809`) call
 it; the shared-constructor path (`expander.expand(init_sid)`, near `:1438`) and
@@ -636,22 +747,33 @@ deduplicates and caps at `LAY_CAP` (so a row of 16 with privates stays 16 and th
 tail is cut; the test below pins what is cut), and the `expand` memo is not poisoned by the
 second read of `events`.
 
-**The privates-only rule (new in revision 2, measured; spec delta 12, open choice 7).** The
+**The privates-only rule (new in revision 2, measured; spec delta 12, open choice 3).** The
 spec gives `class P2 { #x = 0; #y = 1 }` the row `[P, Q]`. The prototype did, and P2's
 construction went from 286.0 ns to 373.9 ns (+31%, six paired passes): with a row the
 object has a class word, and each generic private define then costs about 125 ns against
 about 80 ns on an object whose word is 0 (see Measurement). Slice 1 has no reader of an
 opaque slot, so such a row buys nothing. With `public.is_empty()` returning the (empty)
 public row, P2 has no row, as at the base: 291.7 ns against 280.5 ns in a second run of six
-passes (the remaining 4% is the vouch's lookup on a word-0 object; open choice 8), and its
-facts differ from the base by two `private_inits` lines only. `public` here is the whole
-expansion, so a class whose only public names come from a two-phase delegate keeps its
-private row.
+passes (the remaining 4% is the vouch's lookup on a word-0 object; open choice 6), and its
+facts differ from the base by two `private_inits` lines only.
+
+**A privates-only constructor with a two-phase delegate (review round 1, Claude M5;
+measured).** For `class P5 { #x = 0; #y = 1; constructor() { this.init(); } init() { this.c
+= 3; } }` revision 2 said the class "keeps its private row". Wrong for the row that is
+stamped: the stamped (prefix) row is built by the expander that does not follow `DelegM`,
+whose public row is empty, so the rule gives no row; only the full-row expander sees `c`.
+Measured on the prototype (`r3/compiler-mutants/m5.default.factsdiff`): no `ctor_layouts`
+line before or after, `ctor_nslots 25 = 1` becomes `3` (the allocation size counts the
+full expansion `[P, Q, c]`), and two `private_inits` lines. So P5 is rowless like P2, with
+two more preallocated slots. That is an expected facts change (Step 5) and part of open
+choice 7.
 
 - [ ] **Step 1: red (Rust).** Stub `expand_ctor_row` as `self.expand(top)`. Tests in
       `emit.rs`'s test module, on a hand-built `CtorRowExpander` (events per script; the
-      helper builds one from `&[(ScriptId, Vec<TEvent>)]`), `P`, `Q` private ids, `a`, `b`,
-      `c` names, `D` a delegate script whose events are `[Write(c)]`:
+      helper builds one from `&[(ScriptId, Vec<TEvent>)]` and a flag for
+      `follow_this_method_delegates`), `P`, `Q` private ids, `a`, `b`, `c` names, `D` a
+      delegate script whose events are `[Write(c)]`. Rows are for the following expander
+      unless the test says "prefix":
 
 | Test | Events of the constructor | Expected row | Why |
 |---|---|---|---|
@@ -659,25 +781,46 @@ private row.
 | `private_last` | `Write(a), WP(P)` | `[a, P]` | |
 | `interleaved` | `Write(a), WP(P), Write(b)` | `[a, P, b]` | event order is slot order |
 | `privates_only` | `WP(P), WP(Q)` | `[]` (equal to `expand(top)`) | the privates-only rule |
-| `private_then_delegate_public` | `WP(P), DelegM(D)` | `[P, c]` | `public` is the whole expansion |
-| `two_phase_after` | `WP(P), Write(a), DelegM(D)` | `[P, a, c]` | the delegate's names follow |
-| `private_after_delegm` | `Write(a), DelegM(D), WP(P)` | `[a, c]` | not the simple shape |
+| `privates_only_two_phase` | `WP(P), DelegM(D)` | following: `[P, c]`; **prefix (not following): `[]`** | the stamped row is the prefix one: rowless (P5 above) |
+| `two_phase_after` | `WP(P), Write(a), DelegM(D)` | `[P, a, c]`; prefix `[P, a]` | the delegate's names follow |
+| `private_after_delegm` | `Write(a), DelegM(D), WP(P)` | `[a, c]` | not the simple shape; **a control only** (see R1) |
+| `private_on_both_sides` | `WP(P), Write(a), DelegM(D), WP(Q)` | `[a, c]` | R1's fixture: a leading private passes the first test, the trailing one must still reject |
 | `deleg_present` | `WP(P), Deleg(D), Write(a)` | `expand`'s row, no `P` | a resolved `Deleg` is spliced in both passes |
 | `delegate_private_dropped` | `Write(a), DelegM(D2)`, `D2 = [WP(P), Write(c)]` | `[a, c]` | a delegate's private enters no row (spec `:245`) |
 | `no_private_is_expand` | `Write(a), DelegM(D)` | equal to `expand(top)` | the public path is untouched |
-| `cap` | 15 writes then `WP(P)`, `WP(Q)` | 16 entries: the 15 names and `P` | `LAY_CAP` |
+| `cap` | 15 writes then `WP(P)`, `WP(Q)` | 16 entries: the 15 names and `P`; `caps.layout_fields` grew by 1 | `LAY_CAP`, and the drop is counted |
 | `repeat` | `WP(P), Write(a), Write(a)` | `[P, a]` | |
 
       **Predicted red:** `private_first`, `private_last`, `interleaved`,
-      `two_phase_after`, `private_then_delegate_public` and `cap` fail (the stub returns
-      the public row, e.g. `left: [a], right: [P, a]`); the other six pass on the stub and
-      are the controls (`privates_only` is killed by its own mutant R8). Also `group_table_mask_at_private_is_empty`: extend 1a's `emitted_claims`
-      set-up with `plan.group_tables` holding `([P, a], [PRIM_INT32, PRIM_INT32])` at the
-      row's key and assert the emitted group table's mask at `P` is `Prims::EMPTY` and at
-      `a` is `PRIM_INT32`. **Predicted red** (the copy near `:2949` is verbatim). Commit.
-- [ ] **Step 2: red (night test).** `tests/jit-test/night/private-rows-facts.js`, directives
-      `mir-has=ctor.publish` and `mir-lacks=restamp`. One class with the private last and a
-      two-phase method, constructed in a loop, nothing else that could stamp:
+      `two_phase_after`, `privates_only_two_phase` (its following half) and `cap` fail
+      (the stub returns the public row, e.g. `left: [a], right: [P, a]`); the others pass
+      on the stub and are controls, each killed by its own mutant below.
+
+      **Row masks, three tests (written and run on the prototype;
+      `proto-v3-with-unit-tests.patch`).** A helper `private_rows()` raises the
+      `ClassView` cells of `P`, `a`, `b` to int32 (so the private position **would** claim
+      int32 without the rule) and mints `[P, a]` (key 0) and `[P, a, b]` (key 1) through
+      `add_row`:
+
+      - `add_row_private_position_claims_nothing`: `rows[0].masks == [EMPTY, INT32]`,
+        `rows[1].masks == [EMPTY, INT32, INT32]`;
+      - `prefix_masks_private_position_claims_nothing`: `prefix_masks(rows, [P, a], 0, 1)
+        == [EMPTY, INT32]`. This is what both `assign_keys` (group) and
+        `add_region_tables` (region) store;
+      - `table_slot_fact_private_position_claims_nothing`: the reader both kinds of table
+        go through returns slot 1 with INT32 for `a` (the positive control) and slot 0
+        with EMPTY for `P`, in the table form and in the exact single-key form.
+
+      **Measured red** on the rule removed (mutant R7): all three fail,
+      `left: [{int32}, {int32}] right: [{}, {int32}]`. At the red commit they are red for
+      that reason (`add_row` is unchanged there). **What this does not do:** it does not
+      drive `add_region_tables` itself (that needs a solved program with a polymorphic
+      receiver region); the region consumer is covered through its two inputs,
+      `prefix_masks` and `table_slot_fact`, and by the facts fixture below, whose
+      `region_tables` lines, if the program has any, show `0x0` at the private position.
+      Say that in the PR. Commit.
+- [ ] **Step 2: red (night tests).** Two files. `private-rows-facts.js`, a two-phase class
+      with the private in the prefix:
 
 ```js
 // |night-test| mir-has=ctor.publish
@@ -690,58 +833,83 @@ for (var i = 0; i < 300; i++) { var o = new L(); s += o.x + o.c + o.last; }
 assertEq(s, 300 * 6);
 ```
 
-      **Predicted red at this commit:** `mir-lacks=restamp` and `mir-lacks=ctor.stamp` fail
-      (today the row is `[x]`, stamped by `ctor.stamp`, with a delegate restamp to
-      `[x, c]`). Measured on the prototype for the equivalent classes `L` and `D` of
-      `tp.js`: `ctor.publish v22 0, 2, ...` and no restamp to the private-bearing target
-      (`/home/user/nm-logs/1b-plan/tp.new.mir`). Whether `mir-has`/`mir-lacks` match a
-      substring of the whole dump, including other functions of the file, is the runner's
-      rule: keep the file to this one class so nothing else emits a stamp, and confirm the
-      three directives on the green run.
-- [ ] **Step 3: implement** `expand_ctor_row` and the three call sites. Group tables: at the
-      copy in `emit_class_rows`, give a private id's position `Prims::EMPTY` by the same
-      test that suppresses class-row claims (`:2919`), so the suppression has one owner.
-      (Measured: the prototype, without this line, already emits `0x0` at every private
-      position, because no heap cell is ever written under a private id:
-      `group_tables 4 = a,%002317.4 / 0x1,0x0`. The line makes that a rule and not an
-      accident; without it the new test stays red.)
-- [ ] **Step 4:** Rust green; night test green in both lanes; fmt, clippy.
-- [ ] **Step 5: the facts the producer changes, written down.** For the five programs in
-      `/home/user/nm-logs/1b-plan/` (`priv`, `tp`, `apb`, `inner`, plus the two night
-      tests), reproduce the planner's diffs with `build-p1b`'s tool against `build-prk`'s
-      and attach them. Measured shapes (prototype): `ctor_layouts 20 = a,b` becomes
-      `%00235.4,%00235.5,a,b`; `ctor_layout_masks` gains `0x0` at each private position;
-      `ctor_nslots` counts the privates (2 to 4); `prop_sites`/`prop_slots`/`typed_sites` of
-      public fields move by the number of privates before them; layout ids renumber when a
-      class's row changes; a privates-only class gains two `private_inits` lines and
-      nothing else (measured on P2; the facts files of revision 1 in that directory still
-      show the row it had before the rule); `deleg_restamp_layouts`, `this_layouts`, `this_slots` and
-      `group_tables` carry the private id in the prefix; a class whose constructor calls
-      `helper.call(this)` (`F` in `apb.js`) and a derived class (`S`) keep today's rows and
-      gain only `private_inits`. Measured in process as well: Priv's facts diff from
-      `build-p1b` against `build-prk` equals the host tool's (`ctor_layouts
-      %00234.4,%00234.5,a,b`, masks `0x0,0x0,0x1,0x1`, `ctor_nslots` 2 to 4, slots +2,
-      `this_slots` with the private ids, two `private_inits`), and its MIR has
-      `guard.ctor ... L0, 2 types`, two `init_field` and `publish_layout`
-      (`/home/user/nm-logs/1b-plan/inproc/`).
+      **Measured red at the base, all three directives** (`r3/compiler-mutants/lred.js`;
+      the base dump has one `ctor.stamp`, two `restamp`, one `publish_layout`, no
+      `ctor.publish`; the prototype has two `ctor.publish` and none of the others).
+      Review round 1 (Claude L1) expected `mir-lacks=ctor.stamp` to pass at the base: it
+      does not. After Task 2 alone the base row is still `[x]`, named, so the file stays
+      red until this task. `mir-lacks=restamp` is also Task 2's test of the MIR restamp
+      caller (Task 2 says so).
+
+      `private-rows-last.js`, private last and **no delegate**, so `publish_this` and a
+      delegate restamp cannot satisfy or hide the assertion (review round 1, Codex M4):
+
+```js
+// |night-test| mir-has=ctor.publish
+// |night-test| mir-lacks=ctor.stamp
+class CL { x = 1; #last = 2; get last() { return this.#last; } }
+var s = 0;
+for (var i = 0; i < 300; i++) { var o = new CL(); s += o.x + o.last; }
+assertEq(s, 900);
+```
+
+      **Measured:** base `ctor.stamp` and `publish_layout`, prototype `ctor.publish`
+      only (`cl.js`); mutants C3 and C4 of Task 2 both turn it red (Task 2's table).
+      Neither file cites a `guard.ctor ... types` count: that text is Task 4's.
+- [ ] **Step 3: implement** `expand_ctor_row`, the three call sites, and the `add_row` rule.
+- [ ] **Step 4:** Rust green; both night tests green in both lanes; fmt, clippy.
+- [ ] **Step 5: the facts the producer changes, as committed expectations.** Two gate
+      fixtures, compared between `build-prk` and the head's build by Verification 7; the
+      expected facts diff of each is committed beside it (`tests/jit-test/night/
+      private-facts-*.expected-diff`, private ids replaced by their position in the
+      file, since the id text depends on the script index).
+      - `private-facts-mixed.js`: `class Base1 { #p = 1; a = 2; b = 3 }`,
+        `class Der1 extends Base1 { #q = 4; c = 5 }`,
+        `class NonInl { #r = f(); d = f(); e = 1 }`, P2, P5, `F2` of Task 4 and one class
+        with a private method, an accessor and `static #s; a; #x`. **Measured at the
+        default pref** (`prefoff.default.factsdiff`, `m5`, `pm`, `hint`): Base1's row
+        `a,b` becomes `P,a,b`, `class_layout_masks`/`class_layout_types`/
+        `ctor_layout_masks` `0x0,0x1,0x1`, `ctor_nslots` 2 to 3, `prop_sites` and
+        `prop_slots` of `a` and `b` one slot later; Der1 and NonInl gain one
+        `private_inits` line each and nothing else (a derived class gets no row; a
+        non-inlinable initializer runs in the initializer function); P2 two
+        `private_inits`; P5 as above; private methods, accessors and a static private
+        change nothing, and `static #s; a; #x` gains the row `[a, P]`; F2 only
+        `private_inits`.
+      - `private-facts-prefoff.js`: Base1, Der1, NonInl with
+        `setpref=experimental.inline_simple_field_initializers=false`. **Measured:** three
+        `private_inits` lines, no other facts line, MIR byte-equal
+        (`prefoff.off.factsdiff`). This is also the fixture of the receiver rule of
+        Task 1 (spec delta 15).
+      - **Negative controls, to run at execution** (the comparison step has not been run
+        with a committed diff; the `private_inits` half of the same script has, see
+        Verification 6): a hand-edit of the expected diff that moves `a` to slot 0, and
+        one that puts `0x1` at the private position, must each fail the comparison and
+        name the line.
+      The measured shapes for Priv and the two-phase classes of revision 2 stay as
+      recorded (`/home/user/nm-logs/1b-plan/inproc/`): `ctor_layouts` with the private
+      ids in place, `0x0` at each private position, `ctor_nslots` counting them, slots of
+      later public fields moved, `deleg_restamp_layouts`, `this_layouts`, `this_slots` and
+      `group_tables` carrying the private id in the prefix.
 - [ ] Commit `feat: a constructor's leading private defines enter its row`.
 
-**Mutants (predicted).**
+**Mutants.**
 
-| # | Mutant | Must fail |
+| # | Mutant | Result |
 |---|---|---|
-| R1 | drop the "no private after the first `DelegM`" condition | `private_after_delegm` |
-| R2 | drop the `Deleg` condition | `deleg_present` |
-| R3 | take `WritePrivate` from all events, not the leading ones | `private_after_delegm` |
-| R4 | append the leading events after `public` | `private_first`, `interleaved` |
-| R5 | `collect` passes `WritePrivate` through as a name | `delegate_private_dropped` |
-| R6 | call site: one of the three sites calls `expand` (three mutants, one per site) | `private-rows-facts.js` for the site that builds the prefix row; **for the other two the killing fixture is not known**: run each, and where it survives, add the fixture that distinguishes the full row and the two-phase row (`tp.js` shapes `C` and `D`) to `private-rows-facts.js` before the task is done |
-| R7 | group-table copy without the suppression | `group_table_mask_at_private_is_empty` |
-| R8 | drop `public.is_empty()` | `privates_only` (`left: [P, Q], right: []`) |
+| R1 | drop the "no private after the first `DelegM`" condition | **measured: survives** every program fixture (nine programs, exact rows, `ctor_nslots` and `private_inits` compared) and would survive revision 2's `private_after_delegm`, which the leading-private test already rejects. Killed, predicted, by `private_on_both_sides` only (`[P, a, c]` with `Q` lost against `[a, c]`). No program fixture: a private define after a `this.m()` call needs a non-inlined define on `this` in the constructor body, which the engine does not emit for a base class (defines are inlined before the body) |
+| R2 | drop the `Deleg` condition | **measured: killed** by the program fixtures (`hint.js`: F's row `z,a,b` becomes `a,P,b,z`; `f2.js`); predicted: `deleg_present` |
+| R3 | take `WritePrivate` from all events, not the leading ones | **redundant under R1's guard** (with a private after the first `DelegM` the function has already returned). Not a mutant to kill; recorded so that nobody counts it |
+| R4 | append the leading events after `public` | predicted: `private_first`, `interleaved` |
+| R5 | `collect` passes `WritePrivate` through as a name | predicted: `delegate_private_dropped` |
+| R6 | one of the three call sites calls `expand` (three mutants) | predicted: `private-rows-facts.js` or `private-rows-last.js` for the prefix row; `private-facts-mixed.js`'s expected diff for the full and two-phase rows. A survivor gets its fixture added before the task is done |
+| R7 | `add_row` without the private rule | **measured: killed**, the three `*_private_position_claims_nothing` tests and nothing else (no program writes a private id's class-view cell today, which is why the rule needs unit tests) |
+| R8 | drop `public.is_empty()` | predicted: `privates_only` (`left: [P, Q], right: []`), `privates_only_two_phase` |
 
 ## Task 4: `ctor_note_private_add`
 
-**Files:** `build/ctors.rs`, `build/op_objects.rs`; new night test `private-ctor-hint.js`.
+**Files:** `build/ctors.rs`, `build/op_objects.rs`; new night tests `private-ctor-hint.js`,
+`private-ctor-hint-deleg.js`.
 
 The builder's hint for `this` says "under construction for layout `K` with the first `n`
 fields". The generic define is a runtime call; after it the hint must say `n + 1`, or the
@@ -771,11 +939,36 @@ assertEq(s, 900);
 ```
 
       **Predicted red at this commit:** `mir-has=L0, 2 types` fails (without the note the
-      second guard reads `L0, 1 types`). The exact dump text (`L0`, the spacing) is taken
-      from the first run; if the file's only layout is not `L0`, fix the directive to what
-      one class gives and say so. A second file section is not possible (directives are per
-      file), so the negative case is a second test file only if the mutant N3 below needs
-      it.
+      second guard reads `L0, 1 types`). The file holds one class and one constructor, so
+      the only `guard.ctor` lines of the dump are that constructor's, and the one with
+      `2 types` is the guard after the generic define (review round 1, Codex M4: the
+      directive matches a substring of the whole dump, so keep the file to this class).
+      The exact dump text (`L0`, the spacing) is taken from the first run; if the file's
+      only layout is not `L0`, fix the directive to what one class gives and say so.
+
+      `private-ctor-hint-deleg.js`, the negative case: a private define whose id is
+      **not** the row's next entry must not advance the hint.
+
+```js
+// |night-test| mir-has=L0, 0 types
+// |night-test| mir-lacks=L0, 1 types
+// |night-test| mir-has=ctor.stamp
+function helper() { this.z = 1; }
+class F2 { #f = 1; constructor() { this.a = 0; helper.call(this); }
+           get f() { return this.#f; } }
+var s = 0;
+for (var i = 0; i < 300; i++) { var o = new F2(); s += o.a + o.f + o.z; }
+assertEq(s, 900);
+```
+
+      F2 has an apply delegate, so its row is the public one (`[z, a]` order as the
+      expander gives it) and `#f` is in no row; the hint for `this` is the prefix `{}`
+      when the define runs. **Measured** (`r3/compiler-mutants/f2.js`): correct code
+      keeps `guard.ctor ... L0, 0 types` and a `ctor.stamp`; with the name test and the
+      opaque test both removed the guard reads `L0, 1 types` and `ctor.stamp`
+      disappears. This file passes before the task (nothing advances the hint yet): it
+      is a control at the red commit and N3's killer after. Take the exact directive
+      text from the first run, as above.
 - [ ] **Step 2: implement** (prototype, verbatim): in `op_objects.rs`, after the `InitElem`
       `js_void`, `if op == InitHiddenElem { self.ctor_note_private_add(pc); }`; in
       `ctors.rs` the function and the extracted `stamp_in_of`:
@@ -799,13 +992,27 @@ pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
     let Some(si) = stamp_in_of(ctx, key) else { return };
     // The row as ids (`ctor_layout` holds atoms and cannot tell one private
     // id from another), and the module's layout for the slot.
-    let opaque = self.ctor_layout(key).is_some()
-        && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize);
-    if si.fields.get(i as usize) == Some(&name) && opaque {
+    if si.fields.get(i as usize) == Some(&name) {
+        // `name` is a private id (it comes from `private_inits`), so the
+        // row's entry `i` is that id and the module's layout has it opaque.
+        debug_assert!(
+            self.ctor_layout(key).is_some()
+                && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
+        );
         self.ctor_hint.insert(recv.v, (key, n.with(i), t));
     }
 }
 ```
+
+**One condition, not two (review round 1; measured).** The prototype tested both "entry
+`i` is this id" and "entry `i` is opaque". Each alone was removed and nothing changed, on
+any fixture (N3 alone, N4 alone: outputs identical); both removed is killed by
+`private-ctor-hint-deleg.js`. The two are the same fact read from two tables (a row entry
+equal to a private id is opaque by construction of the layout table), so keeping both as
+conditions means one of them can never be tested. The name equality stays as the
+condition, because it is the stronger statement and the one a second producer could
+break; the opaque reading becomes a `debug_assert!` on the layout-table invariant. Spec
+delta 17.
 
 - [ ] **Step 3:** green in both lanes; fmt, clippy, tests.
 - [ ] Commit `feat: the constructor hint advances past a generic private define`.
@@ -814,20 +1021,22 @@ pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
 reading of the bytecode, never from the run-time key; the next use is a `guard.ctor` on the
 actual word, whose field bit the runtime sets only in D6. Nothing here trusts a guest value.
 
-**Mutants (predicted).**
+**Mutants.**
 
-| # | Mutant | Must fail |
+| # | Mutant | Result |
 |---|---|---|
-| N1 | call site removed from `op_objects.rs` | `private-ctor-hint.js` (`L0, 2 types`) |
-| N2 | `n.with(i + 1)` | the same directive, or a builder assertion |
-| N3 | drop `si.fields.get(i) == Some(&name)` (any private advances) | **predicted to survive `private-ctor-hint.js`.** Fixture to add if so: a class whose row has opaque entry `P` at position 0 and whose constructor is entered with a foreign private stamped first is not expressible; the reachable case is two private ids in one row in the other order than the events (not producible either). If no program distinguishes it, record N3 as an equivalent mutant with that reason and keep the condition: it is the statement of the invariant, and a later producer (slice 2) can break the equivalence |
-| N4 | drop the `opaque` test | as N3; same disposition |
+| N1 | call site removed from `op_objects.rs` | predicted: `private-ctor-hint.js` (`L0, 2 types`) |
+| N2 | `n.with(i + 1)` | predicted: the same directive, or a builder assertion |
+| N3 | drop `si.fields.get(i) == Some(&name)` (any private define advances) | **measured on the prototype's two-condition form:** alone it survives (the opaque test stands in for it); with the opaque test also gone it is killed by `private-ctor-hint-deleg.js` (`L0, 0 types` becomes `L0, 1 types`, `ctor.stamp` disappears). In the planned one-condition form N3 **is** that joint mutant: required kill, by that file. It survived the first fixture tried (`hint.js`, class F with row `[z, a, b]`): there the hint is not a prefix when the define runs, so `as_prefix` already returns. The fixture must have the define first |
+| N4 | (the opaque test) | no longer a condition: a `debug_assert!`. Its mutant in a debug build is "assert removed", which no test can see; said here so that it is not counted as covered |
 
 ## Task 5: the runtime's D6 and D9
 
 **Files:** `NightLayoutTable.h`, `NightRuntime.cpp`; `layout_table_test.cpp`,
 `scripts/test-layout-table.py`; night tests `private-add-check.js`,
-`private-stamp-matrix.js`. **Measured:** this C++ compiled as written and the fixtures
+`private-stamp-matrix.js`, `private-stamp-keyless.js`. Two red/green pairs, D6 first, so
+that the matrix's positive rows are red for D9 and not for a missing precondition (review
+round 1, Claude L2, Astra M5). **Measured:** this C++ compiled as written and the fixtures
 below ran on the prototype; the tables say what was seen.
 
 **D9 (decision a).** `NightRowStampAllowed` keeps its place and its two callers and takes
@@ -880,107 +1089,167 @@ ends advance-ineligible as today (spec `:1112`). `slot < atoms.size()` is the bo
 of spec section 7 ("`slot` from the engine hook: compared with `row.size()` before
 indexing").
 
-- [ ] **Step 1: red (C++ unit).** Change the declaration to three parameters with the stub
-      body of 1a's refusal (ignore `word`), pass `w0` at both call sites, and replace the
-      two cases:
+### What a key proves (the provenance contract of D9; review round 1, Codex M3)
+
+D9 admits a word because of its key. What the key and the bits beside it establish, and
+what they do not, measured where a program can show it:
+
+1. **A constructing word with key K says where the object was allocated, not which
+   constructor runs.** The word is written at the `new` site the compiler predicted for
+   row K (`NightOps.cpp:701-711`; baseline `op_control.rs:76-86`). A site predicted as
+   class `C` and called with another callee gives that callee's `this` C's key.
+   **Measured, identical in the default and the baseline pipeline** (`r3/fx/mis.js`:
+   `function mk(i) { return new K(i); }` warmed up with `K = C`, row `[P, a]`, then
+   `globalThis["K"]` set to another class):
+
+   | Callee run under C's key | Word in its constructor and after | Reading |
+   |---|---|---|
+   | `class F { constructor(i) {} }` | `800b0000`: constructing, C's key, set 0, SLOTS | the opaque slot is empty and stays empty; the object is never stamped (no stamp for F's site, and `NightSlotsCovered` would refuse) |
+   | `class G { #q = 0; constructor(i) {} }` | `800b0001`: constructing, C's key, **set `0b1`, SLOTS kept** | G's `#q` landed at slot 0, C's opaque slot: D6 is occupancy, not identity. Never stamped either (set `0b1` of two) |
+   | G under `T`'s key, row `[a, P, b]` | `80050000`: SLOTS **cleared** | the spec's "foreign private first" case (6.4): the private lands at slot 0, a named entry |
+   | `function mkp(Kp, i) { return new Kp(i); }` with the callee as a parameter | word 0 | a site with no single prediction gives no key |
+
+2. **SLOTS under key K says every add so far passed `NightAddPropCheck` against row K**:
+   a public name at its own slot, or a private-named property at an opaque slot (D6).
+   Any other add clears SLOTS, for good.
+3. **Coverage says there is no hole**: the helpers stamp only when `NightSlotsCovered`
+   holds for the row's length (unchanged, 1a).
+4. So a stamp of an opaque-bearing row K, by D9 with 2 and 3, proves: every named slot
+   holds the property of that name, and every opaque slot holds **some** private-named
+   data property. It does **not** prove which private name, nor that K's own constructor
+   ran. Slice 1 has no reader of an opaque slot and no claim on one (Task 3's row-mask
+   rule), so nothing relies on more. A reader added by slice 2 must not take the row as
+   proof of the private's identity; it needs its own check (follow-up 10).
+5. **What D9 rejects, tested at the boundary** (the C++ cases and the matrix below): for
+   an installed opaque-bearing row, every word that is not constructing with that row's
+   own key: keyless, a prefix's key, another row's key, any stamped word, the key's bits
+   without the sentinel, a row whose id has no twelve-bit key.
+6. **What D9 does not check, and whose it is.** `layoutId` out of range or without an
+   installed row: returns true, the helpers' own gates decide (unchanged). `nFields`
+   against the row's length: both come from compiled code, which is trusted compiler
+   output and not a guest value; the helper's coverage test uses `nFields`. A call with
+   `nFields` shorter than an opaque-bearing row's length is not reachable from a guest
+   and not from the test hook either (**measured**, `r3/fx/prov.js`: `nightTestStamp`
+   throws for `nFields` other than the row's length, for bits it may not keep and for an
+   id out of range; with the right length and one property too few the helper leaves the
+   word unchanged). Whether D9 should compare `nFields` with the row's length anyway is
+   open choice 7; not planned.
+7. **Snapshots.** The snapshot tool stamps no opaque-bearing row (1a's
+   `private_rows_are_never_stamped`), so a restored heap has no stamp that D9 did not
+   admit at run time. That is unit-tested only: the snapshot flow's shell has no
+   `nightClassWord` (measured, Verification 8).
+
+- [ ] **Step 1: red (D6, night test).** `private-add-check.js`, `lane-marker=required`,
+      AOT-lane assertions under `if (aot)` as in `test-hooks.js`, with its word helpers
+      (`SENTINEL 0x80000000`, `SLOTS 0x20000`, `ADV 0x40000`, `key = (w >>> 18) & 0xfff`,
+      `id = w & 0xffff`). **This file asserts SLOTS, the field set, the key and
+      eligibility only. It asserts nothing about TYPES**: TYPES after a generic define is
+      Task 6's (the prototype the words below come from already has the vouch, so its
+      TYPES bits are not this task's evidence). Words are compared after masking TYPES
+      out. **Measured on the prototype** (`fx/words.js`, `fx/addcheck.js`, `r3/fx/d6m.js`,
+      `r3/fx/mis.js` and their goldens):
+
+      | Case | Program | Observed, prototype | Base (red today) |
+      |---|---|---|---|
+      | own row, first | `class C { #p = 0; constructor(i) { w = nightClassWord(this); this.a = i; } }` | `w`: constructing, key of `C`, SLOTS, field set `0b1` | SLOTS already clear |
+      | own row, middle | `class T { a = 0; #t = 1; b = 2 }`, the finished object | stamped, SLOTS | no SLOTS |
+      | **foreign private on a public row, still constructing** (D6m's first killer) | `class A2 { constructor(i) { if (probe) probe(this); this.a = i; this.b = i; } }`; the probe runs `new S(o)` (`class B { constructor(o) { return o; } }`, `class S extends B { #s = 0 }`) before the first public write | before: constructing, A2's key, set 0, SLOTS. After: **SLOTS cleared**, set 0 (`800f0000` to `800d0000`). The finished object has `a`, `b` and `#s` | the same: a control that D6 did not widen |
+      | **foreign private after the own private, still constructing** (D6m's second) | the same probe in `class C { #p = 0; constructor(i) { if (probe) probe(this); this.a = i; } }` | before: set `0b1`, SLOTS. After: **SLOTS cleared**, set `0b1` (`800b0001` to `80090001`): slot 1 is `a`'s, a named entry | control |
+      | foreign private first (spec 6.4) | G under T's key, the misprediction route of "What a key proves" | SLOTS cleared | control |
+      | occupancy, not identity | G under C's key, the same route | SLOTS kept, set `0b1`; asserted as the documented behaviour, with the comment that slice 2 must not build on it | SLOTS clear |
+      | private past the own row of a stamped word | `o = new A(1)` stamped `[a]`, a third class installs `[a, P]`, `new S(o)` | SLOTS kept, **advance-ineligible** | the same: a control; its mutant is D5 |
+      | foreign private on a stamped `[P, a]` | `new S(o)` on a finished `C` | SLOTS kept, **still eligible**, CLOSED cleared: slot 2 is at the bound, the fast path returns. The same with the extension `[P, a, b]` installed and `b` added first | control |
+      | second define of the same private | `new S(o)` twice | `TypeError`, word as after the first | control |
+      | array and function receivers | `new S([])`, `new S(function () {})` | no class word claims, field readable | control |
+
+      Revision 2 said the foreign-private-while-constructing cases and "foreign private
+      first" are not expressible because no user code runs between allocation and the
+      inlined defines. **Wrong** (all three reviewers): the receiver does not have to be
+      one whose own class has privates, and a probe before the first *public* write is
+      enough. The misprediction rows use `globalThis["K"] = ...` after the warm-up; they
+      were measured in the default and baseline pipelines, not under `--mir-stress 3`:
+      run that tier at execution, and if the word there differs, guard those two rows by
+      the observed precondition (`constructing(w) && key(w) === key of C`) and say so.
+
+      **In the MIR tier a probe after the constructor's last field sees a stamped word**
+      (`publish_this` runs before `this` escapes), so the in-constructor rows probe
+      **before** the first public write.
+
+      **Red at this commit:** "own row, first", "own row, middle" and "occupancy" fail
+      (SLOTS clear at the base, measured as mutant D7); the others pass and are killed by
+      D5 and D6m. Record the failing run. Commit.
+- [ ] **Step 2: implement D6**; `private-add-check.js` green in both lanes and in the
+      four tiers. Commit `feat: a private add at an own-row opaque slot keeps SLOTS`.
+- [ ] **Step 3: red (D9, C++ unit).** Change the declaration to three parameters with the
+      stub body of 1a's refusal (ignore `word`), pass `w0` at both call sites, and replace
+      the two cases with the prototype's, which compile and pass (`Installed()`'s rows are
+      `[a, b]`, `[P, a]`, `[a, P, b]`, `[]`; `CtorWord(k)` is the file's helper):
 
 ```cpp
-// On Installed(): row 0 [a] named, row 1 [P, a], row 2 [a, P, b], row 3 named.
-static uint32_t Ctor(uint32_t key, uint32_t extra = 0) {
-  return 0x80000000u | (key << 18) | extra;
-}
-void stamp_allowed_named_rows() {
-  const auto rows = Installed();
-  for (uint32_t w : {Ctor(0), Ctor(1), Ctor(4), 0x00020001u, 0u}) {
+  // (in the named-rows case) A named row is not this predicate's to refuse,
+  // whatever the word: keyless, another row's key, stamped.
+  for (uint32_t w : {CtorWord(0), CtorWord(1), CtorWord(2), uint32_t(2)}) {
     CHECK(NightRowStampAllowed(rows, 0, w));
     CHECK(NightRowStampAllowed(rows, 3, w));
-    CHECK(NightRowStampAllowed(rows, 4, w));  // no installed row
+    // An id with no installed row is not this function's to refuse.
+    CHECK(NightRowStampAllowed(rows, 4, w));
+    CHECK(NightRowStampAllowed({}, 0, w));
   }
-  CHECK(NightRowStampAllowed({}, 0, Ctor(0)));
-}
 void stamp_opaque_row_own_key_only() {
   const auto rows = Installed();
-  // Own key, with and without SLOTS, RANGES and field bits.
-  CHECK(NightRowStampAllowed(rows, 1, Ctor(2)));
-  CHECK(NightRowStampAllowed(rows, 1, Ctor(2, 0x40020003u)));
-  CHECK(NightRowStampAllowed(rows, 2, Ctor(3)));
-  // Keyless, a prefix's key, another row's key.
-  CHECK(!NightRowStampAllowed(rows, 1, Ctor(0)));
-  CHECK(!NightRowStampAllowed(rows, 2, Ctor(1)));
-  CHECK(!NightRowStampAllowed(rows, 1, Ctor(3)));
-  // Stamped words: the row's own id, a prefix's id, zero.
-  CHECK(!NightRowStampAllowed(rows, 1, 0x00020002u));
-  CHECK(!NightRowStampAllowed(rows, 2, 0x00020001u));
-  CHECK(!NightRowStampAllowed(rows, 1, 0u));
-  // The own key's bits without the sentinel.
-  CHECK(!NightRowStampAllowed(rows, 1, 2u << 18));
+  const uint32_t kSlots = 0x0002'0000, kRanges = 0x4000'0000;
+  // D9. Rows 1 ([P, a]) and 2 ([a, P, b]): an opaque entry first or not.
+  // The word constructing with the row's own early key, whatever its
+  // validity bits and its set of fields.
+  CHECK(NightRowStampAllowed(rows, 1, CtorWord(2)));
+  CHECK(NightRowStampAllowed(rows, 1, CtorWord(2) | kSlots | kRanges | 3));
+  CHECK(NightRowStampAllowed(rows, 2, CtorWord(3)));
+  // Keyless.
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(0)));
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(0) | kSlots));
+  // Another row's key: a prefix's ([a, b] is not one, [a] would be; the
+  // predicate does not look), and the neighbour's.
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(1)));
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(3)));
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(2)));
+  // A stamped word: of another row, of the row itself, and one whose
+  // key-field bits spell the own key without the sentinel.
+  CHECK(!NightRowStampAllowed(rows, 2, 1 | kSlots));
+  CHECK(!NightRowStampAllowed(rows, 1, 2 | kSlots));
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(2) & 0x7FFF'FFFF));
+  // The key is twelve bits: RANGES (bit 30) above it is not part of it.
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(0) | kRanges));
 }
 void stamp_opaque_row_unrepresentable_key() {
-  // A row at id 0x0FFF or above has no early key (D10): no word matches,
-  // and a key that only equals the id modulo the field does not either.
+  // A row whose id has no early key (D10: id + 1 does not fit twelve bits):
+  // no word may take it, and a key equal to id + 1 modulo the field does not.
   std::vector<std::vector<uint32_t>> rows(0x1002, std::vector<uint32_t>{0});
   rows[0x0FFF] = {kLayoutOpaque | 0, 0};
   rows[0x1001] = {kLayoutOpaque | 0, 0};
-  CHECK(!NightRowStampAllowed(rows, 0x0FFF, Ctor(0)));
-  CHECK(!NightRowStampAllowed(rows, 0x0FFF, Ctor(0xFFF)));
-  CHECK(!NightRowStampAllowed(rows, 0x1001, Ctor(2)));
+  CHECK(!NightRowStampAllowed(rows, 0x0FFF, CtorWord(0)));
+  CHECK(!NightRowStampAllowed(rows, 0x0FFF, CtorWord(0xFFF)));
+  CHECK(!NightRowStampAllowed(rows, 0x1001, CtorWord(2)));
+  // The named row beside them is not refused.
+  CHECK(NightRowStampAllowed(rows, 0x1000, CtorWord(0)));
 }
 ```
 
       `EXPECTED` goes from 104 to 105 (one case replaced, one added; measured: `105
-      passed`). Fit `Installed()`'s real rows and `CtorWord` (the file's existing helper,
-      `:653`) while writing; the prototype's cases, which compile, are in
-      `proto-v2-with-tests.patch`, with `Allowed(0x1000, CtorWord(0))` (no installed opaque
-      row) as the control of the last case. **Predicted red:** `stamp_opaque_row_own_key_only` fails at its first `CHECK` (the stub refuses
-      every opaque row); `stamp_opaque_row_unrepresentable_key` passes on the stub and
-      **must be shown red on mutant D3**. **The last case needs care:** with the code above,
-      `Ctor(2)` against id `0x1001` compares `2 == 0x1002`: false, as wanted; and
-      `Ctor(0xFFF)` against `0x0FFF` compares `0xFFF == 0x1000`: false. Both hold because
-      the comparison is on the unmasked `layoutId + 1`. Measured: mutant D3 fails this
-      case and nothing else. Commit red.
-- [ ] **Step 2: red (night tests).** Two files, both `lane-marker=required`, AOT-lane
-      assertions under `if (aot)` as in `test-hooks.js`, with its word helpers
-      (`SENTINEL 0x80000000`, `SLOTS 0x20000`, `TYPES 0x10000`, `ADV 0x40000`,
-      `key = (w >>> 18) & 0xfff`, `id = w & 0xffff`).
-
-      `private-add-check.js` (D6). **Measured on the prototype** (fixtures
-      `fx/words.js`, `fx/addcheck.js` and their goldens):
-
-      | Case | Program | Observed, prototype | Base (red today) |
-      |---|---|---|---|
-      | own row, first | `class C { #p = 0; constructor(i) { w = nightClassWord(this); this.a = i; } }` | `w`: constructing, key of `C`, SLOTS, TYPES, field set `0b1` | SLOTS already clear |
-      | own row, middle | `class T { a = 0; #t = 1; b = 2 }`, the finished object | stamped, SLOTS (TYPES where typed) | no SLOTS |
-      | private past the own row of a stamped word | `o = new A(1)` stamped `[a]`, a third class installs `[a, P]`, `new S(o)` (a returning base and `class S extends B { #s = 0 }`) | SLOTS and TYPES kept, **advance-ineligible** | the same: a control that D6 did not widen; its mutant is D5 |
-      | foreign private on a stamped `[P, a]` | `new S(o)` on a finished `C` | SLOTS and TYPES kept, **still eligible**, CLOSED cleared: slot 2 is at the bound, the fast path returns. The same with the extension `[P, a, b]` installed and `b` added first | control |
-      | second define of the same private | `new S(o)` twice | `TypeError`, word as after the first | control |
-      | array and function receivers | `new S([])`, `new S(function () {})` | no class word claims, field readable | control |
-
-      Revision 1 predicted "advance-ineligible" for the foreign private with an extension
-      installed. **Wrong:** the add lands at the extension bound, where the fast path
-      returns before any search. Assert what is in the table.
-
-      **In the MIR tier a probe after the constructor's last field sees a stamped word**
-      (`publish_this` runs before `this` escapes), so the in-constructor rows above probe
-      **before** the first public write. Under `--pipeline baseline` the words differ
-      (stamped at the return through the helper, no TYPES): assert the constructing word
-      only `if (aot)` and compare flags with a public twin of the same shape, not with
-      constants.
-
-      The "foreign private first" case of spec 6.4 (a foreign private lands where the own
-      row has a public field) needs user code between allocation and the first inlined
-      define, which the engine does not allow ("Finding" above). **Not expressible; say so
-      in the test file's header**, and rely on the C++ reading: at a non-opaque entry `pos`
-      stays unset and the name searches cannot match a private key.
-
-      `private-stamp-matrix.js`: the six routes of 1a's plan, exactly its table, each with
-      the word asserted before the hook call and the slot count checked. **Measured on the
-      prototype, AOT lane: all six outcomes as the table says** (`fx/matrix.js`, golden
-      `fx/out/`):
+      passed`). **Predicted red:** `stamp_opaque_row_own_key_only` fails at its first
+      `CHECK` (the stub refuses every opaque row); `stamp_opaque_row_unrepresentable_key`
+      passes on the stub and **must be shown red on mutant D3** (measured: D3 fails this
+      case and nothing else; the comparison is on the unmasked `layoutId + 1`).
+- [ ] **Step 4: red (D9, night tests).** `private-stamp-matrix.js`: rows b, d, e, f of
+      1a's six routes, each with the word asserted before the hook call (as a separate
+      assertion with its own message, so that a failed precondition cannot be read as a
+      refused stamp) and the slot count checked. `private-stamp-keyless.js`: rows a and
+      c. **Measured on the prototype, AOT lane: all six outcomes as the table says**
+      (`fx/matrix.js`, golden `fx/out/`):
 
       | # | Helper | Target | Receiver before the call | Observed | Kind | How the receiver is made (measured) |
       |---|---|---|---|---|---|---|
-      | a | stamp (4 args) | `[P, a]` | constructing, key 0, two properties (`80000000` after its adds) | word unchanged | negative | **a function constructor that has a row, reached through a polymorphic `new` site**: `function mk(K, i) { return new K(i) }` called with two different constructors gives the object `c0030000` (constructing, key 0); two adds from a probe at the top of the constructor leave `80000000`. A constructor with no row gives word 0, not a sentinel (revision 1 was wrong) |
-      | b | stamp | `[P, a]` | constructing, key of `[P, a]`, set `0b11`, SLOTS | stamped `[P, a]`, SLOTS (`id=5 SLOTS`) | positive control | `class C { #p = 0; constructor(i) { probe(this); this.a = i } }`: the probe runs **before** `this.a`, adds `a` itself with `Object.defineProperty`, checks the word and calls the hook. A probe after `this.a` sees a stamped word in the MIR tier, for a private-last class too (revision 1's fallback was wrong) |
+      | a | stamp (4 args) | `[P, a]` | constructing, key 0, two properties (`80000000` after its adds) | word unchanged | negative | **a function constructor that has a row, reached through a polymorphic `new` site**: `function mk(K, i) { return new K(i) }` called with two different constructors gives the object `c0030000` (constructing, key 0); two adds from a probe at the top of the constructor leave `80000000` |
+      | b | stamp | `[P, a]` | constructing, key of `[P, a]`, set `0b11`, SLOTS | stamped `[P, a]`, SLOTS | positive control | `class C { #p = 0; constructor(i) { probe(this); this.a = i } }`: the probe runs **before** `this.a`, adds `a` itself with `Object.defineProperty`, checks the word and calls the hook |
       | c | restamp (8 args, prefixes 0) | `[P, a]` | as a | unchanged | negative | as a |
       | d | restamp | `[P, a]` | as b | stamped `[P, a]` | positive control | as b |
       | e | restamp, prefix argument id + 1 of `[a]` | `[a, P, b]` | constructing, key of `[a]`, three slots covered | unchanged | negative | a probe at the top of `A`'s constructor, before `this.a = 0`, defines `a`, `c`, `d` (kept through `A`'s two-phase extension `[a, c, d]`) |
@@ -993,34 +1262,41 @@ void stamp_opaque_row_unrepresentable_key() {
       accepts `[a]` as a proper prefix of `[a, P, b]`. `nightTestLane` needs
       `NIGHT_TEST_LANE` in the environment (the runner sets it; a hand run must).
 
-      **The keyless receiver exists only in the default MIR pipeline.** Under
-      `--pipeline baseline` the same object has word 0, so rows a and c have no receiver
-      there. The fixture asserts the precondition (`constructing(w) && key(w) === 0`) and
-      runs a and c only when it holds; **in the strict AOT tier it fails if it does not
-      hold** (decide by `nightTestLane()` and a pipeline marker the runner exposes; if the
-      file cannot tell the baseline pipeline from MIR, split a and c into a second file
-      that the baseline tier skips by directive, and say so). Rows b, d, e, f hold in the
-      baseline tier as written.
-      **Red today:** b and d (1a's blanket refusal; measured as mutant D4). a, c, e, f pass
-      today and are killed only by their mutants.
-- [ ] **Step 3: implement** D9 (header, two call sites, the comments) and D6.
-- [ ] **Step 4:** `python3 scripts/test-layout-table.py` (105); the two night tests in both
-      lanes; all night tests; fmt, clippy.
-- [ ] Commit `feat: private adds at an own-row opaque slot keep SLOTS; opaque rows stamp on their own key`.
+      **The keyless receiver and the tiers (review round 1: no unsupported runner
+      directive).** The runner has no pipeline-skip directive and rejects unknown ones.
+      Measured: the keyless constructing receiver exists in the strict AOT tier and
+      under `--pipeline mir --mir-stress 3`; under `--pipeline baseline` the same object
+      has word 0. So a and c live in their own file, which reads the receiver's word and
+      runs both rows when it is `constructing && key === 0`, runs neither when it is
+      exactly 0, and **fails on any third state**. Its weakness, stated: a regression
+      that made the word 0 in the AOT tier too would skip the rows silently. What covers
+      it: mutants D4a and D4b are **required kills in the strict AOT tier at execution**
+      (measured on the prototype: D4a is killed by a and only a), which shows the rows
+      ran there; follow-up 11 (a pipeline marker for tests) would let the file assert it.
+      Rows b, d, e, f hold in every tier as written.
+
+      **Red at this commit, for D9:** b and d. Their preconditions hold since Step 2
+      (SLOTS, set `0b11`), so what fails is the stamp itself, refused by 1a's blanket
+      rule (measured as mutant D4). a, c, e, f pass and are killed only by their mutants.
+      Commit red.
+- [ ] **Step 5: implement** D9 (header, two call sites, the comments).
+- [ ] **Step 6:** `python3 scripts/test-layout-table.py` (105); the three night tests in
+      both lanes; all night tests in the four tiers; fmt, clippy.
+- [ ] Commit `feat: opaque rows stamp on their own key`.
 
 **Mutants (measured on the prototype; run each again in `build-p1b` on the branch).**
 
 | # | Mutant | Killed by (measured) |
 |---|---|---|
 | D1 | `NightRowStampAllowed` returns true for every row | C++ (2 cases fail); matrix a, c, e, f |
-| D2 | the predicate omits the sentinel test | **C++ only** ("own key's bits without the sentinel"); the matrix is unchanged. Revision 1 predicted matrix f as well: wrong, a stamped `[a]` word's key field is 0 and never equals the target's key. No JavaScript receiver has a row's key bits without the sentinel, so the unit case is the test |
+| D2 | the predicate omits the sentinel test | **C++ only** ("own key's bits without the sentinel"); the matrix is unchanged: no JavaScript receiver has a row's key bits without the sentinel |
 | D3 | the key comparison masks `layoutId + 1` to 12 bits | C++ `stamp_opaque_row_unrepresentable_key` only |
 | D4 | 1a's blanket refusal kept (the stub) | C++ own-key case; matrix b, d |
-| D4a | call site: `night_runtime_ctor_stamp` does not ask | matrix a, and only a |
-| D4b | call site: `night_runtime_ctor_restamp` does not ask | matrix c, e, f |
+| D4a | call site: `night_runtime_ctor_stamp` does not ask | row a, and only a. **Required kill in the strict AOT tier** |
+| D4b | call site: `night_runtime_ctor_restamp` does not ask | rows c, e, f. **Required kill; c in the strict AOT tier** |
 | D4c | call site: the helpers pass `0` instead of `w0` | matrix b, d |
 | D5 | D6 also accepts "some extension row has an opaque entry at this slot" (the spec's control, `:1112`) | `private-add-check.js`, "past the own row of a stamped word": the object stays eligible |
-| D6m | D6 sets `pos` for any private add inside the row (drops the opaque test) | **survives**, as predicted (not expressible from JavaScript, see "foreign private first"). The condition is the security check and stays |
+| D6m | D6 sets `pos` for any private add inside the row (drops the opaque test) | **killed, required** (revision 2 recorded it as a survivor: wrong). `r3/fx/mutants-3.log`: on the public row the word becomes `800f0001` (SLOTS kept, field bit 0 set for a property the row does not have) against `800d0000`; on `[P, a]` it becomes `800b0003` against `80090001`. Rows "foreign private on a public row" and "after the own private" |
 | D7 | D6 removed | words, matrix b and d, add check, readers: all change |
 
 ## Task 6: the vouched define
@@ -1057,16 +1333,32 @@ void stamp_opaque_row_unrepresentable_key() {
       | non-extensible | **dropped:** `Object.preventExtensions(o)` zeroes the class word, so there is no TYPES to watch (measured) | | |
       | non-plain receiver | the same with `o` an array or a function: no crash, field readable | as expected | control |
 
+      **TYPES assertions live in this task** (review round 1, Astra M5): every TYPES bit
+      that Task 5's fixtures masked out is asserted here, in `private-vouch.js`, on the
+      same shapes: the constructing word after the inlined define, the finished `[P, a]`
+      and `[a, P, b]` objects, and the D6m receivers, whose word keeps **TYPES without
+      SLOTS** (`800d0000`). That state is not new: at the base a vouched
+      `Object.defineProperty` of an unpredicted name on a constructing typed object gives
+      it (`r3/fx/tws.js` on `build-prk`: `80070000` to `80050000`, finished `00010001`).
+      The spec (6.4, and "not audited" in its section 10) asks whether any reader takes
+      TYPES as licence for a by-slot read. Read for this plan, by grep over `runtime/`
+      and `compiler/src/wasm`: the readers of `kWordTypes` are `DefineKeepsTypes`,
+      `DemotedForMir` and the census traces; the baseline code generator only writes it
+      into allocation and keep words. No reader of TYPES alone was found. That is a
+      reading, not a test; the fixture pins the word, not the absence of a reader.
+
       `private-ctor-path.js`: the end-to-end acceptance, checked by the census in
       Verification, and here by the word: `class Priv { #x = 0; #y = 1; constructor(a, b)
       { this.a = a; this.b = b; } }`; after 300 constructions in the AOT lane the last
       object is stamped (not constructing), `id` nonzero and equal for two instances, and
-      **its flags equal those of the public twin `Pub`** (measured: `000b0002`, id 2,
-      SLOTS, TYPES, CLOSED; base `00000002`). The same for a private-last class and for
-      `[a, P, b]`. A privates-only class has word 0 before and after (the privates-only
-      rule): assert that, as the test of the rule end to end. Comparing with the twin, not
-      with constants, keeps the file true under `--pipeline baseline`, where neither class
-      has TYPES.
+      **it has SLOTS and CLOSED as the public twin `Pub` has, and TYPES whenever `Pub`
+      has TYPES** (measured in the AOT tier: `000b0002`, id 2, SLOTS, TYPES, CLOSED; base
+      `00000002`). The same for a private-last class and for `[a, P, b]`. A privates-only
+      class has word 0 before and after (the privates-only rule): assert that, as the
+      test of the rule end to end. The TYPES assertion is an implication and not an
+      equality because under `--pipeline baseline` Priv is `SLOTS TYPES CLOSED` while Pub
+      is `SLOTS CLOSED` (measured; revision 2's "neither class has TYPES there" was
+      wrong).
       **Red today** (and until this task): SLOTS clear (before Task 5), TYPES clear (before
       this task; measured as mutant V1). If the object is stamped with TYPES before this
       task's change, the vouch is not what keeps it: stop and find out why.
@@ -1085,7 +1377,19 @@ return JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs));
 ```
 
       The key is tested on the actual value (`id` comes from the guest's operand through
-      `JS_ValueToId`), never on the scanner's prediction (spec section 7). The spec's
+      `JS_ValueToId`), never on the scanner's prediction (spec section 7).
+
+      **Why its own predicate and not `PlainStore` (review round 1, Claude L4; rebutted
+      with a measurement).** `PlainStore` (`NightRuntime.cpp:2373-2406`) owns "a plain
+      *set* runs no JS", and for that it walks the prototype chain (a setter or a proxy
+      up the chain matters to a set). A *define* consults no prototype, so the vouch's
+      statement is a different one: "a define that adds an own data property to an
+      extensible plain object runs no JS". Built on `PlainStore`
+      (`id.isPrivateName() && PlainStore(o, id) && lookupPure(id).isNothing()`) the
+      fixtures are unchanged, but every private define pays the walk: Priv 462 to 489 ns
+      against 405 to 412, P2 349 to 357 against 291 to 296, about 28 ns per define
+      (prototype, same harness). So the four conditions stay as the define's own
+      predicate, with this comment at the site; the owner table names it. The spec's
       nesting assertion in `AutoVouchedStore` (`:719-721`, a test-build diagnostic) is one
       `MOZ_ASSERT` that the mask is the default when a vouch goes up; add it only if the
       existing vouch sites are never nested (check `:3476-3484` and `DefineKeepsTypes`'s
@@ -1099,14 +1403,16 @@ return JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs));
 |---|---|---|
 | V1 | vouch removed | killed: TYPES lost in every word fixture (ctor path, matrix, add check, readers, vouch). Timing without it: Priv about 740 ns, worse than the base's 683, so the vouch is also what makes the row pay |
 | V2 | drop `isPrivateName()` | killed by the "public computed define" case above, and by nothing else. This is the dangerous direction; the case is required |
-| V3 | drop `isExtensible()` | **survives**: a non-extensible object has no class word to lose. The condition stays: it is the statement of what the engine path was read for (Step 1) |
-| V4 | drop the `lookupPure` condition | **survives**, as predicted (a second define throws before the helper). Stays for the same reason; open choice 8 touches its cost |
+| V3 | drop `isExtensible()` | **survives**: a non-extensible object has no class word to lose, so the word cannot show it. A stated coverage limit, acceptable only with Step 1's reading of the pinned engine path. The condition stays: it is the statement of what that path was read for |
+| V4 | drop the `lookupPure` condition | **survives**, as predicted (a second define throws before the helper). Stays for the same reason; open choice 6 touches its cost |
 
 ## Task 7: reader fixtures and the per-loop mutants (tests only)
 
-**File:** `tests/jit-test/night/private-readers.js`. This task carries items 3 and 4 of
-"What 1b must add" of 1a's plan. Two of its four fixtures cannot be built; this section says
-which and why.
+**Files:** `tests/jit-test/night/private-readers.js` (the two extension loops),
+`private-readers-own-add.js`, `private-readers-own-table.js` (the two own-row loops),
+`private-no-prefill.js`. This task carries items 2, 3 and 4 of "What 1b must add" of 1a's
+plan. All four per-loop fixtures are built and each kills its mutant (measured). Revision
+2 said the two own-row ones could not be built; "Own-row loops" below says what was wrong.
 
 **The alias.** An opaque entry is `0x8000_0000 | k`, `k` the dense index of the private id
 in the module's layout table (`serialize_layout_table`, `wasm/mod.rs:199-212`). The mutant
@@ -1120,8 +1426,10 @@ whose mutant survives is not done. **Measured for the prototype's fixture
 (`fx/readers.js`):** its only private id has `k = 0`, and atom 0 of the module is
 `nightTestLane`, the first name the root script references, so the alias property is named
 `nightTestLane` (found with a scratch-only print in `BuildAtomIds`, not to be committed).
-The committed file must begin the same way (`nightTestLane()` first) and re-prove the alias
-by L1 and L2 going red. Known weakness, to record in the file's header: a later
+Each committed file must begin the same way (`nightTestLane()` first) and hold **one
+private-bearing row family only**, so that its private id has `k = 0` and the alias is
+`nightTestLane`; that is why the own-row fixtures are separate files. Each re-proves its
+alias by its mutant going red. Known weakness, to record in the file's header: a later
 change of the atom order can silently stop the fixture from killing its mutant (follow-up
 3).
 
@@ -1150,49 +1458,76 @@ SLOTS and eligible, keys `a, b, nightTestLane`; the add-check alias at slot 1 gi
 with advance-ineligible; the control `c` stays eligible, and a name no row predicts (`zz`)
 goes ineligible.
 
-**Own-row loops: not buildable, and why (the reason is derived; the survival of both
-mutants is measured).** Both own-row fixtures of 1a need a receiver that carries a row's key or stamp with
-SLOTS while one of that row's opaque slots is **empty** (slot table: a hole to place the
-alias in) or while a public property can still land **at** an opaque position (add check).
-Under this PR's producer that state does not occur: an opaque entry comes only from an
-inlined define of the constructor itself; the engine inlines either all of a class's fields
-or none, and the inlined defines run in row order before any user code (Parser.cpp, the
-`hasOnlyInlinableFields` rule); a stamped object of the row has every opaque slot filled;
-and D9 lets no other word take the row. On every state that can occur the two own-row
-mutants behave like the correct code: an own-row pair (alias, i) points at an occupied slot
-(the placement is refused or equals the append), and an own-row match of the alias gives
-`slot != pos`, which clears as the unmatched path does. So:
+**Own-row loops: two fixtures (measured; review round 1, Codex H2 and Astra H3).**
+Revision 2 argued that an own-row mutant needs an empty opaque slot, that no such state
+occurs, and that the mutants are therefore equivalent. The argument was unsound: neither
+loop needs a hole. The own-row *search* of the add check runs for every add on a receiver
+with a row, and the own-row loop of the slot table contributes pairs for every table of
+that row. Both fixtures use a two-phase class whose stamped row is `[P, a]`:
 
-- the plan does **not** add the two own-row fixtures and does **not** claim the two own-row
-  mutants are killed. They are recorded as *equivalent under 1b's producer*, with this
-  reason. The executing agent runs both mutants against the whole night suite anyway and
-  reports the result; a mutant that goes red anywhere disproves this paragraph and is
-  reported.
-- What still protects the own-row loops: `LayoutRowKey` is the one accessor (1a), and the
-  two own-row loops and the two extension loops call it the same way.
-- Open choice 4 offers the engine-free extraction (1a's open choice 2) if the user wants
-  the loops unit-tested regardless.
+- *Add check, own-row search* (`private-readers-own-add.js`, mutant L4).
+  `class C4 { #p = 0; constructor(i, f) { this.a = i; if (f) this.init(); } init() { this.b
+  = 1; } }`: rows `[P, a]` (stamped) and the extension `[P, a, b]`. On a finished
+  `new C4(1, false)`, define the alias: it lands at slot 2, inside the extension bound.
+  (The mechanisms in these two items are the reviewers' derivations from the code; the
+  outcomes are measured.) Correct: no row predicts it there, SLOTS is kept and the word goes
+  **advance-ineligible**. Mutant: the own row's opaque entry at position 0 reads as the
+  alias, a false own-row match at `pos 0` with `slot 2`: **SLOTS cleared** (`00000001`).
+  Controls on siblings: `b` stays eligible (the extension search runs), `zz` goes
+  ineligible with SLOTS kept (so the alias line differs from the mutant's by SLOTS, not
+  by eligibility).
+- *Slot table, own-row loop* (`private-readers-own-table.js`, mutant L3).
+  `class C5 { #q = 0; constructor(i, f) { this.a = i; if (f) this.init(); } init() { this.b
+  = 1; this.nightTestLane = 2; } }`: the extension `[P, a, b, alias]` predicts the alias
+  at slot 3. On a finished `new C5(1, false)`, define the alias **first**: the table
+  places it at slot 3 and the word stays SLOTS, **eligible**; then `b` at slot 2. Mutant:
+  the own-row loop adds the pair (alias, 0) first, which shadows the extension's (alias,
+  3): the alias is not placed at 3 and the word goes **advance-ineligible**. Control: a
+  sibling with `b` first, then the alias.
 
-**Prefill (item 2 of 1a's list).** A `[P, a]` program must never ask the runtime for the
-crossing prefill: `private-ctor-path.js` gains nothing here; add to `private-readers.js`'s
-directives a `mir-lacks` on the prefill mnemonic for a file section whose only class is
-`[P, a]` with a named prefill candidate (take the mnemonic from `ctor_prefill`'s emission,
-`ctors.rs:478-504`), or a second small file if directives collide. The runtime's side stays
-1a's `NightPrefillRow` cases.
+Measured (`r3/fx/own3.js`, `own4.js`, goldens, `mutants-3.log`), strict AOT and
+`--pipeline baseline` alike: L4 changes `own4`'s alias line and nothing else in it; L3
+changes `own3` and leaves `own4` unchanged; L4 also changes `own3` (SLOTS cleared on all
+three lines: the false match fires there too), which is allowed, since both are own-row
+loops; L1 and L2 leave both own-row files unchanged and still kill only their own lines of
+`private-readers.js`. So each mutant has a fixture that it alone turns red in the way the
+table states, and no extension mutant is killed by an own-row fixture or the reverse.
 
-- [ ] Write the file; run in both lanes (green).
+**Prefill (item 2 of 1a's list; review round 1, Codex M4: adopted in part).** The request
+was a `[P, a]` program with a real prefill candidate, a positive control and a mutant that
+emits the forbidden prefill. **No such candidate can be written**, measured and read:
+`ctor_formal_prefix` (`build.rs:396`) recognises a constructor whose body starts, right
+after `FunctionThis; SetLocal; Pop`, with `GetLocal; GetArg; SetProp`; a class with a
+private field has its inlined private defines there first, so it is never a candidate. A
+mutant that turns the prefill's opaque stop into a panic is never reached, on any fixture
+(`r3/compiler-mutants/cmut.PF`: identical output, no panic), with
+`class PrivA { #p = 0; constructor(a) { this.a = a; this.b = 1; } }` called through
+`function mkPriv(i) { return new PrivA(i); }` 20000 times beside public twins, where the
+dump has exactly one `new_this.init`. So:
+
+- `private-no-prefill.js` holds PrivA and `mkPriv` alone, with `mir-lacks=new_this.init`.
+  It is a guard for the day the candidate rule is widened past the private defines, and
+  the plan says so in the file's header: today it cannot go red by removing the stop
+  alone. The mutant that would turn it red needs two changes (recognition past
+  `InitHiddenElem`, and the stop removed); it was not run.
+- The positive control that the directive can see a prefill at all is the existing
+  `tests/jit-test/night/mir-new-this-init.js` (`mir-has=new_this.init`, the public
+  shape).
+- The runtime's side stays 1a's `NightPrefillRow` cases.
+
+- [ ] Write the four files; run in both lanes and the four tiers (green).
 - [ ] Run the four mutants, one build each, and record which fixture killed which:
 
 | # | Mutant (`ids[entry & 0x7FFF_FFFF]` instead of `LayoutRowKey`) | Measured on the prototype |
 |---|---|---|
-| L1 | slot table, extension loop | killed by "slot table, extension loop" only (the alias is placed at slot 1: advance-ineligible) |
-| L2 | add check, extension search | killed by "add check, extension search" only (the alias stays eligible) |
-| L3 | slot table, own-row loop | **survives** the fixtures and the whole night suite (148 passed in strict AOT and in the baseline tier): consistent with "equivalent" |
-| L4 | add check, own-row search | **survives**, the same two runs |
+| L1 | slot table, extension loop | killed by "slot table, extension loop" of `private-readers.js` only (the alias is placed at slot 1: advance-ineligible) |
+| L2 | add check, extension search | killed by "add check, extension search" of `private-readers.js` only (the alias stays eligible) |
+| L3 | slot table, own-row loop | **killed** by `private-readers-own-table.js` (alias first: advance-ineligible against eligible) |
+| L4 | add check, own-row search | **killed** by `private-readers-own-add.js` (SLOTS cleared against SLOTS kept, advance-ineligible) |
 
       An own-row fixture going red for an extension mutant, or the reverse, does not count
-      (1a's rule).
-- [ ] Commit `test: opaque entries in the extension loops of the slot table and the add check`.
+      (1a's rule); none does.
+- [ ] Commit `test: opaque entries in the four reader loops of the slot table and the add check`.
 
 ## Verification (maps to AGENTS.md "Verification")
 
@@ -1201,9 +1536,12 @@ would print if the claim were false (org.md "Done means verified"), and read exe
 passed totals, not exit codes alone.
 
 1. `cargo fmt --all -- --check`; `cargo check --workspace --locked`;
-   `cargo test --workspace --locked` (base totals from Task 0, plus this plan's tests:
-   about 3 in `scan.rs`, 2 in `stamp.rs`, 2 in `translate.rs`, 13 in `emit.rs`; report the
-   exact new totals); `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+   `cargo test --workspace --locked` (base totals from Task 0, plus this plan's tests: 4
+   in `scan.rs`, 2 in `stamp.rs`, 16 in `emit.rs` (13 rows of Task 3's table and the
+   three row-mask tests); report the exact new totals);
+   `cargo clippy --workspace --all-targets --locked -- -D warnings`. The disk fits them
+   now ("Disk"). Measured so far: the `night-compiler` lib tests on the prototype, 152 at
+   the base plus the 7 that exist, all passing; clippy and the workspace total not run.
 2. `python3 scripts/test-layout-table.py`: 105 cases.
 3. `python3 scripts/test-build-level.py` and the other build-level scripts 1a ran; the
    script discovery (`python3 -m unittest discover -s scripts/tests`): the base's result on
@@ -1217,67 +1555,111 @@ passed totals, not exit codes alone.
    NIGHT_INPROC_STRICT=1 NIGHT_OPTIONS="--pipeline mir --mir-stress 3 --strict-coverage" scripts/run-night-tests.sh "$B"
    ```
 
-   Each prints `night tests: N passed, 0 failed`. Base: 148. Measured on the prototype:
-   148 passed, 0 failed in all four (the last two before the privates-only rule; the AOT
-   lane takes about 1m40s); head: 148 plus the seven new files in every tier, zero failed. **The baseline tier matters here more than in 1a:** in it the
-   first stamp is the runtime helper, so D9's own-key route (matrix b) is what stamps every
-   private-row object (measured: `id=5 SLOTS CLOSED`, no TYPES in that tier for any
-   class). Matrix rows a and c have no keyless receiver there (Task 5). `--strict-coverage` may reject a new file whose
-   functions do not all compile; fix the file, not the option.
-5. **Full jit-tests, both lanes** (`scripts/run-jit-tests.sh "$R/testsrc" "$B" --
-   --format=automation`, and with `NIGHT_INPROCESS_OFF=1`; `R` is the engine release directory `build-prk` was configured with: read `SPIDERMONKEY_DIST` in `/home/user/nm-engine/build-prk/CMakeCache.txt`;
-   count `^TEST-PASS` and `^TEST-UNEXPECTED` lines and read the runner's summary): base
-   totals from a run of `build-prk` in the same session (1a's record on its own build:
-   14297 AOT, 14453 interpreter; about 45 and 5 minutes); the same executed totals, zero
-   unexpected. A lane whose executed total is lower than the base's fails even with exit 0. Private
-   fields are common in the engine's own tests (`class/fields-*`, `fields/private-*`): any
-   new failure there is this PR's until shown otherwise.
-6. **Strict no-change gate, pref forced off.** The script exists and was run:
-   `/home/user/nm-logs/1b-plan/nochange-1b.sh` (1a's `nochange.sh` with a mode argument;
-   `off` adds `--setpref=experimental.inline_simple_field_initializers=false` to both
-   builds' invocations for every night test that does not set the pref itself). Required:
-   for every test, equal facts **except added `private_inits` lines**, and byte-equal
-   `--dump-mir` text and output. **Measured, `build-prk` against the prototype:** status 0,
-   `148 programs (want 148), 148 equal, 0 failed, 5074 MIR functions compared, pref forced
-   off for 146, 2 private_inits lines` (`gate-off.log`; the two lines are in
-   `mir-misc-ops.js` and `mir-rare-ops.js`). **Shown red:** on mutant S5 it exits 1 naming
-   both files. Copy the script into the PR's evidence, rerun it at the head, and show it
-   red once more on a hand-made row change. If it were false it would print `FAIL
-   night/<name>` with the differing table and a nonzero status; a count other than 148 is
-   a failure too. If a pref-off program's rows or MIR differ, that is a failure to explain
-   or remove (spec `:272-275`).
-7. **Facts-change-expected gate, default pref.** The same script without the pref. Expected:
-   differences only in programs that have a base class with inlinable private fields, and
-   only of the kinds listed in Task 3 Step 5. In the night suite at the base that is no
-   existing test, so the gate at the default is as strict as gate 6 for the 148 old tests.
-   **Measured** (`nochange-1b.sh default`, `gate-default.log`): status 0, 148 equal, 5071
-   MIR functions compared, 2 `private_inits` lines, the same two files. The new tests have
-   no base to compare with. Then the corpus the spec names
-   (`:292-294`, the benchmark corpora): run `tools/diff-facts.py` before/after and **list
-   every changed program in the PR description** with the kind of change.
-8. **Snapshot round trip.** `scripts/snapshot-roundtrip.sh` with `build-p1b` (on this
-   machine the `rm` guard may stop it as it stops its unit tests; then say so and rely on
-   the hosted check, do not work around the guard). In addition, by hand, the host-tool
-   path the planner used: compile `tests/fixtures/snapshot-roundtrip/main.js` with
-   `--keep-snapshot` and `--dump-facts`, and check that the facts hold a row with a private
-   id for `Box` (`ctor_layouts ... = %0023...,%0023...,k`), that the produced module runs
-   with the fixture's expected output, and that the tool stamped no heap object with that
-   row (1a's `private_rows_are_never_stamped` is the unit test; this is the end-to-end
-   reading). What it would look like if false: `box` carrying a stamp of the private row,
-   visible as a different `nightClassWord` only in a hooks build, so here the evidence is
-   the output and the unit test; say that plainly.
+   Each prints `night tests: N passed, 0 failed`. Base: 148. Measured on the final
+   prototype: 148 passed, 0 failed in all four (the AOT lane takes about 1m40s). Head:
+   148 plus the 15 new files (File structure), 163 in every tier, zero failed. **The
+   baseline tier matters here more than in 1a:** in it the first stamp is the runtime
+   helper, so D9's own-key route is what stamps every private-row object.
+   `--strict-coverage` may reject a new file whose functions do not all compile; fix the
+   file, not the option.
+5. **Engine tests, both lanes.**
+   - *Full jit-tests* (`scripts/run-jit-tests.sh "$R/testsrc" "$B" -- --format=automation`,
+     and with `NIGHT_INPROCESS_OFF=1`; `R` is the engine release directory `build-prk` was
+     configured with: read `SPIDERMONKEY_DIST` in
+     `/home/user/nm-engine/build-prk/CMakeCache.txt`; count `^TEST-PASS` and
+     `^TEST-UNEXPECTED` lines and read the runner's summary): base totals from a run of
+     `build-prk` in the same session (1a's record on its own build: 14297 AOT, 14453
+     interpreter; about 45 and 5 minutes); the same executed totals, zero unexpected. A
+     lane whose executed total is lower than the base's fails even with exit 0. **Not run
+     for this plan.**
+   - *The `fields` and `class` directories of jit-tests*, run for this plan on the
+     prototype and on the base, both lanes: AOT 139 passed, 0 failed; interpreter 141
+     passed, 0 failed; identical on the two builds (`r3/jit-subset-*.log`). Repeat at the
+     head; it is the quick check, not a replacement for the full run.
+   - *Scoped jstests* (`AGENTS.md`, "For affected language semantics"): the private-field
+     and class-field directories of `js/src/tests` (`non262/PrivateName`,
+     `test262/language/expressions/class/elements`,
+     `test262/language/statements/class/elements` and the `fields-*` ones), both lanes,
+     base and head with equal executed totals. **Not runnable today:** the local engine
+     release has no jstests sources; fetching them is a download the coordinator has to
+     approve (Task 0). Until then this line is open and the PR says so.
+6. **Strict no-change gate, pref forced off, over the base's corpus.** The script is
+   `/home/user/nm-logs/1b-plan/r3/nochange-1b-r3.sh OLD NEW OUT MODE MANIFEST EXPECT`
+   (copy it into the PR's evidence). What changed from revision 2's script, after review
+   round 1:
+   - **the corpus is pinned by a manifest** made from the base commit
+     (`git ls-tree -r --name-only 3681f78 -- tests/jit-test | grep '\.js$' | LC_ALL=C
+     sort`, 148 lines, `manifest-3681f78.txt`), so tests the PR adds never run on the old
+     build and the count does not move with the working tree; a manifest entry missing
+     from the tree fails;
+   - **it reports the effective pref cohorts**: forced off, own `true`, own `false`;
+   - **`private_inits` lines are asserted, not stripped**: `EXPECT` lists, per program,
+     exactly the lines the new build must add; a missing, extra or changed line fails;
+   - **MIR is checked per program**: byte-equal dump, equal function count, and the
+     number of programs with no MIR function is printed.
+
+   **Measured, `build-prk` against the final prototype, `off`:** status 0, `148 of 148
+   manifest programs, 148 equal, 0 failed; pref cohorts: forced off 146, own true 2, own
+   false 0; 5074 MIR functions compared, 0 programs with none; private_inits: 2 found, 2
+   expected` (`gate3-off.log`). The two expected lines are
+   `night/mir-misc-ops private_inits 121:25` and `night/mir-rare-ops private_inits 55:30`
+   (the two tests that set the pref to `true` themselves). **Shown red** on a two-program
+   manifest with a tampered `EXPECT`: a wrong site, a missing line and an extra line each
+   exit 1 with `FAIL ... private_inits differ from EXPECT`; the untampered control exits
+   0 (`gate3-neg-*.log`). Revision 2 showed the facts and MIR comparison red on mutant
+   S5. Rerun at the head. If it were false it would print `FAIL night/<name>` with the
+   differing table and a nonzero status.
+
+   **What this gate does not show, and what does.** With 146 of 148 programs forced off
+   and no base test having an inlinable private field in a base class, the old corpus
+   says little about the changed path. The positive evidence is the two gate fixtures of
+   Task 3 Step 5, compared between the two builds **outside** the manifest:
+   `private-facts-prefoff.js` (expected: three `private_inits` lines, nothing else, MIR
+   byte-equal; this is the pref-off guarantee on a program that has privates, and the
+   listed delta of the receiver rule, spec delta 15) and `private-facts-mixed.js`
+   (expected: the committed row changes), each with its negative controls.
+7. **Facts-change-expected gate, default pref.** The same script, `default`. **Measured:**
+   status 0, 148 equal, 5071 MIR functions, forced off 0, own true 2, the same two
+   `private_inits` lines (`gate3-default.log`). For the old corpus that is equality; the
+   changed rows are shown by `private-facts-mixed.js`'s committed expected diff (Task 3
+   Step 5). Then the corpus the spec names (`:292-294`, the benchmark corpora): run
+   `tools/diff-facts.py` before and after and **list every changed program in the PR
+   description** with the kind of change. Not run for this plan.
+8. **Snapshot round trip.** `scripts/snapshot-roundtrip.sh` with `build-p1b`. **Measured:**
+   it passes (status 0) on the prototype and on the base when `WASMTIME` points at the
+   local binary (`WASMTIME=/home/user/nm-tools/wasmtime-v45.0.0-x86_64-linux/wasmtime`;
+   `r3/snapshot/rt-p1b.log`, `rt-prk.log`); the `rm` guard does not stop the script
+   itself, only its unit tests. **Both restores are required**, as the script has them:
+   the raw snapshot and the AOT module, each with the expected output. Revision 2's
+   hand-run fallback checked one path and is withdrawn. **What this does and does not
+   establish, as two separate pieces of evidence:** (i) the round trip's output is right
+   in both restores, for a fixture whose `Box` class has a private row in the facts
+   (check `ctor_layouts` holds a private id for it); (ii) "the tool stamped no heap
+   object with a private row" is 1a's unit test `private_rows_are_never_stamped` and
+   nothing else: the snapshot flow's shell has no `nightClassWord` (tried: status 134),
+   so the serialized `Box`'s word is **not observed end to end**. Say that plainly in
+   the PR.
 9. **Mutants.** Every table above, per sample: the tests that failed and the first
-   diagnostic. Survivors listed with their disposition: D6m, V3, V4, L3, L4 survived on
-   the prototype (measured); N3 and N4 are predicted survivors; any other survivor is a
-   finding.
+   diagnostic. **Required kills** (measured on the prototype): D1 to D5, D4a to D4c, D6m,
+   D7, V1, V2, L1 to L4, C3, C4, N3 (the one-condition form), R2, R7, S1 to S5.
+   **Survivors, with their disposition:** V3 and V4 (the word cannot show them; Task 6);
+   S6 (no non-`this` `InitHiddenElem` exists in emitted bytecode; Task 1's unit test of
+   `init_hidden_elem` on a hand-built receiver is the test); R1 at program level (unit
+   fixture only); R3 (redundant, not a mutant). Predicted and still to run: C1, C2, R4,
+   R5, R6, R8, N1, N2. Any other survivor is a finding.
 
 ### Measurement (decision b; reported apart from everything above)
 
-Not a gate. The step0-r2 harness is copied in `/home/user/nm-logs/1b-step0/` (`gen.sh`,
-`analyze.py`, `extract.py`, and `time2.sh`, which runs both builds in the same passes: same
-programs E, Q, P2, Pub, Priv, PubSum, PrivSum, warm-up 5 x 20000, 7 reps, N 2,000,000,
-rotated order). Rerun it at the head with `B` pointing at the rebuilt `build-p1b`, at least
-six paired passes; record `/proc/loadavg` and rerun any pass disturbed by another job.
+Not a gate. The harness for the head is `/home/user/nm-logs/1b-step0/r3/` (`gen3.sh`,
+`time3.sh`, `analyze3.py`): both builds in the same passes, the build order alternating
+from pass to pass, rotated program order, warm-up 5 x 20000, 7 reps, N 2,000,000. The
+analyzer refuses to produce a table unless every (pass, program, build) cell is present
+exactly once with exit status 0, and pairs by pass and program, not by position (review
+round 1: revision 2's `analyze.py` printed some errors and went on, and paired by `zip`).
+Run it at the head on the programs of both tables below, at least six paired passes;
+record `/proc/loadavg`, rerun any pass disturbed by another job, and keep the raw logs
+with the PR's evidence (the prototype's are kept: `timing3-run1.log`,
+`analysis3-run1.log`, and revision 2's under `/home/user/nm-logs/1b-step0/`).
 
 Report, in a section of the PR description titled as a measurement, not as verification:
 the table below re-measured at the head, Priv/Pub and PrivSum/PubSum before and after with
@@ -1302,15 +1684,44 @@ per construction; `timing-prk.log`, `timing-p1b.log`, `analysis-*.log`, `timing-
 Second run, on the final prototype: Priv 680.4 to 411.6, Pub 136.2 to 131.9; Priv/Pub per
 pass 2.64 to 3.14.
 
-**The derived expectation (2.14x to 2.30x) was wrong.** It took the cost of two generic
-private defines from Step 0's P2 - Q (about 160 ns). P2 at the base has no row, so its
-objects have class word 0. On an object with a nonzero class word a generic private define
-costs about 125 ns, not about 80: P2 - Q is 250 ns with a row and 163 without. This PR's own
-runtime code is not where that goes: removing the vouch's lookup (V4) or D6 (D7) moves a
-define by about 5 ns each. The rest is in the engine's add path for an object that carries
-a class word; **it was not profiled** (follow-up 7). Consequence for the decision on slices
-2 and 3: about 280 ns of Priv's 412 are the two generic defines, so slice 2 (the inline
-define) is where the remaining factor is, and the number to beat is 3.08x, not 2.2x.
+**Run 3 (revision 3; six passes, 96 cells accepted by the analyzer; median of bests, ns
+per construction).** Added because revision 2's per-define number came from P2, which has
+no class word at the head (review round 1, Claude L3):
+
+| Program | Class | base | prototype | |
+|---|---|---|---|---|
+| W1 | `{ z = 0 }` | 119.8 | 120.6 | |
+| W3pub | `{ z = 0; x = 0; y = 1 }` | 126.5 | 127.5 | |
+| W3priv | `{ z = 0; #x = 0; #y = 1 }` | 392.1 | 400.6 | **+2%: no gain** |
+| W3lead | `{ #x = 0; #y = 1; z = 0 }` | 431.2 | 399.4 | -7% |
+| TPpub | two-phase, public | 144.1 | 143.1 | |
+| TPpriv | two-phase, one private | 257.9 | 265.7 | **+3%** |
+| P2 | privates only | 282.5 | 291.3 | +3% |
+| Q | two public fields | 125.5 | 125.0 | |
+
+Paired by pass: W3priv - W3pub is 263.4 ns at the base (range 244.7 to 278.5) and 272.8
+on the prototype (266.8 to 300.9); TPpriv - TPpub is 113.6 and 122.4.
+
+**What the numbers show, as whole-program differences.** 1b removes the constructor's
+exit where the base has one, which is where a public write follows a private define
+(Priv: 683 to 412; W3lead: 431 to 399). Where the base has no exit (privates last,
+W3priv; the two-phase class; privates only), 1b is neutral to slightly slower, by 2 to 3%
+(8 to 9 ns per construction, inside or near the pass-to-pass range). Two private fields
+on an object with a class word cost about 265 to 275 ns more than two public ones **on
+both builds**, about 135 per field, against about 80 per field on P2's word-0 objects.
+
+**What they do not show.** Revision 2 said "about 280 ns of Priv's 412 are the two generic
+defines" and "the rest is in the engine's add path for an object that carries a class
+word", and sized slice 2 by it. **That attribution is a hypothesis, not a measurement**:
+nothing was profiled, and a difference between two programs does not say where the time
+is spent (the define helper, the add hook, the slot table, shape changes, or the private
+brand check that follows). V4 and D7 moved a define by about 5 ns each, which rules out
+only those two pieces; the `NightShapeForAdd`/slot-table path for an object that keeps
+SLOTS was not isolated. The derived expectation of 2.14x to 2.30x was wrong; the measured
+ratio is 3.08x (`411.9 / 133.9`, a ratio of medians of per-pass bests). Whether an inline
+define (slice 2) recovers most of the difference is open until someone profiles it
+(follow-up 7). The user's decision on slices 2 and 3 should rest on the tables, not on
+the attribution.
 
 **Census, on the prototype** (`--mir-exit-census --block-census`, `tools/census-check.py`;
 `census-check.log`): Priv: `690 exit sites, 0 taken (0 allowed)` with **no** `--allow-exit`
@@ -1328,30 +1739,32 @@ The user decides slices 2 and 3 from the head's numbers.
 
 ## Estimates
 
-Method: the final prototype's `git diff --numstat` against `3681f78` for production files
-(`proto-v2.patch`, all of it compiled and run), plus the lines this plan adds that the
-prototype did not have.
+Method: the final prototype's `git diff --numstat` against `3681f78` for production
+files (`r3/proto-v3-with-unit-tests.patch`, all of it compiled and run; test modules and
+the scratch debug print subtracted), plus the lines this plan adds that the prototype did
+not have.
 
 | Area | Added | Removed | Source |
 |---|---|---|---|
-| `scan.rs` | 61 (+ about 6) | 9 | prototype (+ `Admit`) |
+| `scan.rs` | about 86 | 16 | prototype v3 (with `Admit` and `admit_this_event`) |
 | `facts.rs`, `dump.rs` | 10 | 0 | prototype |
-| `emit.rs` | 43 (+ about 4) | 5 | prototype, with the privates-only rule (+ the group-table suppression) |
-| `build/ctors.rs`, `op_objects.rs` | 51 | 10 | prototype |
-| `mir/stamp.rs`, `wasm/mod.rs`, `translate.rs` (field) | 20 | 2 | prototype (+ about 3 if the D10 guard is needed) |
-| `NightLayoutTable.h`, `NightRuntime.cpp` | 33 | 10 | prototype, compiled (the scratch debug print not counted) |
-| **Production total** | **about 230** | **about 36** | of the added lines roughly 150 are code, the rest comments |
-| Tests: Rust | about 260 | | planned |
-| Tests: C++ | about 45 | 14 | planned |
-| Tests: night tests (7 files) | about 420 | | planned |
+| `emit.rs` | about 49 (+ 1) | 5 | prototype v3 with the privates-only rule and the `add_row` rule (+ the cap count) |
+| `build/ctors.rs`, `op_objects.rs` | 51 (+ about 2) | 10 | prototype (+ the `debug_assert!` form) |
+| `mir/stamp.rs`, `wasm/mod.rs`, `translate.rs` (field) | 20 | 2 | prototype |
+| `NightLayoutTable.h`, `NightRuntime.cpp` | 33 (+ about 4) | 10 | prototype, compiled (+ the comment on the vouch's own predicate) |
+| **Production total** | **about 255** | **about 43** | of the added lines roughly 160 are code, the rest comments |
+| Tests: Rust | about 330 | | 136 written (scan 73, emit 63), the rest planned |
+| Tests: C++ | about 50 | 14 | written |
+| Tests: night tests (15 files, 2 expected-diff files) | about 700 | | planned; fixtures for most exist in the evidence directories |
 
-**Against the spec:** 185-245 production lines, 6 tasks. Planned: about 230 added, 7 tasks
-(revision 2 changed the total by one condition and one unit-test row).
-Inside the line estimate; **one task over the spec's count** (Task 7 is tests only, split
-off so that the fixtures that need all six pieces have one place), at org.md's limit of 7
-and not over it. Not near the 2x flag (490 lines). The test-to-code ratio is high (about
-3:1) because the behavioural surface is the class word under six stamp routes and the add
-check; each fixture has a named mutant.
+**Against the spec:** 185-245 production lines, 6 tasks. Planned: about 255 added, 7
+tasks. **About 10 lines over the spec's upper estimate** (revision 2: about 230; the
+growth is the testable `admit_this_event` and the `add_row` rule), far from the 2x flag
+(490 lines). **One task over the spec's count** (Task 7 is tests only), at org.md's limit
+of 7 and not over it; Task 5 has two red/green pairs inside one task. The test-to-code
+ratio is high (about 4:1) because the behavioural surface is the class word under six
+stamp routes, the add check and four reader loops; each fixture has a named mutant, and
+review round 1 added six files, each for a mutant that had no killer.
 
 ## Spec deltas (none is silently adopted)
 
@@ -1364,7 +1777,7 @@ check; each fixture has a named mutant.
    restamp to run is replaced (Task 2). Open choice 1.
 3. **Compiler D9, first stamp:** `ctor.publish` (the existing exact arm) and not a new
    input to the inline stamp (`:603`); the "twin unit test fed the same words" (`:593-594`)
-   has no compiler half. Open choice 2.
+   has no compiler half. Open choice 4.
 4. **Runtime predicate:** `NightRowStampAllowed(rows, layoutId, word)`, pure, per-call scan;
    the spec has `(cx, layoutId, word)` and `hasOpaque` at install (`:591-593`).
 5. **Scanner operand rule:** only the define's `CheckPrivateField` keeps its operands
@@ -1373,71 +1786,99 @@ check; each fixture has a named mutant.
    excepts that one table.
 7. **D6 leaves the extension search running** for a private key (it cannot match); the
    spec's wording reads as if it were skipped. No behavioural difference.
-8. **Reader fixtures:** two of 1a's four per-loop fixtures (own-row) are not buildable
-   under this producer; their mutants are recorded as equivalent, not killed (Task 7).
-   Likewise the spec's "foreign private lands on a public slot" case (6.4) and mutants N3,
-   N4, D6, V4.
+8. **Reader fixtures: no delta any more.** All four per-loop fixtures are built and kill
+   their mutants, and the spec's "foreign private lands on a public slot" case (6.4) has
+   its fixture (Tasks 5, 7). Revision 2 claimed otherwise. What remains uncovered by a
+   program: V3, V4, S6.
 9. **Open question 7 of 1a** needs no code: an opaque slot counts as initialized through
    the hint and `guard.ctor` (measured).
 10. **Seven tasks**, the spec has six.
-11. **Measured, no longer derived:** the runtime half (revision 2). What is still unrun is
-    listed under "What was measured".
-12. **A privates-only constructor gets no row** (Task 3). The spec gives it `[P, Q]`.
-    Measured reason: +31% construction time with the row, nothing gained in slice 1. Open
-    choice 7.
-13. **The spec's Step 0 arithmetic underestimates slice 1's remaining cost**: a generic
-    private define is dearer on an object with a class word (Measurement). Slice 1 gives
-    3.08x, not about 2.2x. Nothing in 1b's design changes; the slices 2/3 decision does.
+11. **Measured, no longer derived:** the runtime half (revision 2) and the reviewers'
+    routes (revision 3). What is still unrun is listed under "What was measured".
+12. **A privates-only constructor gets no row** (Task 3), also when its only public names
+    come from a two-phase delegate (then `ctor_nslots` still counts the privates). The
+    spec gives it `[P, Q]`. Measured reason: +31% construction time with the row, nothing
+    gained in slice 1. **The user's decision: open choice 3.**
+13. **The spec's Step 0 arithmetic underestimates slice 1's remaining cost**: programs
+    with private fields on class-word objects are slower per field than P2 suggested, on
+    both builds (Measurement). Slice 1 gives 3.08x, not about 2.2x, and nothing where the
+    base had no exit. Nothing in 1b's design changes; the slices 2/3 decision does.
 14. **Two fixtures of the spec are replaced or dropped on measurement:** the non-extensible
     vouch case (no word to observe), and the matrix's keyless receiver, which exists only
-    in the MIR pipeline (Task 5).
+    in the MIR pipeline (Task 5; rows a and c have their own file).
+15. **The receiver rule of the scanner** (Task 1): `init_hidden_elem` pushes the receiver's
+    entry back for every `InitHiddenElem`, also pref-off and in derived classes. Listed
+    because it touches programs the spec calls unchanged; measured to change no fact but
+    `private_inits` and no MIR (`private-facts-prefoff.js`).
+16. **"An opaque entry carries no claim" is owned by `LayoutPlan::add_row`**, for row masks
+    and so for group **and region** tables; the spec and 1a's hand-over name the group
+    tables and `emit_class_rows` (Task 3).
+17. **The hint advances on name equality alone**; the spec's second condition (the entry
+    is opaque) is the same fact and becomes a debug assertion (Task 4).
+
+**Three of these change what the approved spec promises and are the user's to decide, not
+this plan's:** 1 (the pref is on by default: default programs change), 2 (no restamp to a
+private-bearing target) and 12 (privates-only classes stay rowless). The plan is written
+for the proposed answer to each and says under "Open choices" what the other answer
+costs. Execution should not start before the user has answered them.
 
 ## What of 1a's hand-over is carried where
 
 | 1a item | Here |
 |---|---|
 | "What 1b must add" 1: the six-route stamp matrix, negative and positive, word and slot preconditions, named controls | Task 5, `private-stamp-matrix.js`, mutants D1 to D4c |
-| 2: prefill | Task 7 (`mir-lacks`), runtime side stays 1a's cases |
-| 3: slot table, two fixtures, fixed add order, stated observation | Task 7: extension fixture with observation (iii); own-row **not buildable**, reason given |
-| 4: add check, two fixtures | Task 7: extension fixture with its positive control; own-row **not buildable**, reason given |
-| four per-loop mutants | Task 7 table L1 to L4: two killed, two survive as equivalent (measured on the prototype) |
+| 2: prefill | Task 7: `private-no-prefill.js`; no `[P, a]` prefill candidate can exist today (measured), so it is a guard, with the reason; runtime side stays 1a's cases |
+| 3: slot table, two fixtures, fixed add order, stated observation | Task 7: extension fixture with observation (iii) and the own-row fixture `private-readers-own-table.js` |
+| 4: add check, two fixtures | Task 7: extension fixture with its positive control and the own-row fixture `private-readers-own-add.js` |
+| four per-loop mutants | Task 7 table L1 to L4: all four killed, each by its own fixture (measured on the prototype) |
 | Open question 1 | the three rows above |
 | 2: signature and storage of `NightRowStampAllowed` | Task 5, spec delta 4 |
 | 3: `stamp::own_key_only`, twin test | Task 2, spec delta 3 |
-| 4: group and region tables, no mask at an opaque position | Task 3 (`group_table_mask_at_private_is_empty`, mutant R7). Region tables: the executing agent greps for a second table built from row masks (`rg "region_tables|group_tables" compiler/src`: at `3681f78` only `group_tables` exists, in `facts.rs:451`, `emit.rs`, `dump.rs`, `viz.rs`, `wasm/mod.rs:1558`); if there is none, say so in the PR |
+| 4: group and region tables, no mask at an opaque position | Task 3: the rule at `LayoutPlan::add_row`, the common producer of both tables' masks, three unit tests, mutant R7 (measured). Both `group_tables` and `region_tables` exist at `3681f78` |
 | 5: Step 0 rerun and the user's decision | "Step 0 and the user's decision" and "Measurement" |
 | 6: `emit.rs:1048` | not done, reason in Non-goals (#88 stays open) |
 | 7: a layout with an opaque slot cannot publish | Task 4, answered by measurement, no code |
 
 ## Open choices for the user
 
-1. **Restamp to a target with a private id: emit none (planned), or the spec's own-key
+The first three change what the approved spec promises (spec deltas 2, 1 and 12). **They
+are open: this plan proposes an answer and does not decide them.**
+
+1. **Restamp to a target with a private id: emit none (proposed), or the spec's own-key
    inline arm.** The alternative costs about 15 lines in `lower/stamps.rs` and the runtime
    helper call on its slow path, restores the spec's large JavaScript fixture (`:1113`),
-   and changes no reachable outcome. Recommended: none.
-2. **First stamp through `ctor.publish` (planned), or an `own_key_only` input to
+   and changes no reachable outcome by the spec's own analysis (`:635-649`). All three
+   reviewers found "none" reasonable and asked that it stay an explicit decision.
+2. **The pref is on by default in the pinned engine** (delta 1), so default programs with
+   inlinable private fields in a base class change rows, which the approved spec did not
+   say. Accept that as the premise (proposed; it is what makes slice 1 do anything by
+   default), and update the spec's text (`:268-275`, `:292-294`) in a separate doc change;
+   or restrict 1b to an explicit pref.
+3. **Privates-only classes keep no row (proposed, delta 12), or get `[P, Q]` as the spec
+   says.** With the row: 286 to 374 ns per construction and no reader that benefits. With
+   the rule, P2 and P5-like classes are as at the base plus `private_inits` (P5 also two
+   more preallocated slots). If slice 2 later inlines the define, the row becomes useful
+   and the condition is one line to remove, with the measurement repeated.
+4. **First stamp through `ctor.publish` (planned), or an `own_key_only` input to
    `ctor.stamp`'s lowering.** The planned form adds no lowering code; the census names
    `ctor.publish` for private-last classes.
-3. **`hasOpaque` at install (spec) or the per-call scan (planned).**
-4. **Own-row reader loops:** accept "equivalent under this producer" (planned), or move the
-   slot-table build and the two searches into engine-free templates for a unit test (about
-   30 lines moved in `NightRuntime.cpp`, 1a's open choice 2). It matters more once slice 2
-   adds a second producer.
-5. **The spec's pref text is stale** (delta 1). Update the spec in a separate doc change,
-   or leave the plan's "Finding" as the record?
-6. **A slot-reporting test hook** (1a's observation (i)) is not added. If observation (iii)
-   cannot be made red at execution, the fallback is that hook (test-lane shell only); the
-   executing agent reports before adding it. (Revision 2: observation (iii) was made red,
-   L1 and L2; the hook is not needed.)
-7. **Privates-only classes keep no row (planned, delta 12), or get `[P, Q]` as the spec
-   says.** With the row: 286 to 374 ns per construction and no reader that benefits. If
-   slice 2 later inlines the define, the row becomes useful and the condition is one line
-   to remove, with the measurement repeated.
-8. **Vouch only when the word has TYPES.** The vouch's `lookupPure` runs for every private
-   define, also on objects with no class word, where there is nothing to keep (P2: +11 ns,
-   4%). Testing the word's TYPES bit first would skip it. Not measured, not planned: it
-   adds a fifth condition to the security-relevant test for about 5 ns per define. Say if
-   wanted.
+5. **`hasOpaque` at install (spec) or the per-call scan (planned).**
+6. **Vouch only when the word has TYPES.** The vouch's `lookupPure` runs for every private
+   define, also on objects with no class word (P2: about +9 ns, 3%). Testing the word's
+   TYPES bit first would skip it; `DefineKeepsTypes` gates on `kWordTypes` first, so
+   there is precedent (`NightRuntime.cpp:2431-2434`). Not measured, not planned: it adds
+   a fifth condition to the security-relevant test. Two reviewers said to keep it out.
+7. **D9 also compares `nFields` with the row's length** for an opaque-bearing row ("What
+   a key proves", point 6). About 2 lines and one C++ case. Not planned: both values are
+   compiler output, the mismatch is not reachable from a guest or the test hook, and
+   org.md's KISS rule argues against a path for a state that cannot occur; its security
+   clause argues for it if compiled code is to be distrusted at this boundary. Say which.
+8. **The engine-free extraction of the reader loops** (1a's open choice 2) is no longer
+   needed for coverage: all four loops have program fixtures. Offered only if the user
+   wants them unit-tested independently of the atom order (follow-up 3).
+
+Closed since revision 2: the own-row reader question (built and killed) and the
+slot-reporting test hook (not needed).
 
 ## Follow-ups to file (the coordinator files them; this plan uses no GitHub)
 
@@ -1459,14 +1900,28 @@ check; each fixture has a named mutant.
    positions).
 5. (Closed in revision 2: V2 has its fixture, Task 6.)
 6. #88 and #89 stay as filed.
-7. **A generic private define costs about 45 ns more on an object with a class word** than
-   on one without (Measurement). Not profiled. It bounds what slice 1 can give and is the
-   first thing to look at before slice 2 is sized.
+7. **Programs with private fields are about 135 ns per field slower than their public
+   twins on objects with a class word, on the base and on 1b alike**, against about 80 on
+   word-0 objects (Measurement, run 3). Not profiled; where the time goes is unknown. It
+   bounds what slice 1 can give and is the first thing to look at before slice 2 is
+   sized. Related: 1b is 2 to 3% slower where the base had no exit (W3priv, TPpriv, P2).
 8. **The keyless constructing word needs a polymorphic `new` site in the MIR pipeline**
    (Task 5). 1a's matrix text assumed a rowless constructor gives one; `test-hooks.js` and
    1a's plan could say how such a receiver is made.
-9. **Disk:** 2.2 GB free with `build-p1b` in place; a debug `cargo test` target does not
-   fit beside it.
+9. (Closed in revision 3: the disk fits the Rust gates.)
+10. **Occupancy is not identity**: a `new` site predicted for class C that runs another
+    callee gives that callee's object C's key, and a foreign private then fills C's
+    opaque slot with SLOTS kept (Task 5, "What a key proves"). Harmless in slice 1 (no
+    reader, no claim, no stamp); slice 2 must not read an opaque slot on the strength of
+    the row alone.
+11. **Tests cannot tell the pipeline** (`nightTestLane()` says the lane only), so
+    `private-stamp-keyless.js` decides by the receiver's word. A pipeline marker for
+    tests, or a runner directive that restricts a file to a pipeline, would let it assert
+    its precondition.
+12. **Scoped jstests need the jstests sources** in the local engine release (Task 0,
+    Verification 5).
+13. **TYPES without SLOTS** exists at the base (Task 6) and the spec lists the audit of
+    its readers as not done; this plan read the readers and tested none.
 
 ## Review log
 
@@ -1485,5 +1940,54 @@ check; each fixture has a named mutant.
   replaced); V2 (has a fixture now).
 - New: the privates-only rule in `expand_ctor_row` (one condition, test rows
   `privates_only` and `private_then_delegate_public`, mutant R8, delta 12, open choice 7);
-  open choice 8; follow-ups 7 to 9; spec deltas 13 and 14.
+  open choice 8; follow-ups 7 to 9; spec deltas 13 and 14. (Open-choice numbers in this
+  entry are revision 2's; revision 3 renumbered them.)
 - Size: production about 230 added (was about 235), 7 tasks: unchanged against the flag.
+
+**Revision 3 (2026-12-12): plan review round 1.** Three reviewers read revision 2
+(`baea238`) against `3681f78`: Claude, Codex and Astra, each **CHANGES REQUIRED**. Every
+finding was checked against the base, and every route a finding named was run on the
+prototype before it was answered. Dispositions: **fixed**, **adopted in part** (with what
+was not taken and why), **rebutted** (with the evidence).
+
+### Plan review round 1
+
+| Finding | Disposition | What was done, and the evidence |
+|---|---|---|
+| **Astra H1**: region tables exist; the mask fix came after both tables were built and consumed | fixed | the rule is in `LayoutPlan::add_row`, the common producer; unit tests on `add_row`, `prefix_masks` and `table_slot_fact` with a positive public mask and a negative private position; red on R7 (Task 3). In part: `add_region_tables` itself is not driven by a test, only its inputs and its reader |
+| **Claude H1, Codex H1, Astra H2**: D6m is reachable | fixed | three routes run (`r3/fx/d6m.js`, `mis.js`), both pipelines; D6m killed on the public row and on `[P, a]`; a required kill (Task 5) |
+| **Claude H1**: a `new` site predicted as C, called with F | fixed | run in both pipelines, identical; F's `this` carries C's key with an empty opaque slot and is never stamped; G's private fills C's opaque slot. Written up as "What a key proves", follow-up 10 |
+| **Codex H2, Astra H3**: the L3/L4 equivalence argument is unsound | fixed | both fixtures built with the routes named; L3 and L4 killed, L1/L2 unaffected (Task 7). The engine-free template option was not needed |
+| N3, N4 (shared finding 3) | fixed | N3 alone and N4 alone survive, both together are killed by the F2 fixture; the two conditions are one fact, so one becomes a `debug_assert!` and N3 is a required kill (Task 4). The `debug_assert!` form itself is not compiled yet |
+| the spec's "foreign private first" case | fixed | reachable through the misprediction route (G under T's key: SLOTS cleared); a row of `private-add-check.js` |
+| **Codex M3**: D9 provenance contract | fixed | "What a key proves": what a matching word proves and does not, which mismatches are rejected and tested, which are trusted compiler output; `nFields` against the row length is open choice 7, tried from the hook (`prov.js`: not reachable) |
+| **Claude M1, Codex M4**: Task 1's legacy-cap test cannot pass | fixed | replaced by four tests with primary events below 64 for the total-cap half; green on the prototype, each red on its mutant S1 to S4; `Admit` derives `Debug, PartialEq` |
+| **Codex M4**: S6 needs a direct `private_inits` site assertion incl. a non-`this` receiver | adopted in part | the unit test of `init_hidden_elem` asserts the site table directly for a `this` and a non-`this` receiver (Task 1). No program can kill S6: measured over nine programs with exact rows, slots and `private_inits`; recorded as a survivor with the reason |
+| **Codex M4**: the restamp decision tested through the emission callers, not `lowered_restamp` | adopted in part | MIR callers: `mir-lacks=restamp`, red at the base and on C3 (measured). Baseline callers: no observable (a restamp emitted there is refused by the runtime, the word is the same); unit test of the shared function and reading (Task 2) |
+| **Codex M4**: C3/C4 with a private-last class without a delegate | fixed | `private-rows-last.js`; C3 and C4 both killed (measured) |
+| **Codex M4**: R1's fixture, R3 | fixed | `private_on_both_sides`; R1 measured to survive every program; R3 recorded as redundant |
+| **Astra M5, Codex M4**: assertions in the commit where the behaviour lands; TYPES in Task 6 | fixed | Task 3 cites no `guard.ctor` count; Task 5 masks TYPES and has two red/green pairs; TYPES assertions and the TYPES-without-SLOTS reading are in Task 6 |
+| **Claude L1**: `mir-lacks=ctor.stamp` probably passes at the base | **rebutted** | measured: the base dump of that class has one `ctor.stamp`, two `restamp`, one `publish_layout` (`r3/compiler-mutants/lred.js`); all three directives are red at the base |
+| **Claude L2**: matrix b, d red on a precondition, not on D9 | fixed | D6 lands first inside Task 5; preconditions asserted separately |
+| **Codex M4**: baseline matrix selection without an unsupported directive | fixed | rows a and c in `private-stamp-keyless.js`, selected by the observed word, any third state fails; weakness stated, D4a/D4b required kills in the strict AOT tier, follow-up 11 |
+| **Codex M4**: prefill with a real `[P, a]` candidate, a positive control, a mutant | adopted in part | no such candidate can exist (`ctor_formal_prefix`; the PF mutant is never reached, measured). The file is a guard, labelled as one; positive control is the existing `mir-new-this-init.js`; the two-change mutant was not run |
+| **Claude M2, Codex M5, Astra M4**: the facts gates | fixed | manifest from `3681f78`, pref cohorts, exact `private_inits`, per-program MIR; green in both modes, red on three tampered expectations; new fixtures compared separately on both builds with committed expected diffs (pref-off and mixed). In part: the wrong-slot and wrong-mask negative controls of the expected-diff comparison are specified, not yet run |
+| the `init_hidden_elem` receiver change as a listed delta with a pref-off fixture | fixed | spec delta 15; `private-facts-prefoff.js`, measured (three `private_inits` lines, MIR byte-equal) |
+| **Claude M3, Codex M7**: disk for cargo test and clippy | fixed | 9.4 GB free; the unit-test target is 0.6 GB (measured). Clippy and the workspace total are still unrun and listed so |
+| **Claude M4, Codex M7**: jit-tests never ran on 1b code | adopted in part | `fields` and `class` run in both lanes on both builds: equal, zero failed. The full run is still Task 0 and Verification 5. Scoped jstests are specified, and blocked on sources that need a download |
+| **Astra M6, Codex M7**: the snapshot fallback | fixed | the script runs and passes on both builds; both restores required; the `Box` stamp is stated as unit-tested only, not observed |
+| **Claude M5**: privates-only with a two-phase delegate | fixed | measured: no row, `ctor_nslots` 1 to 3; test row, expected facts change, open choice 3 |
+| **Claude L3, Codex low, Astra M7**: timing | fixed | run 3 re-measures the per-field cost on class-word objects and adds a two-phase class; whole-program differences stated; the attribution is marked an unprofiled hypothesis; analyzer validates cells, pairing and exit status; build order alternates; logs kept |
+| **Claude L4**: the vouch duplicates `PlainStore`'s policy | **rebutted** | built and timed: fixtures equal, about 28 ns slower per define (the prototype-chain walk a define does not need). The define keeps its own predicate, with the reason at the site and in the owner table (Task 6) |
+| **Claude L5**: `heap.rs:787-789` | fixed | Task 1 states it is unchanged and why |
+| **Claude L6**: stale references | fixed | `proto-v1`, the `Installed()` comment and cases (the compiled ones are pasted), the D10 step (answered by `lower/stamps.rs:20-22`) |
+| **Claude nit**: `expand_ctor_row` drops the cap count | fixed | one line and an assertion in `cap` |
+| **Claude nit**: open choice 8's precedent | fixed | noted in open choice 6 |
+| **Codex low**: baseline first-stamp ownership | fixed | the owner table says the baseline first stamp is the runtime's |
+| **Codex low**: a common suppression rule inside `emit_class_rows` | adopted in part | the common rule is at `add_row`, earlier than proposed, because the region tables are consumed before `emit_class_rows` (Astra H1) |
+| **Codex M6, Astra low**: the user's disposition on the spec changes; 14 deltas | fixed | the three that change the approved premise are marked as the user's (spec deltas, open choices 1 to 3), not decided here. The count is 17 everywhere it is stated |
+| **Codex nit**: size and fixture counts | fixed | about 255 added, 43 removed, 7 tasks, 15 night-test files, the same numbers in Global constraints, File structure, Verification 4 and Estimates |
+| V3, V4 survivors (Codex low, Astra low) | fixed | kept as stated coverage limits, tied to Task 6 Step 1's reading of the pinned engine path |
+
+Size after the round: production about 255 added (was about 230), 43 removed; 7 tasks
+(unchanged); night-test files 15 (were 7). Below the 2x flag.
