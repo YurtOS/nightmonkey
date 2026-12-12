@@ -1733,8 +1733,10 @@ void stamp_opaque_row_unrepresentable_key() {
         two slots and the join of two claims, which AND each flag
         (`mir/build.rs:173`, `mir/types.rs:515-523`) and so cannot make `(true, false)`
         from inputs that are not already that;
-      - `guard.ctor`, `init_field`, `publish_layout` and escape analysis: `slots: true`
-        (`mir/ops/signature.rs:420-428`, `:1022-1030`, `mir/pea.rs:544-550`).
+      - `guard.ctor`, `new_this.init`, `init_field`, `publish_layout` and escape
+        analysis: `slots: true` (`GuardCtor` at `mir/ops/signature.rs:418-430`,
+        `NewThisInit` at `:1002-1032`, `InitField` at `:1135`, `PublishLayout` at
+        `:1171`, `mir/pea.rs:544-550`).
       The typed-site guard `guard_layout_or` (`build/guards.rs:278-303`) would make the
       claim from a site with `types: true, slotted: false`, and `GuardLayout { keys,
       types, slots, closed }` tests exactly the bits asked for
@@ -1770,9 +1772,16 @@ void stamp_opaque_row_unrepresentable_key() {
         (`lower/inst_construct.rs:199-212`).
 
       So the lowering conclusion does not depend on whether the claim has a producer:
-      a by-slot access needs the SLOTS claim, and the SLOTS claim comes only from a
-      guard that tests the SLOTS bit of the word, which a TYPES-without-SLOTS word
-      fails.
+      a by-slot access needs the SLOTS claim. That claim is either established by a
+      guard on an existing word (`guard.ctor`, or the re-guard of an existing receiver
+      at a slotted site), which tests the word's SLOTS bit and so rejects a
+      TYPES-without-SLOTS word, or carried by construction: `new_this.init` (and
+      `new_object` for literals, `signature.rs:1209-1225`) gives a
+      constructing `this` `slots: true` on a successful allocation, and
+      `publish_layout` carries that proof into the published value and keeps the SLOTS
+      bit in the word (`wasm/mir/build/ctors.rs:334`, `wasm/mir/lower/inst_construct.rs:226-236`; round 5,
+      Codex and Astra). Neither route yields a by-slot access on a word whose SLOTS bit
+      is clear.
 
       *Every consumer of the claim, and where a by-slot access requires SLOTS* (every
       use of `CLASS_WORD_SHALLOW` under `compiler/src` and of `kWordTypes` under
@@ -2675,7 +2684,7 @@ are open: this plan proposes an answer and does not decide them.**
     tables have a contributor in the in-process manifest and `construct_site_keys` has
     one in the snapshot-tool lane; for `class_layout_typed_masks` **no contributor was
     found at `3681f78`**: no dump of this plan has the line (the 148 night programs, the
-    seven v8-v5 programs in both lanes, three fixtures written for it). The reason
+    six v8-v5 programs in-process and seven in the snapshot-tool lane, three fixtures written for it). The reason
     offered is a reading, with its qualification (Verification 6): the line needs a
     row mask and a typed mask that differ, both are `class_view_prims` of the same
     class and name, so they can differ only if the solver's cells change between
@@ -2922,3 +2931,12 @@ small items; every other round-3 disposition was accepted. Evidence:
 
 Size after the round: unchanged (production about 274 added, 44 removed; 7 tasks; 17
 night-test files). No delta and no open choice is new.
+
+### Plan review round 5 (revision 6, `d220405`): Codex CHANGES REQUIRED, Astra APPROVED with nits
+
+Both found the round-4 items resolved. Shared finding: Task 6's conclusion said a SLOTS
+claim comes only from a guard; `new_this.init` and `publish_layout` also carry it by
+construction (`signature.rs:1002-1032`, `wasm/mir/build/ctors.rs:334`). Fixed by the coordinator in
+revision 7 (wording only): the conclusion names both routes, and the signature citations
+name `GuardCtor`, `NewThisInit`, `InitField` and `PublishLayout` at their own lines. Astra
+nit: open choice 10's lane counts corrected to six in-process and seven snapshot-tool.
