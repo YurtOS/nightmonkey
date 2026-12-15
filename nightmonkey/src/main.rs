@@ -916,4 +916,45 @@ mod tests {
         ];
         assert_eq!(got, [None; 6]);
     }
+
+    /// The row shapes PR 1b's producer mints for classes with private
+    /// fields (two leading privates, one in the middle, a two-phase pair
+    /// with the private in the prefix), beside a public twin: an init-time
+    /// object with the public names of any of them gets no stamp from a
+    /// private-bearing row, by name or through its constructor, and the
+    /// public twin's row is still found.
+    #[test]
+    fn rows_of_private_field_classes_are_never_stamped() {
+        let mut names = Names::default();
+        let [a, b, c, x] = ["a", "b", "c", "x"].map(|n| names.intern_str(n));
+        let (p, q) = (names.intern_private(5, 4), names.intern_private(5, 5));
+        let table = [
+            vec![p, q, a, b], // 0: class Priv { #x; #y; constructor(a, b) }
+            vec![a, p, b],    // 1: class T { a; #t; b }
+            vec![x, p],       // 2: two-phase prefix
+            vec![x, p, c],    // 3: its extension
+            vec![a, b],       // 4: the public twin
+        ];
+        let rows = StampRows::new(&names, table.iter());
+        // Only the pick whose names spell a private-bearing row's dump text
+        // (`#5.4`, `#5.5`, `a`, `b`) depends on the tool's private-row
+        // filter; the other private-row picks are `None` with or without
+        // it (their names do not cover the row), and are here to pin that.
+        let got = [
+            rows.pick(Some(0), &chars(&["a", "b"])),
+            rows.pick(Some(1), &chars(&["a", "b"])),
+            rows.pick(Some(2), &chars(&["x"])),
+            rows.pick(Some(2), &chars(&["x", "c"])),
+            rows.pick(Some(3), &chars(&["x", "c"])),
+            rows.pick(None, &chars(&["x", "c"])),
+            rows.pick(Some(0), &chars(&["#5.4", "#5.5", "a", "b"])),
+            // The control: the public twin, by name and as its own row.
+            rows.pick(None, &chars(&["a", "b"])),
+            rows.pick(Some(4), &chars(&["a", "b"])),
+        ];
+        assert_eq!(
+            got,
+            [None, None, None, None, None, None, None, Some(4), Some(4)]
+        );
+    }
 }

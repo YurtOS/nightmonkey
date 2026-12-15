@@ -322,10 +322,41 @@ impl<'a> CtorRowExpander<'a> {
         out.into_names()
     }
 
-    // Red-commit stub: implemented and wired up by the next commit.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// A constructor's row: `expand(top)`, with the constructor's own leading
+    /// private defines in place where its shape is the simple one (no `Deleg`,
+    /// every `WritePrivate` before the first `DelegM`) and it has a public
+    /// field. Any other shape keeps the public row: its privates land where
+    /// no row predicts them and the add check clears SLOTS, as before private
+    /// rows existed. A constructor with no public field keeps no row: a row
+    /// of opaque slots only gives a reader nothing, and an object with a
+    /// class word pays more for each generic private define than one
+    /// without. The single owner of which private defines enter a row.
     fn expand_ctor_row(&mut self, top: ScriptId) -> Vec<NameId> {
-        self.expand(top)
+        let public = self.expand(top);
+        let events = self.events.get(&top).map_or(&[][..], Vec::as_slice);
+        let lead = events
+            .iter()
+            .position(|e| matches!(e, TEvent::DelegM(_)))
+            .unwrap_or(events.len());
+        let is_private = |e: &TEvent| matches!(e, TEvent::WritePrivate(_));
+        if public.is_empty()
+            || !events[..lead].iter().any(is_private)
+            || events[lead..].iter().any(is_private)
+            || events.iter().any(|e| matches!(e, TEvent::Deleg(_)))
+        {
+            return public;
+        }
+        let mut out = LayoutRow::default();
+        for ev in &events[..lead] {
+            if let TEvent::Write(n) | TEvent::WritePrivate(n) = ev {
+                out.push(*n);
+            }
+        }
+        for n in public {
+            out.push(n);
+        }
+        self.caps.layout_fields += out.dropped;
+        out.into_names()
     }
 
     fn note_participant(&mut self, target: ScriptId, top: ScriptId) {
@@ -797,7 +828,7 @@ impl LayoutPlan {
         let mut constructed: Vec<ScriptId> = sv.constructed.iter().copied().collect();
         constructed.sort_unstable();
         for &f in &constructed {
-            let prefix = prefix_rows.expand(f);
+            let prefix = prefix_rows.expand_ctor_row(f);
             if prefix.is_empty() {
                 // Empty-prefix two-phase ctor -- an empty `function(){}`
                 // whose fields are all installed by a separate init
@@ -807,7 +838,7 @@ impl LayoutPlan {
                 // layout and the delegate's field adds ride the fixed-slot
                 // inline arms instead of the set-miss helper. No
                 // layout/stamp rows are minted.
-                let full = full_rows.expand(f);
+                let full = full_rows.expand_ctor_row(f);
                 if !full.is_empty() && full.len() <= LAY_CAP {
                     facts
                         .ctor_nslots
@@ -815,7 +846,7 @@ impl LayoutPlan {
                 }
                 continue;
             }
-            let mut full = full_rows.expand(f);
+            let mut full = full_rows.expand_ctor_row(f);
             let mut is_two_phase =
                 full.len() > prefix.len() && full.len() <= LAY_CAP && row_is_prefix(&prefix, &full);
             if !is_two_phase {
@@ -1587,6 +1618,12 @@ impl LayoutPlan {
         let masks: Vec<Prims> = names
             .iter()
             .map(|n| {
+                // An opaque entry carries no claim: every table built from
+                // a row's masks (group and region prefix tables, class
+                // rows) reads this one.
+                if sv.names.is_private(*n) {
+                    return Prims::EMPTY;
+                }
                 class
                     .and_then(|c| sv.class_view_prims(c, *n))
                     .unwrap_or(Prims::EMPTY)
