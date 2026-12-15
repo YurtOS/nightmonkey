@@ -54,10 +54,18 @@ fn elem_builtin_kind(name: &[u16]) -> Option<ElemBuiltinKind> {
 }
 
 /// The primary event count (Write/Deleg only). The event budget keys on
-/// this, so recording a DelegM never displaces slot evidence.
+/// this, so recording a DelegM or a WritePrivate never displaces slot
+/// evidence.
 pub(super) fn primary_events(ev: &[TEvent]) -> usize {
     ev.iter()
-        .filter(|e| !matches!(e, TEvent::DelegM(_)))
+        .filter(|e| !matches!(e, TEvent::DelegM(_) | TEvent::WritePrivate(_)))
+        .count()
+}
+
+/// The events the two legacy budgets count: every one but a `WritePrivate`.
+fn legacy_events(ev: &[TEvent]) -> usize {
+    ev.iter()
+        .filter(|e| !matches!(e, TEvent::WritePrivate(_)))
         .count()
 }
 
@@ -73,6 +81,40 @@ pub enum TEvent {
     /// variant with its own cap accounting so recording it never displaces
     /// Write/Deleg evidence from the 64-event budget.
     DelegM(Pc),
+    /// A private field define on `this` (`InitHiddenElem` whose key is a
+    /// class-scope binding): the private id of the binding. Not a `Write`:
+    /// only a constructor's own leading ones enter a row
+    /// (`CtorRowExpander::expand_ctor_row`), and it has its own cap, so
+    /// recording one never changes whether another event is recorded.
+    WritePrivate(NameId),
+}
+
+/// What `record_this_event` does with an event.
+#[derive(Debug, PartialEq)]
+enum Admit {
+    Push,
+    Duplicate,
+    Capped,
+}
+
+/// Whether `ev` joins `events`: a write, public or private, once; a private
+/// define under its own cap (LAY_CAP: a row holds no more), so that it
+/// never uses up the budgets the public events had before it existed.
+fn admit_this_event(events: &[TEvent], ev: &TEvent) -> Admit {
+    if matches!(ev, TEvent::Write(_) | TEvent::WritePrivate(_)) && events.contains(ev) {
+        return Admit::Duplicate;
+    }
+    let capped = if let TEvent::WritePrivate(_) = ev {
+        events.len() - legacy_events(events) >= crate::constants::LAY_CAP
+    } else {
+        primary_events(events) >= PRIMARY_EVENT_CAP
+            || (matches!(ev, TEvent::DelegM(_)) && legacy_events(events) >= TOTAL_EVENT_CAP)
+    };
+    if capped {
+        Admit::Capped
+    } else {
+        Admit::Push
+    }
 }
 
 /// One `GetAliasedVar` site whose defining scope the scanner resolved
@@ -87,6 +129,10 @@ pub struct AliasedRead {
 #[derive(Default)]
 pub struct ScanTables {
     pub this_events: HashMap<ScriptId, Vec<TEvent>>,
+    /// `InitHiddenElem` sites that define a private field on `this`: the
+    /// private id of the key's binding (a prediction; the run-time side
+    /// checks the actual key).
+    pub private_inits: HashMap<Site, NameId>,
     pub lit_order: HashMap<Site, Vec<NameId>>,
     /// Post-allocation `SetProp` name order per allocation site (literal or
     /// resolved `new`): the caller-side init-after-new channel. Recording is
@@ -297,24 +343,15 @@ impl<'a, 'b> Scan<'a, 'b> {
     /// first write created), every event is refused past
     /// `PRIMARY_EVENT_CAP` primaries, and a `DelegM` additionally stops at
     /// `TOTAL_EVENT_CAP` overall -- since it does not count as a primary,
-    /// nothing else would ever stop it.
+    /// nothing else would ever stop it. A `WritePrivate` is deduplicated
+    /// like a `Write` and has its own cap (`admit_this_event`).
     fn record_this_event(&mut self, ev: TEvent) {
         let events = self.tables.this_events.entry(self.script_id).or_default();
-        if let TEvent::Write(n) = ev {
-            if events
-                .iter()
-                .any(|e| matches!(e, TEvent::Write(m) if *m == n))
-            {
-                return;
-            }
+        match admit_this_event(events, &ev) {
+            Admit::Duplicate => {}
+            Admit::Capped => self.tables.caps.this_events += 1,
+            Admit::Push => events.push(ev),
         }
-        let capped = primary_events(events) >= PRIMARY_EVENT_CAP
-            || (matches!(ev, TEvent::DelegM(_)) && events.len() >= TOTAL_EVENT_CAP);
-        if capped {
-            self.tables.caps.this_events += 1;
-            return;
-        }
-        events.push(ev);
     }
 
     /// A fresh temporary holding `ts`, as a stack entry.
@@ -1135,6 +1172,8 @@ impl<'a, 'b> Scan<'a, 'b> {
                 | NewArray
                 | InitElemArray
                 | InitElemInc
+                | InitHiddenElem
+                | CheckPrivateField
                 | GetElem
                 | SetElem
                 | StrictSetElem
@@ -1502,6 +1541,37 @@ impl OpcodeVisitor for Scan<'_, '_> {
     fn init_elem_array(&mut self, _index: u32) {
         self.elem_array_init();
     }
+    fn check_private_field(&mut self, throw_condition: u8, _msg_kind: u8) {
+        // [obj, key] -> [obj, key, bool]. Only the check of a define
+        // (ThrowCondition::ThrowHas, 0; vm/ThrowMsgKind.h) keeps its
+        // operands, for `init_hidden_elem`; a read, a write and `#x in o`
+        // keep the generic model, so no element-site fact moves.
+        if throw_condition != 0 {
+            self.pop_e();
+            self.pop_e();
+            self.push_e(Entry::imm(Prims::EMPTY));
+            self.push_e(Entry::imm(Prims::EMPTY));
+        }
+        self.push_e(Entry::imm(Prims::EMPTY));
+    }
+    fn init_hidden_elem(&mut self) {
+        // [obj, key, val] -> [obj]: the same `obj` entry. No constraint
+        // for the value: an opaque slot carries no claim.
+        self.pop_e();
+        let key = self.pop_e();
+        let obj = self.pop_e();
+        if let Some((scope, slot)) = private_define_on_this(&obj.val, &key.val) {
+            let n = self.names.intern_private(scope.id(), slot.get());
+            self.record_this_event(TEvent::WritePrivate(n));
+            // Recorded even where `record_this_event` refused the event
+            // (capped, duplicate): harmless, the hint advances only where
+            // the row holds this id (`ctor_note_private_add`).
+            self.tables
+                .private_inits
+                .insert(Site::new(self.script_id, self.cur_pc), n);
+        }
+        self.push_e(obj);
+    }
     fn init_elem_inc(&mut self) {
         // [arr, idx, val] -> [arr, idx+1]
         let val = self.pop_e();
@@ -1841,5 +1911,112 @@ pub fn scan_all(
         );
         script.parser().visit(scan);
         tables.n_scripts += 1;
+    }
+}
+
+/// The private name a define names on `this`, as the environment binding
+/// that holds it: the receiver is `this` itself and the key is read from
+/// an aliased binding. Any other receiver (an argument, a local, a value
+/// the scan does not know) or key: none, and the define records nothing.
+fn private_define_on_this(obj: &Val, key: &Val) -> Option<(SourceObjectId, EnvSlot)> {
+    match (obj, key) {
+        (Val::Key(CKey::This), Val::Key(CKey::Aliased { scope, slot })) => Some((*scope, *slot)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::LAY_CAP;
+
+    fn privates(names: &mut crate::ids::Names, n: usize) -> Vec<TEvent> {
+        (0..n as u32)
+            .map(|i| TEvent::WritePrivate(names.intern_private(1, i)))
+            .collect()
+    }
+    fn write(names: &mut crate::ids::Names, i: usize) -> TEvent {
+        TEvent::Write(names.intern_str(&format!("w{i}")))
+    }
+    fn delegm(i: u32) -> TEvent {
+        TEvent::DelegM(Pc::new(i))
+    }
+
+    /// A private define is deduplicated like a write, and against its own
+    /// kind only.
+    #[test]
+    fn write_private_dedups() {
+        let mut names = crate::ids::Names::default();
+        let p = privates(&mut names, 2);
+        let ev = [p[0].clone()];
+        assert_eq!(admit_this_event(&ev, &p[0]), Admit::Duplicate);
+        assert_eq!(admit_this_event(&ev, &p[1]), Admit::Push);
+    }
+
+    /// Its cap is its own: LAY_CAP private defines, whatever else is there.
+    #[test]
+    fn write_private_has_its_own_cap() {
+        let mut names = crate::ids::Names::default();
+        let p = privates(&mut names, LAY_CAP + 1);
+        let mut ev: Vec<TEvent> = (0..LAY_CAP + 1).map(|i| write(&mut names, i)).collect();
+        ev.extend(p[..LAY_CAP].iter().cloned());
+        assert_eq!(admit_this_event(&ev, &p[LAY_CAP]), Admit::Capped);
+        ev.pop();
+        assert_eq!(admit_this_event(&ev, &p[LAY_CAP]), Admit::Push);
+    }
+
+    /// LAY_CAP private defines do not use up the primary budget: the 64th
+    /// primary event is admitted, the 65th is not.
+    #[test]
+    fn write_private_leaves_the_primary_cap() {
+        let mut names = crate::ids::Names::default();
+        let mut ev = privates(&mut names, LAY_CAP);
+        for i in 0..PRIMARY_EVENT_CAP - 1 {
+            ev.push(write(&mut names, i));
+        }
+        let (w64, w65) = (write(&mut names, 1000), write(&mut names, 1001));
+        assert_eq!(admit_this_event(&ev, &w64), Admit::Push);
+        ev.push(w64);
+        assert_eq!(primary_events(&ev), PRIMARY_EVENT_CAP);
+        assert_eq!(admit_this_event(&ev, &w65), Admit::Capped);
+    }
+
+    /// Nor the total budget of a `DelegM`, tested with the primaries under
+    /// their own cap: the 128th legacy event is admitted, the 129th is not.
+    #[test]
+    fn write_private_leaves_the_total_cap() {
+        let mut names = crate::ids::Names::default();
+        let mut ev = privates(&mut names, LAY_CAP);
+        for i in 0..10 {
+            ev.push(write(&mut names, i));
+        }
+        for i in 0..(TOTAL_EVENT_CAP - 10 - 1) as u32 {
+            ev.push(delegm(i));
+        }
+        assert!(primary_events(&ev) < PRIMARY_EVENT_CAP);
+        assert_eq!(admit_this_event(&ev, &delegm(9000)), Admit::Push);
+        ev.push(delegm(9000));
+        assert_eq!(admit_this_event(&ev, &delegm(9001)), Admit::Capped);
+    }
+
+    /// A private define is recorded for `this` and for nothing else, and
+    /// only with a key read from an aliased binding.
+    #[test]
+    fn private_define_is_on_this_with_an_aliased_key() {
+        let (scope, slot) = (SourceObjectId::new(9), EnvSlot::new(4));
+        let key = Val::Key(CKey::Aliased { scope, slot });
+        let this = Val::Key(CKey::This);
+        assert_eq!(private_define_on_this(&this, &key), Some((scope, slot)));
+        for recv in [
+            Val::Key(CKey::Arg(FormalIndex::new(0))),
+            Val::Key(CKey::Ret),
+            Val::Imm(Prims::EMPTY),
+            key.clone(),
+        ] {
+            assert_eq!(private_define_on_this(&recv, &key), None);
+        }
+        for k in [this.clone(), Val::Imm(Prims::EMPTY), Val::Key(CKey::Ret)] {
+            assert_eq!(private_define_on_this(&this, &k), None);
+        }
     }
 }

@@ -26,6 +26,17 @@ pub fn row_is_prefix(a: &[NameId], b: &[NameId]) -> bool {
     a.len() <= b.len() && b[..a.len()] == *a
 }
 
+/// Whether a stamp of `row` is allowed only on a word that is constructing
+/// with the row's own early key (D9): the row has a private id. Only under
+/// its own key was every add that kept SLOTS checked against this row, so
+/// nothing else proves that its opaque slots hold private names. The
+/// compiler's side of `NightRowStampAllowed` (runtime/NightLayoutTable.h):
+/// such a row's first stamp has the exact arm only (`ctor.publish`), and
+/// no restamp to it is emitted (`restamp_args`), in either tier.
+pub fn own_key_only(names: &crate::ids::Names, row: &[NameId]) -> bool {
+    row.iter().any(|&n| names.is_private(n))
+}
+
 /// The construct-time allocation word for a resolved `new` site:
 /// sentinel + early key + all three validity bits seeded optimistically
 /// -- construction's checked stores maintain them and the ctor-exit stamp
@@ -179,9 +190,11 @@ pub(crate) fn ctor_stamp_keep_bits(si: &StampCtorIn) -> u32 {
 /// The arguments after `this` of `night_runtime_ctor_restamp` for init
 /// delegate `si`: layout, field count, kept bits, then up to four prefix
 /// layout ids + 1 (0: none). `None` for a delegate with more prefixes
-/// (it is then not restamped, which costs typed accesses only).
+/// (it is then not restamped, which costs typed accesses only), and for
+/// an `own_key_only` target: a restamp is what a prefix-keyed, keyless or
+/// stamped word takes, and none of those may take that row (D9).
 pub(crate) fn restamp_args(si: &StampCtorIn) -> Option<[u32; 7]> {
-    if si.prefix_keys.len() > 4 {
+    if si.own_key_only || si.prefix_keys.len() > 4 {
         return None;
     }
     let mut a = [
@@ -254,5 +267,43 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn own_key_only_is_a_row_with_a_private_id() {
+        let mut names = crate::ids::Names::default();
+        let (a, p) = (names.intern_str("a"), names.intern_private(7, 2));
+        assert!(!own_key_only(&names, &[]));
+        assert!(!own_key_only(&names, &[a]));
+        assert!(own_key_only(&names, &[p]));
+        assert!(own_key_only(&names, &[a, p]));
+        assert!(own_key_only(&names, &[p, a]));
+    }
+
+    /// A `StampCtorIn` for layout 5 with two named fields and one prefix
+    /// layout (3).
+    fn test_stamp_in() -> StampCtorIn {
+        StampCtorIn {
+            cell_addr: 0,
+            layout_id: 5,
+            fields: row(&[1, 2]),
+            masks: vec![crate::facts::Claim::NONE; 2],
+            ranges: vec![None; 2],
+            prefix_keys: vec![3],
+            ext_bound: 0,
+            closable: false,
+            own_key_only: false,
+        }
+    }
+
+    /// No restamp to an own-key-only target, with or without prefix keys.
+    #[test]
+    fn no_restamp_to_an_own_key_only_target() {
+        let mut si = test_stamp_in();
+        assert!(restamp_args(&si).is_some());
+        si.own_key_only = true;
+        assert!(restamp_args(&si).is_none());
+        si.prefix_keys.clear();
+        assert!(restamp_args(&si).is_none());
     }
 }

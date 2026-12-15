@@ -15,11 +15,17 @@ impl<'s, 'a> Run<'s, 'a> {
         {
             return;
         }
-        let op = Opcode::CtorStamp(
-            si.layout_id,
+        let (nfields, keep) = (
             u32::try_from(si.fields.len()).unwrap(),
             crate::wasm::mir::stamp::typed_keep_bits(self.s.ctx, si),
         );
+        // An own-key-only row (D9) takes the exact arm only: no keyless
+        // alternative.
+        let op = if si.own_key_only {
+            Opcode::CtorPublish(si.layout_id, nfields, keep)
+        } else {
+            Opcode::CtorStamp(si.layout_id, nfields, keep)
+        };
         let t = self.boxed(self.st[0]);
         self.inst(op, vec![t], None);
     }
@@ -48,12 +54,25 @@ impl<'s, 'a> Run<'s, 'a> {
             let Some(si) = ctx.stamp_ctors_in.get(c) else {
                 continue;
             };
+            let nfields = u32::try_from(si.fields.len()).unwrap();
             let op = Opcode::CtorPublish(
                 si.layout_id,
-                u32::try_from(si.fields.len()).unwrap(),
+                nfields,
                 crate::wasm::mir::stamp::typed_keep_bits(self.s.ctx, si),
             );
             self.inst(op, vec![t], None);
+            // A hint that already has every field (its last was a generic
+            // private define, which publishes nothing) describes an object
+            // this stamp publishes: no later use may guard it back to
+            // "under construction". The note creates that state; this is
+            // where it ends.
+            if self
+                .ctor_hint
+                .get(&t)
+                .is_some_and(|&(k, n, _)| k == si.layout_id && n == FieldSet::prefix(nfields))
+            {
+                self.ctor_hint.remove(&t);
+            }
         }
     }
 
@@ -141,14 +160,7 @@ impl<'s, 'a> Run<'s, 'a> {
         key: u32,
     ) -> Option<Vec<(Option<mir::entity::AtomId>, MType)>> {
         let ctx = self.s.ctx;
-        // A constructor's row, or, for a construct through a shared
-        // wrapper (`Class.create`'s), the site's or its init delegate's.
-        let si = ctx
-            .stamp_ctors_in
-            .values()
-            .chain(ctx.construct_sites_in.values())
-            .chain(ctx.deleg_restamps_in.values())
-            .find(|si| si.layout_id == key)?;
+        let si = stamp_in_of(ctx, key)?;
         let names = self.s.names?;
         let claims = ctx
             .layout_field_types_in
@@ -227,6 +239,40 @@ impl<'s, 'a> Run<'s, 'a> {
         let r = self.weaken(r, MType::val(tags));
         self.push(r, Ty::Val(tags));
         true
+    }
+
+    /// After the generic define at an `InitHiddenElem` site: the single
+    /// owner of "a generic private define advanced the predicted state".
+    /// Where the receiver, re-read after the op's fence, is a boxed object
+    /// hinted as under construction for layout `K` with exactly the first
+    /// `i` fields, and the site's private id (`private_inits`) is entry `i`
+    /// of `K`'s row, an opaque slot, the hint gains field `i`. A prediction
+    /// only: the next use guards it (`guard.ctor`).
+    pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
+        let ctx = self.s.ctx;
+        let Some(&name) = ctx.facts.private_inits.get(&self.site(pc)) else {
+            return;
+        };
+        let recv = self.top();
+        let (Ty::Val(_), Some(&(key, n, t))) = (recv.ty, self.ctor_hint.get(&recv.v)) else {
+            return;
+        };
+        let Some(i) = n.as_prefix() else { return };
+        let Some(si) = stamp_in_of(ctx, key) else {
+            return;
+        };
+        // The row as ids: `ctor_layout` holds atoms and cannot tell one
+        // private id from another. The module's layout must also hold
+        // entry `i` opaque. `ctor_layout` is called here, in every build:
+        // a callee built for an object under construction (`Ty::Ctor`
+        // `this`) gets its hint from a fence (`demote`), not after a
+        // `ctor_layout` call, so its Run may not have described the row.
+        if si.fields.get(i as usize) == Some(&name)
+            && self.ctor_layout(key).is_some()
+            && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
+        {
+            self.ctor_hint.insert(recv.v, (key, n.with(i), t));
+        }
     }
 
     /// `recv.f = v` for an object under construction (§2.3): the add of
@@ -520,6 +566,16 @@ impl<'s, 'a> Run<'s, 'a> {
             .collect();
         Some((key, t, xs, c))
     }
+}
+
+/// The row of layout `key`: a constructor's, or, for a construct through a
+/// shared wrapper (`Class.create`'s), the site's or its init delegate's.
+fn stamp_in_of<'c>(ctx: &'c TranslateCtx<'_>, key: u32) -> Option<&'c StampCtorIn> {
+    ctx.stamp_ctors_in
+        .values()
+        .chain(ctx.construct_sites_in.values())
+        .chain(ctx.deleg_restamps_in.values())
+        .find(|si| si.layout_id == key)
 }
 
 /// Write a constructor's row into the module's layout `l`: `false` where

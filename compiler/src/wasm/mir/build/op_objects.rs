@@ -104,6 +104,9 @@ impl<'s, 'a> Run<'s, 'a> {
                 let r = self.ranges_duty(pc, v);
                 let (x, y, z) = (self.boxed(o), self.boxed(k), self.boxed(v));
                 self.js_void(Opcode::JsRt(RtOp::InitElem(attrs, r)), vec![x, y, z]);
+                if op == InitHiddenElem {
+                    self.ctor_note_private_add(pc);
+                }
             }
             InitElemArray => {
                 // [obj, v] -> [obj]

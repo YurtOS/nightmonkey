@@ -301,7 +301,9 @@ impl<'a> CtorRowExpander<'a> {
                     out.push(*n);
                     None
                 }
-                TEvent::Deleg(_) => None,
+                // A private define enters a row only through
+                // `expand_ctor_row`, from the constructor's own events.
+                TEvent::Deleg(_) | TEvent::WritePrivate(_) => None,
                 TEvent::DelegM(pc) => self
                     .follow_this_method_delegates
                     .then(|| self.single_call_target.get(&Site::new(f, *pc)).copied())
@@ -318,6 +320,61 @@ impl<'a> CtorRowExpander<'a> {
         }
         self.caps.layout_fields += out.dropped;
         out.into_names()
+    }
+
+    /// A constructor's row: `expand(top)`, with the constructor's own leading
+    /// private defines in place where its shape is the simple one (no `Deleg`,
+    /// every `WritePrivate` before the first `DelegM`) and the row, bounded
+    /// by `LAY_CAP`, keeps a public field. Any other shape keeps the public row: its privates land where
+    /// no row predicts them and the add check clears SLOTS, as before private
+    /// rows existed. A constructor with no public field keeps no row: a row
+    /// of opaque slots only gives a reader nothing, and an object with a
+    /// class word pays more for each generic private define than one
+    /// without. The single owner of which private defines enter a row.
+    fn expand_ctor_row(&mut self, top: ScriptId) -> Vec<NameId> {
+        let public = self.expand(top);
+        let events = self.events.get(&top).map_or(&[][..], Vec::as_slice);
+        let lead = events
+            .iter()
+            .position(|e| matches!(e, TEvent::DelegM(_)))
+            .unwrap_or(events.len());
+        let is_private = |e: &TEvent| matches!(e, TEvent::WritePrivate(_));
+        if public.is_empty()
+            || !events[..lead].iter().any(is_private)
+            || events[lead..].iter().any(is_private)
+            || events.iter().any(|e| matches!(e, TEvent::Deleg(_)))
+        {
+            return public;
+        }
+        let mut out = LayoutRow::default();
+        for ev in &events[..lead] {
+            if let TEvent::Write(n) | TEvent::WritePrivate(n) = ev {
+                out.push(*n);
+            }
+        }
+        for &n in &public {
+            out.push(n);
+        }
+        let row = out.into_names();
+        // The public-field rule holds for the bounded row: `LAY_CAP` leading
+        // privates leave no room for one.
+        if !row.iter().any(|n| public.contains(n)) {
+            return public;
+        }
+        // Each name the privates displaced, once: `expand` already counted
+        // the ones its own row refused, and the replay of `public` meets the
+        // leading writes again.
+        let displaced = events[..lead]
+            .iter()
+            .filter_map(|e| match e {
+                TEvent::WritePrivate(n) => Some(n),
+                _ => None,
+            })
+            .chain(&public)
+            .filter(|n| !row.contains(n))
+            .count();
+        self.caps.layout_fields += displaced as u64;
+        row
     }
 
     fn note_participant(&mut self, target: ScriptId, top: ScriptId) {
@@ -694,7 +751,7 @@ impl LayoutPlan {
                 }
                 for ev in sv.tables.this_events.get(&s).into_iter().flatten() {
                     let t = match ev {
-                        TEvent::Write(_) => None,
+                        TEvent::Write(_) | TEvent::WritePrivate(_) => None,
                         TEvent::Deleg(pc) => deleg.apply_targets.get(&Site::new(s, *pc)),
                         TEvent::DelegM(pc) => deleg.single_call_target.get(&Site::new(s, *pc)),
                     };
@@ -789,7 +846,7 @@ impl LayoutPlan {
         let mut constructed: Vec<ScriptId> = sv.constructed.iter().copied().collect();
         constructed.sort_unstable();
         for &f in &constructed {
-            let prefix = prefix_rows.expand(f);
+            let prefix = prefix_rows.expand_ctor_row(f);
             if prefix.is_empty() {
                 // Empty-prefix two-phase ctor -- an empty `function(){}`
                 // whose fields are all installed by a separate init
@@ -799,7 +856,7 @@ impl LayoutPlan {
                 // layout and the delegate's field adds ride the fixed-slot
                 // inline arms instead of the set-miss helper. No
                 // layout/stamp rows are minted.
-                let full = full_rows.expand(f);
+                let full = full_rows.expand_ctor_row(f);
                 if !full.is_empty() && full.len() <= LAY_CAP {
                     facts
                         .ctor_nslots
@@ -807,7 +864,7 @@ impl LayoutPlan {
                 }
                 continue;
             }
-            let mut full = full_rows.expand(f);
+            let mut full = full_rows.expand_ctor_row(f);
             let mut is_two_phase =
                 full.len() > prefix.len() && full.len() <= LAY_CAP && row_is_prefix(&prefix, &full);
             if !is_two_phase {
@@ -1579,6 +1636,12 @@ impl LayoutPlan {
         let masks: Vec<Prims> = names
             .iter()
             .map(|n| {
+                // An opaque entry carries no claim: every table built from
+                // a row's masks (group and region prefix tables, class
+                // rows) reads this one.
+                if sv.names.is_private(*n) {
+                    return Prims::EMPTY;
+                }
                 class
                     .and_then(|c| sv.class_view_prims(c, *n))
                     .unwrap_or(Prims::EMPTY)
@@ -2206,6 +2269,7 @@ impl Solver<'_> {
                 facts.call_sites.insert(site, CallResolution::Native);
             }
         }
+        facts.private_inits.clone_from(&self.tables.private_inits);
         for (&site, &form) in &self.tables.apply_sites {
             facts.apply_sites.insert(site, form);
         }
@@ -3185,6 +3249,305 @@ mod tests {
         assert_eq!(got.iter().map(|f| f.name).collect::<Vec<_>>(), [p, a]);
         let claims = |f: &ClassFieldFacts| (f.prims, f.range, f.types, f.typed_prims);
         (range, [claims(&got[0]), claims(&got[1])])
+    }
+
+    /// The scripts and sites of a hand-built `CtorRowExpander`: `TOP` the
+    /// constructor, `D` and `D2` delegates reached through a `this.m()` at
+    /// pc 10 (`DelegM`) or, for `D`, a `.call` at pc 20 (`Deleg`).
+    const TOP: ScriptId = ScriptId::new(1);
+    const D: ScriptId = ScriptId::new(2);
+    const D2: ScriptId = ScriptId::new(3);
+    struct RowFx {
+        events: HashMap<ScriptId, Vec<TEvent>>,
+        apply: HashMap<Site, ScriptId>,
+        calls: HashMap<Site, ScriptId>,
+    }
+    impl RowFx {
+        /// `top`'s events, `d`'s (the `DelegM` target), and `d`'s script.
+        fn new(top: Vec<TEvent>, d: ScriptId, d_events: Vec<TEvent>) -> RowFx {
+            let mut events = HashMap::default();
+            events.insert(TOP, top);
+            events.insert(d, d_events);
+            let mut apply = HashMap::default();
+            apply.insert(Site::new(TOP, Pc::new(20)), d);
+            let mut calls = HashMap::default();
+            calls.insert(Site::new(TOP, Pc::new(10)), d);
+            RowFx {
+                events,
+                apply,
+                calls,
+            }
+        }
+        /// The following expander (`follow == true`) or the prefix one.
+        fn exp(&self, follow: bool) -> CtorRowExpander<'_> {
+            CtorRowExpander::new(&self.events, &self.apply, &self.calls, follow)
+        }
+        fn row(&self, follow: bool) -> Vec<NameId> {
+            self.exp(follow).expand_ctor_row(TOP)
+        }
+        fn public(&self, follow: bool) -> Vec<NameId> {
+            self.exp(follow).expand(TOP)
+        }
+    }
+    /// Names `P`, `Q` (private ids) and `a`, `b`, `c`.
+    fn row_names() -> [NameId; 5] {
+        let mut names = crate::ids::Names::default();
+        let (p, q) = (names.intern_private(7, 2), names.intern_private(7, 3));
+        let [a, b, c] = ["a", "b", "c"].map(|n| names.intern_str(n));
+        [p, q, a, b, c]
+    }
+    fn wp(n: NameId) -> TEvent {
+        TEvent::WritePrivate(n)
+    }
+    fn w(n: NameId) -> TEvent {
+        TEvent::Write(n)
+    }
+    fn delegm() -> TEvent {
+        TEvent::DelegM(Pc::new(10))
+    }
+
+    #[test]
+    fn ctor_row_private_first() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), w(a)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [p, a]);
+    }
+
+    #[test]
+    fn ctor_row_private_last() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![w(a), wp(p)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [a, p]);
+    }
+
+    /// Event order is slot order.
+    #[test]
+    fn ctor_row_interleaved() {
+        let [p, _, a, b, c] = row_names();
+        let fx = RowFx::new(vec![w(a), wp(p), w(b)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [a, p, b]);
+    }
+
+    /// The privates-only rule: no public field, no row.
+    #[test]
+    fn ctor_row_privates_only() {
+        let [p, q, _, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), wp(q)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), fx.public(true));
+        assert_eq!(fx.row(true), []);
+    }
+
+    /// The stamped row is the prefix one, whose public row is empty: no row
+    /// (rowless, like a privates-only class); the following one has `c`.
+    #[test]
+    fn ctor_row_privates_only_two_phase() {
+        let [p, _, _, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), delegm()], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [p, c]);
+        assert_eq!(fx.row(false), []);
+    }
+
+    /// The delegate's names follow the leading events.
+    #[test]
+    fn ctor_row_two_phase_after() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), w(a), delegm()], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [p, a, c]);
+        assert_eq!(fx.row(false), [p, a]);
+    }
+
+    /// Not the simple shape: the private enters no row. A control only.
+    #[test]
+    fn ctor_row_private_after_delegm() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![w(a), delegm(), wp(p)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [a, c]);
+    }
+
+    /// A leading private passes the first test; the trailing one must still
+    /// reject the shape.
+    #[test]
+    fn ctor_row_private_on_both_sides() {
+        let [p, q, a, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), w(a), delegm(), wp(q)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [a, c]);
+    }
+
+    /// A resolved `Deleg` is spliced in both passes: the public row, no `P`.
+    #[test]
+    fn ctor_row_deleg_present() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), TEvent::Deleg(Pc::new(20)), w(a)], D, vec![w(c)]);
+        for follow in [true, false] {
+            assert_eq!(fx.row(follow), fx.public(follow));
+            assert_eq!(fx.row(follow), [c, a]);
+        }
+    }
+
+    /// A delegate's private enters no row.
+    #[test]
+    fn ctor_row_delegate_private_dropped() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![w(a), delegm()], D2, vec![wp(p), w(c)]);
+        assert_eq!(fx.row(true), [a, c]);
+    }
+
+    /// The public path is untouched.
+    #[test]
+    fn ctor_row_no_private_is_expand() {
+        let [_, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![w(a), delegm()], D, vec![w(c)]);
+        for follow in [true, false] {
+            assert_eq!(fx.row(follow), fx.public(follow));
+        }
+        assert_eq!(fx.row(true), [a, c]);
+    }
+
+    /// `LAY_CAP`: fifteen writes then two privates keep the first private,
+    /// and the drop is counted.
+    #[test]
+    fn ctor_row_cap() {
+        let mut names = crate::ids::Names::default();
+        let (p, q) = (names.intern_private(7, 2), names.intern_private(7, 3));
+        let ws: Vec<NameId> = (0..LAY_CAP - 1)
+            .map(|i| names.intern_str(&format!("f{i}")))
+            .collect();
+        let mut evs: Vec<TEvent> = ws.iter().map(|&n| w(n)).collect();
+        evs.extend([wp(p), wp(q)]);
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        let row = exp.expand_ctor_row(TOP);
+        let mut want = ws.clone();
+        want.push(p);
+        assert_eq!(row, want);
+        assert_eq!(exp.caps.layout_fields, 1);
+    }
+
+    /// `LAY_CAP` leading privates then a public field: the bounded row would
+    /// hold no public name, so the constructor keeps its public row, and
+    /// nothing is counted as dropped.
+    #[test]
+    fn ctor_row_cap_all_private() {
+        let mut names = crate::ids::Names::default();
+        let ps: Vec<NameId> = (0..LAY_CAP as u32)
+            .map(|i| names.intern_private(7, i + 2))
+            .collect();
+        let a = names.intern_str("a");
+        let mut evs: Vec<TEvent> = ps.iter().map(|&n| wp(n)).collect();
+        evs.push(w(a));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        assert_eq!(exp.expand_ctor_row(TOP), [a]);
+        assert_eq!(exp.caps.layout_fields, 0);
+    }
+
+    /// The control: one private fewer, and the public field fits.
+    #[test]
+    fn ctor_row_cap_public_fits() {
+        let mut names = crate::ids::Names::default();
+        let ps: Vec<NameId> = (0..LAY_CAP as u32 - 1)
+            .map(|i| names.intern_private(7, i + 2))
+            .collect();
+        let a = names.intern_str("a");
+        let mut evs: Vec<TEvent> = ps.iter().map(|&n| wp(n)).collect();
+        evs.push(w(a));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        let mut want = ps.clone();
+        want.push(a);
+        assert_eq!(exp.expand_ctor_row(TOP), want);
+        assert_eq!(exp.caps.layout_fields, 0);
+    }
+
+    /// A leading private and `LAY_CAP` distinct public writes: the one
+    /// public name the private displaces is counted once.
+    #[test]
+    fn ctor_row_cap_counts_once() {
+        let mut names = crate::ids::Names::default();
+        let p = names.intern_private(7, 2);
+        let ws: Vec<NameId> = (0..LAY_CAP)
+            .map(|i| names.intern_str(&format!("f{i}")))
+            .collect();
+        let mut evs = vec![wp(p)];
+        evs.extend(ws.iter().map(|&n| w(n)));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        let mut want = vec![p];
+        want.extend_from_slice(&ws[..LAY_CAP - 1]);
+        assert_eq!(exp.expand_ctor_row(TOP), want);
+        assert_eq!(exp.caps.layout_fields, 1);
+    }
+
+    #[test]
+    fn ctor_row_repeat() {
+        let [p, _, a, _, c] = row_names();
+        let fx = RowFx::new(vec![wp(p), w(a), w(a)], D, vec![w(c)]);
+        assert_eq!(fx.row(true), [p, a]);
+    }
+
+    /// Two rows minted by `add_row` for a class whose view claims int32 for
+    /// both `P` (a private id) and `a`: keys 0 `[P, a]` and 1 `[P, a, b]`.
+    fn private_rows() -> (LayoutPlan, NameId, NameId) {
+        let source = Source {
+            objects: Vec::new(),
+            global_object: None,
+            selfhosted: Vec::new(),
+            regex_programs: Vec::new(),
+        };
+        let gn = HashMap::default();
+        let opts = crate::options::Options::default();
+        let mut names = crate::ids::Names::default();
+        let p = names.intern_private(7, 2);
+        let a = names.intern_str("a");
+        let b = names.intern_str("b");
+        let mut sv = Solver::new(&source, &gn, &opts, names);
+        let class = ClassId(1);
+        for name in [p, a, b] {
+            let cell = sv.engine.cell(CellKey::ClassView { class, name });
+            sv.engine
+                .raise(cell, &TypeSet::prim(PRIM_INT32), (ConId(0), CTX0));
+        }
+        let mut plan = LayoutPlan::default();
+        assert_eq!(plan.add_row(&sv, Some(class), vec![p, a]), 0);
+        assert_eq!(plan.add_row(&sv, Some(class), vec![p, a, b]), 1);
+        (plan, p, a)
+    }
+
+    /// The row producer: a private position claims nothing (no mask, so no
+    /// range either: `pair_ranges` pairs a range with an int32 mask only),
+    /// a named one keeps its claim (the control).
+    #[test]
+    fn add_row_private_position_claims_nothing() {
+        let (plan, _, _) = private_rows();
+        assert_eq!(plan.rows[&0].masks, [Prims::EMPTY, PRIM_INT32]);
+        assert_eq!(plan.rows[&1].masks, [Prims::EMPTY, PRIM_INT32, PRIM_INT32]);
+        assert_eq!(plan.rows[&0].ranges[0], None);
+    }
+
+    /// What the group tables (`assign_keys`) and the region tables
+    /// (`add_region_tables`) both compute from the rows.
+    #[test]
+    fn prefix_masks_private_position_claims_nothing() {
+        let (plan, p, a) = private_rows();
+        assert_eq!(
+            prefix_masks(&plan.rows, &[p, a], 0, 1),
+            [Prims::EMPTY, PRIM_INT32]
+        );
+    }
+
+    /// The readers of a group or region table (`table_slot_fact`): the
+    /// named field has its slot and claim, the private position none.
+    #[test]
+    fn table_slot_fact_private_position_claims_nothing() {
+        let (plan, p, a) = private_rows();
+        let pm = prefix_masks(&plan.rows, &[p, a], 0, 1);
+        let fa = plan.table_slot_fact(0, 1, &[p, a], Some(&pm), a).unwrap();
+        assert_eq!((fa.slot.get(), fa.prims), (1, PRIM_INT32));
+        let fp = plan.table_slot_fact(0, 1, &[p, a], Some(&pm), p).unwrap();
+        assert_eq!((fp.slot.get(), fp.prims), (0, Prims::EMPTY));
+        // The exact single-key form reads the row's own mask.
+        let fp = plan.table_slot_fact(0, 0, &[p, a], None, p).unwrap();
+        assert_eq!(fp.prims, Prims::EMPTY);
     }
 
     /// A named entry keeps each of its four claims (the control: the

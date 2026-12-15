@@ -263,6 +263,10 @@ pub struct LikelyFacts {
     /// helper reads the real callee/target from the stack at runtime, so
     /// compile-time target resolution is not required for soundness.
     pub apply_sites: HashMap<Site, CallForm>,
+    /// `InitHiddenElem` sites that define a private field on `this`: the
+    /// private id of the key's binding. Read by `ctor_note_private_add`
+    /// only; a prediction, the run-time side checks the actual key.
+    pub private_inits: HashMap<Site, NameId>,
     /// The single scripted target of an apply/call-shaped site, where the
     /// receiver of the `.apply`/`.call` resolved mono. The forward helper
     /// does not need this -- it reads the real target off the stack -- but a
