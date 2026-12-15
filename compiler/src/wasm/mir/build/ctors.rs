@@ -262,18 +262,15 @@ impl<'s, 'a> Run<'s, 'a> {
             return;
         };
         // The row as ids: `ctor_layout` holds atoms and cannot tell one
-        // private id from another.
-        if si.fields.get(i as usize) == Some(&name) {
-            // `name` is a private id (it comes from `private_inits`), so the
-            // row's entry `i` is that id and the module's layout has it
-            // opaque. The layout exists: every producer of a constructor
-            // hint checked `ctor_layout(key)` before setting it
-            // (`build/guards.rs`). A pure read of the cache: `ctor_layout`
-            // would fill it, a side effect a debug build alone would have.
-            debug_assert!(
-                self.ctor_layouts.get(&key).is_some_and(Option::is_some)
-                    && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
-            );
+        // private id from another. The module's layout must also hold
+        // entry `i` opaque. `ctor_layout` is called here, in every build:
+        // a callee built for an object under construction (`Ty::Ctor`
+        // `this`) gets its hint from a fence (`demote`), not after a
+        // `ctor_layout` call, so its Run may not have described the row.
+        if si.fields.get(i as usize) == Some(&name)
+            && self.ctor_layout(key).is_some()
+            && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
+        {
             self.ctor_hint.insert(recv.v, (key, n.with(i), t));
         }
     }
