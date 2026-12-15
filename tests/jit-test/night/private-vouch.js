@@ -1,0 +1,81 @@
+// |night-test| setpref=experimental.inline_simple_field_initializers=true
+// |night-test| lane-marker=required
+//
+// The vouched define (runtime/NightRuntime.cpp night_runtime_init_elem): a
+// private field's define that adds a new data property to an extensible
+// plain object runs no JS, so it keeps TYPES. A public computed field goes
+// through the same helper with a string key and is not vouched. This file
+// owns the TYPES bits that private-add-check.js masks out.
+const SENTINEL = 0x80000000, SLOTS = 0x20000, TYPES = 0x10000;
+const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
+const constructing = w => (w & SENTINEL) !== 0;
+const word = o => nightClassWord(o) >>> 0;
+const aot = nightTestLane() === "aot";
+
+var probe = null;
+class B { constructor(o) { return o; } }
+class S extends B { #s = 0; static has(o) { return #s in o; } }
+var kname = "c";
+class S2 extends B { [kname] = "str"; }
+// Rows: A [a]; A2 [a, b]; C [#p, a]; T [a, #t, b]. Every field an int32.
+class A { constructor(f) { this.a = 0; if (f) this.fill(); } fill() { this.c = 1; this.d = 2; } }
+class A2 { constructor(i) { if (probe) probe(this); this.a = i; this.b = i; } }
+class C { #p = 0; constructor(i) { if (probe) probe(this); this.a = i; } get p() { return this.#p; } }
+class T { a = 0; #t = 1; b = 2; constructor(i) {} get t() { return this.#t; } }
+var c, t;
+for (var i = 0; i < 300; i++) { new A(false); new A(true); new A2(i); c = new C(i); t = new T(i); new S({}); new S2({}); }
+
+// The inlined define of #p keeps the constructing word's TYPES.
+var wC = 0;
+probe = o => { wC = word(o); };
+new C(1);
+probe = null;
+if (aot) {
+  assertEq(constructing(wC) && (wC & SLOTS) !== 0, true, "C constructing: " + wC.toString(16));
+  assertEq(wC & TYPES, TYPES, "C after the define of #p: TYPES kept");
+}
+// The finished [#p, a] and [a, #t, b] objects: stamped, SLOTS and TYPES.
+for (const [o, tag] of [[c, "[#p, a]"], [t, "[a, #t, b]"]]) {
+  const w = word(o);
+  if (aot) assertEq(!constructing(w) && id(w) !== 0 && (w & SLOTS) !== 0 && (w & TYPES) !== 0, true, tag + " finished: " + w.toString(16));
+}
+assertEq(c.a + c.p + t.a + t.t + t.b, 299 + 0 + 0 + 1 + 2);
+
+// A foreign private on a typed constructing receiver, before its first
+// public write: SLOTS cleared (the add check), TYPES kept (the vouch).
+var before = 0, after = 0;
+probe = o => { before = word(o); new S(o); after = word(o); };
+var x = new A2(5);
+probe = null;
+assertEq(S.has(x), true);
+if (aot) {
+  assertEq(constructing(before) && (before & (SLOTS | TYPES)) === (SLOTS | TYPES), true, "A2 before: " + before.toString(16));
+  assertEq(after, (before & ~SLOTS) >>> 0, "A2 after the foreign private: TYPES without SLOTS");
+}
+
+// A private define on a finished typed [a] object keeps TYPES.
+var o = new A(false);
+var w0 = word(o);
+new S(o);
+assertEq(S.has(o), true);
+if (aot) {
+  assertEq(!constructing(w0) && (w0 & (SLOTS | TYPES)) === (SLOTS | TYPES), true, "[a] before: " + w0.toString(16));
+  assertEq(word(o) & TYPES, TYPES, "[a] after a private define: TYPES kept");
+}
+
+// A public computed define through the same helper is not vouched: TYPES
+// cleared. (Without the private-name test the vouch would keep it.)
+var o2 = new A(false);
+var w2 = word(o2);
+new S2(o2);
+assertEq(o2.c, "str");
+if (aot) {
+  assertEq(!constructing(w2) && (w2 & TYPES) !== 0, true, "[a] before the public define: " + w2.toString(16));
+  assertEq(word(o2) & TYPES, 0, "[a] after a public computed define: TYPES cleared");
+}
+
+// Arrays and functions: not plain objects, no class word, the field readable.
+var arr = [1, 2], fn = function () {};
+new S(arr); new S(fn);
+assertEq(S.has(arr) && S.has(fn), true);
+if (aot) { assertEq(nightClassWord(arr), 0); assertEq(nightClassWord(fn), 0); }
