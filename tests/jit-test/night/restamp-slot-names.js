@@ -14,7 +14,8 @@
 // path a helper first adds a name a sibling row predicts. In each, the
 // restamp to T passes its other gates (prefix, advance-eligible, slots
 // covered), and a typed by-slot read of a T field would read the other
-// name's value. The interpreter reads `undefined`.
+// name's value. The interpreter reads `undefined` in shapes 1-3 (the T
+// field was never written) and 2.5 in shape 4 (`b4` was).
 //
 // The shapes use disjoint property names so their rows stay independent.
 
@@ -36,9 +37,10 @@ function rowLength(row) {
   }
   throw new Error("no field count for row " + row);
 }
-// The words, compiled tiers only. `good` must be stamped with T (its own
-// keys, T's field count, SLOTS, construction over): otherwise the setup
-// did not take effect and the shape proves nothing. `bad` may keep the
+// The words, compiled tiers only. `good` must carry SLOTS on a published
+// row of T's field count with construction over (in these fixtures the
+// only such row its keys fit is T): otherwise the setup did not take
+// effect and the shape proves nothing. `bad` may keep the
 // prefix row (`plen` fields) or no stamp (none, or still the sentinel),
 // but never T with SLOTS, and no row with SLOTS other than the prefix.
 function checkWords(what, bad, good, tlen, plen) {
