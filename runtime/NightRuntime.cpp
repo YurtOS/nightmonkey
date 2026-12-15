@@ -7826,6 +7826,13 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
       break;
     }
   }
+  // A private name is predicted only by an opaque entry of the receiver's
+  // own row, at this slot (D6): occupancy, never identity. No name search
+  // matches one (LayoutRowKey), so an extension never predicts it.
+  if (id.isPrivateName() && slot < atoms.size() &&
+      js::night::LayoutEntryIsOpaque(atoms[slot])) {
+    pos = slot;
+  }
   bool clear;
   if (pos == UINT32_MAX) {
     // Clump-aware resolution: an extending layout predicting this atom at
