@@ -58,7 +58,10 @@ void NightPurgeAddMemo();
 void NightClearCaches(JSContext* cx);
 bool NightSlotsCovered(NativeObject* obj, uint32_t n);
 // Whether the slots below n hold layout layoutId's first n names, each at
-// its own position (the prefix-advance restamp's gate).
+// its own position. The single owner of "SLOTS published by a prefix
+// advance names the object's slots": the restamp helper calls it on both
+// prefix branches, and every compiled prefix advance goes through that
+// helper.
 bool NightSlotsHoldRow(NativeObject* obj, uint32_t layoutId, uint32_t n);
 
 // The engine invalidated constant-property assumptions about `fuse`'s
