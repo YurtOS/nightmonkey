@@ -462,12 +462,13 @@ impl<'a> Lower<'a> {
     /// `restamp`: the
     /// runtime's two-phase gates (`night_runtime_ctor_restamp`), with its
     /// two common outcomes inline: a word already of the layout stays,
-    /// and a native object under construction for it (its early key none,
-    /// the layout's or a prefix's) with every field's slot is stamped.
-    /// Anything else (a prefix-stamped word advancing, a short or capped
-    /// slot span, not an object) is the helper's.
+    /// and a native object under construction for it (its early key none
+    /// or the layout's) with every field's slot is stamped. Anything else
+    /// (a prefix's word or early key advancing, whose slot names the
+    /// helper checks; a short or capped slot span; not an object) is the
+    /// helper's.
     pub(super) fn restamp(&mut self, this: Value, r: [u32; 7]) {
-        let [layout, nfields, keep, prefixes @ ..] = r;
+        let [layout, nfields, keep, ..] = r;
         let done = self.body.add_block();
         let (obj_b, slow) = (self.body.add_block(), self.body.add_block());
         let tag = self.tag_of(this);
@@ -493,12 +494,8 @@ impl<'a> Lower<'a> {
         let km = self.i32c(EARLY_KEY_MAX << EARLY_KEY_SHIFT);
         let key = self.bin(Operator::I32And, w0, km, Type::I32);
         let mut k_ok = self.bin(Operator::I32Eq, key, z, Type::I32);
-        // Prefixes are `id + 1`, 0 for none. An unrepresentable key is
-        // dropped, not shifted.
-        let keys = std::iter::once(layout)
-            .chain(prefixes.iter().filter(|&&p| p != 0).map(|&p| p - 1))
-            .filter_map(early_key);
-        for k in keys {
+        // An unrepresentable key is dropped, not shifted.
+        if let Some(k) = early_key(layout) {
             let kv = self.i32c(k << EARLY_KEY_SHIFT);
             let e = self.bin(Operator::I32Eq, key, kv, Type::I32);
             k_ok = self.bin(Operator::I32Or, k_ok, e, Type::I32);

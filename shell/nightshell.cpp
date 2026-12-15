@@ -161,15 +161,16 @@ static bool TestStampArg(const JS::Value& v, uint32_t* out) {
 // (RANGES is read with no check), so a script may not carry them onto
 // another row. A refused call throws and changes nothing. An accepted one
 // is still the helper's decision: read the word.
-// Not checked, here or in the helpers: the object's property names. The
-// helpers test the word and that the object's slots cover the row. So an
-// object under the sentinel with no early key takes any installed row its
-// slots cover; and an object stamped with a prefix row, which the add check
-// (NightAddPropCheck) leaves eligible when some installed extension of that
-// row predicts the added name at its slot and the slot is a fixed one, takes
-// any listed extension, also one that names the slot differently (issue
-// #83), with no type or range claim attached. That is why the hooks
-// exist in the test lane's shell only.
+// Not checked here: the object's property names. The helpers check them
+// only where a prefix advances (a word stamped with a listed prefix, or the
+// sentinel with one as early key): the restamp then requires the slots
+// below the field count to hold the row's names (NightSlotsHoldRow). On
+// the other paths they test the word and that the slots cover the row. So
+// an object under the sentinel with no early key takes any installed row
+// its slots cover, with no type or range claim attached; under its own
+// row's key it relies on the add check (NightAddPropCheck), which keeps
+// SLOTS only for names at their own position in that row. That is why the
+// hooks exist in the test lane's shell only.
 static bool NightTestStamp(JSContext* cx, unsigned argc, JS::Value* vp) {
   JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
   const uint32_t kKeep = js::night::kWordSlots | js::night::kWordClosed;
