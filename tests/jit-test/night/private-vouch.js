@@ -61,6 +61,20 @@ if (aot) {
   assertEq(after, (before & ~SLOTS) >>> 0, "A2 after the foreign private: TYPES without SLOTS");
 }
 
+// The same on the [#p, a] receiver C, after its own private: its field
+// set and TYPES as after the define of #p; the foreign private lands where
+// no row entry predicts it, so SLOTS is cleared, the set and TYPES kept.
+var beforeC = 0, afterC = 0;
+probe = o => { beforeC = word(o); new S(o); afterC = word(o); };
+var y = new C(6);
+probe = null;
+assertEq(S.has(y) && y.p === 0 && y.a === 6, true);
+if (aot) {
+  assertEq(constructing(beforeC) && (beforeC & (SLOTS | TYPES)) === (SLOTS | TYPES), true, "C before: " + beforeC.toString(16));
+  assertEq(beforeC, wC, "C before the foreign private: the set after #p");
+  assertEq(afterC, (beforeC & ~SLOTS) >>> 0, "C after the foreign private: set and TYPES without SLOTS");
+}
+
 // A private define on a finished typed [a] object keeps TYPES.
 var o = new A(false);
 var w0 = word(o);
