@@ -1563,6 +1563,9 @@ impl OpcodeVisitor for Scan<'_, '_> {
         if let Some((scope, slot)) = private_define_on_this(&obj.val, &key.val) {
             let n = self.names.intern_private(scope.id(), slot.get());
             self.record_this_event(TEvent::WritePrivate(n));
+            // Recorded even where `record_this_event` refused the event
+            // (capped, duplicate): harmless, the hint advances only where
+            // the row holds this id (`ctor_note_private_add`).
             self.tables
                 .private_inits
                 .insert(Site::new(self.script_id, self.cur_pc), n);
