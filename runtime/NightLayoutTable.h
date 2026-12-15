@@ -108,16 +108,23 @@ inline const std::vector<uint32_t>* NightPrefillRow(
   return &rows[k - 1];
 }
 
-// Whether the stamp helpers may publish installed row `layoutId`: never a
-// row with an opaque entry, whatever the object's word (PR 1a; D9 admits a
-// word constructing with the row's own key). An id with no installed row
-// is not this function's to refuse.
+// Whether the stamp helpers may publish installed row `layoutId` on an
+// object whose class word is `word` (D9): a row with an opaque entry only
+// when the word is the constructing sentinel with the row's own early key.
+// Never from a keyless or prefix-keyed word, never from a stamped one: only
+// under the row's own key was every add that kept SLOTS checked against
+// this row. A named row is not this function's to refuse, nor is an id with
+// no installed row. An id with no twelve-bit key (D10: id + 1 >= 0x1000)
+// matches no word: the comparison is on the unmasked id + 1.
 inline bool NightRowStampAllowed(
     const std::vector<std::vector<uint32_t>>& rows, uint32_t layoutId,
     uint32_t word) {
-  (void)word;  // Red-commit stub: 1a's refusal, the word ignored.
-  return layoutId >= rows.size() ||
-         LayoutRowPrefixIsNamed(rows[layoutId].data(), rows[layoutId].size());
+  if (layoutId >= rows.size() ||
+      LayoutRowPrefixIsNamed(rows[layoutId].data(), rows[layoutId].size())) {
+    return true;
+  }
+  uint32_t half = word >> 16;
+  return (half & 0x8000) && ((half >> 2) & 0xfff) == layoutId + 1;
 }
 
 // The atom table: `u32 count`, then `count` x (`u32 char_len`, `char_len` x

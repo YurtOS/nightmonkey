@@ -5659,7 +5659,7 @@ void night_runtime_ctor_stamp(uint64_t thisBits, uint32_t layoutId,
   if (key != 0 && key != layoutId + 1) {
     return;
   }
-  // Never a row with an opaque entry (NightRowStampAllowed).
+  // A row with an opaque entry: only under its own key (D9).
   if (!js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
                                        layoutId, w0) ||
       !js::night::NightSlotsCovered(obj, nFields)) {
