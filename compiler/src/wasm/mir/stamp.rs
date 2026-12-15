@@ -26,6 +26,12 @@ pub fn row_is_prefix(a: &[NameId], b: &[NameId]) -> bool {
     a.len() <= b.len() && b[..a.len()] == *a
 }
 
+// Red-commit stub: wired up by the next commit.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn own_key_only(_: &crate::ids::Names, _: &[NameId]) -> bool {
+    false
+}
+
 /// The construct-time allocation word for a resolved `new` site:
 /// sentinel + early key + all three validity bits seeded optimistically
 /// -- construction's checked stores maintain them and the ctor-exit stamp
@@ -254,5 +260,43 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn own_key_only_is_a_row_with_a_private_id() {
+        let mut names = crate::ids::Names::default();
+        let (a, p) = (names.intern_str("a"), names.intern_private(7, 2));
+        assert!(!own_key_only(&names, &[]));
+        assert!(!own_key_only(&names, &[a]));
+        assert!(own_key_only(&names, &[p]));
+        assert!(own_key_only(&names, &[a, p]));
+        assert!(own_key_only(&names, &[p, a]));
+    }
+
+    /// A `StampCtorIn` for layout 5 with two named fields and one prefix
+    /// layout (3).
+    fn test_stamp_in() -> StampCtorIn {
+        StampCtorIn {
+            cell_addr: 0,
+            layout_id: 5,
+            fields: row(&[1, 2]),
+            masks: vec![crate::facts::Claim::NONE; 2],
+            ranges: vec![None; 2],
+            prefix_keys: vec![3],
+            ext_bound: 0,
+            closable: false,
+            own_key_only: false,
+        }
+    }
+
+    /// No restamp to an own-key-only target, with or without prefix keys.
+    #[test]
+    fn no_restamp_to_an_own_key_only_target() {
+        let mut si = test_stamp_in();
+        assert!(restamp_args(&si).is_some());
+        si.own_key_only = true;
+        assert!(restamp_args(&si).is_none());
+        si.prefix_keys.clear();
+        assert!(restamp_args(&si).is_none());
     }
 }

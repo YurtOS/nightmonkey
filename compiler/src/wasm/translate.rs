@@ -1476,6 +1476,10 @@ pub struct StampCtorIn {
     /// Whether the layout is one a stamp may make CLOSED
     /// (`closed_layouts`).
     pub closable: bool,
+    /// `stamp::own_key_only` of `fields`: the row has a private id, so only
+    /// a word constructing with this layout's own early key may take its
+    /// stamp (D9).
+    pub own_key_only: bool,
 }
 
 /// Outcome of trying to translate one script.
@@ -6408,6 +6412,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
                 prefix_keys: Vec::new(),
                 ext_bound: 0,
                 closable: false,
+                own_key_only: false,
             },
         );
         let ctx = TranslateCtx {
@@ -6589,6 +6594,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
                 prefix_keys: Vec::new(),
                 ext_bound: 0,
                 closable: false,
+                own_key_only: false,
             },
         );
         let ctx = TranslateCtx {
