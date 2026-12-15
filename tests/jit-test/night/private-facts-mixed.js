@@ -18,3 +18,11 @@ for (var i = 0; i < 300; i++) {
   s += x.a + x.b + x.p + y.a + y.c + y.q + z.d + z.e + z.r + p2.s + p5.s + f2.a + f2.f + f2.z + m3.sum();
 }
 assertEq(s, 300 * (6 + 11 + 15 + 1 + 4 + 2 + 6));
+// A two-phase class with a public field, then a private, in its prefix row
+// [x, #y] and the extension [x, #y, c]: the full row is the private-bearing
+// one (the third constructor-row call site of collect_rows).
+class L2 { x = 1; #y = 2; constructor() { this.init(); } init() { this.c = 3; }
+           get y() { return this.#y; } }
+var t = 0;
+for (var i = 0; i < 300; i++) { var l2 = new L2(); t += l2.x + l2.y + l2.c; }
+assertEq(t, 300 * 6);
