@@ -22,8 +22,12 @@ class A { constructor(f) { this.a = 0; if (f) this.fill(); } fill() { this.c = 1
 class A2 { constructor(i) { if (probe) probe(this); this.a = i; this.b = i; } }
 class C { #p = 0; constructor(i) { if (probe) probe(this); this.a = i; } get p() { return this.#p; } }
 class T { a = 0; #t = 1; b = 2; constructor(i) {} get t() { return this.#t; } }
-var c, t;
-for (var i = 0; i < 300; i++) { new A(false); new A(true); new A2(i); c = new C(i); t = new T(i); new S({}); new S2({}); }
+// Their public twins: whether a finished object has TYPES depends on the
+// tier (under --pipeline baseline and --mir-stress the twins have none).
+class CP { p = 0; constructor(i) { this.a = i; } }
+class TP { a = 0; t = 1; b = 2; constructor(i) {} }
+var c, t, cp, tp;
+for (var i = 0; i < 300; i++) { new A(false); new A(true); new A2(i); c = new C(i); t = new T(i); cp = new CP(i); tp = new TP(i); new S({}); new S2({}); }
 
 // The inlined define of #p keeps the constructing word's TYPES.
 var wC = 0;
@@ -34,10 +38,14 @@ if (aot) {
   assertEq(constructing(wC) && (wC & SLOTS) !== 0, true, "C constructing: " + wC.toString(16));
   assertEq(wC & TYPES, TYPES, "C after the define of #p: TYPES kept");
 }
-// The finished [#p, a] and [a, #t, b] objects: stamped, SLOTS and TYPES.
-for (const [o, tag] of [[c, "[#p, a]"], [t, "[a, #t, b]"]]) {
-  const w = word(o);
-  if (aot) assertEq(!constructing(w) && id(w) !== 0 && (w & SLOTS) !== 0 && (w & TYPES) !== 0, true, tag + " finished: " + w.toString(16));
+// The finished [#p, a] and [a, #t, b] objects: stamped with SLOTS, and
+// TYPES whenever the public twin has TYPES.
+for (const [o, twin, tag] of [[c, cp, "[#p, a]"], [t, tp, "[a, #t, b]"]]) {
+  const w = word(o), wt = word(twin);
+  if (aot) {
+    assertEq(!constructing(w) && id(w) !== 0 && (w & SLOTS) !== 0, true, tag + " finished: " + w.toString(16));
+    if (wt & TYPES) assertEq(w & TYPES, TYPES, tag + " finished: TYPES as the twin: " + w.toString(16) + " " + wt.toString(16));
+  }
 }
 assertEq(c.a + c.p + t.a + t.t + t.b, 299 + 0 + 0 + 1 + 2);
 
