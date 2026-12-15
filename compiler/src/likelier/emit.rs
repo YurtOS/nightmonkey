@@ -2208,6 +2208,7 @@ impl Solver<'_> {
                 facts.call_sites.insert(site, CallResolution::Native);
             }
         }
+        facts.private_inits.clone_from(&self.tables.private_inits);
         for (&site, &form) in &self.tables.apply_sites {
             facts.apply_sites.insert(site, form);
         }

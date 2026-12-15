@@ -51,6 +51,12 @@ pub fn dump_facts(facts: &LikelyFacts, path: &str) {
     for (&site, &kind) in &facts.apply_sites {
         lines.push(format!("apply_sites {site} = {kind:?}"));
     }
+    for (&site, &name) in &facts.private_inits {
+        lines.push(format!(
+            "private_inits {site} = {}",
+            esc(facts.names.get(name))
+        ));
+    }
     for (&site, &target) in &facts.apply_targets {
         lines.push(format!("apply_targets {site} = {target}"));
     }
