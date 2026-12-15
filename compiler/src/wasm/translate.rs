@@ -6480,9 +6480,10 @@ b0(v0: obj{{Function(s1)}}, v1: val):
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
-    /// Site 4: every key of the inline restamp, the target's and each
-    /// prefix's, comes through the early-key rule; an unrepresentable one
-    /// is dropped, not shifted.
+    /// Site 4: the inline restamp's one keyed arm is the target's, through
+    /// the early-key rule (an unrepresentable one is dropped, not
+    /// shifted); a prefix's key never has an arm, since its advance is the
+    /// helper's, which checks the slots' names (issue #83).
     #[test]
     fn early_key_inline_restamp() {
         let (mut m, h) = module_with_helpers();
@@ -6498,23 +6499,15 @@ b0(v0: obj{{Function(s1)}}, v1: val):
             }
         };
         let got = lowered_restamp(&mut m, h, &mut mm, K_OK, [2, 0, 0, 0]);
-        want(
-            format!("restamp k={K_OK:x}"),
-            got,
-            &[0, 0x8_0000, 0x3FFC_0000],
-        );
-        // (a) an unrepresentable prefix: not key 1's arm `0x4_0000`.
+        want(format!("restamp k={K_OK:x}"), got, &[0, 0x3FFC_0000]);
+        // (a) prefixes, representable or not: no arm (not `0xC_0000`, and
+        // not key 1's `0x4_0000`).
         let got = lowered_restamp(&mut m, h, &mut mm, 5, [0x4001, 3, 0, 0]);
-        want(
-            "restamp k=5 prefix 4001".into(),
-            got,
-            &[0, 0xC_0000, 0x14_0000],
-        );
-        // (b) an unrepresentable target: the keyless term and the
-        // representable prefix stay.
+        want("restamp k=5 prefix 4001".into(), got, &[0, 0x14_0000]);
+        // (b) an unrepresentable target: only the keyless term stays.
         for k in K_BAD {
             let got = lowered_restamp(&mut m, h, &mut mm, k, [2, 0, 0, 0]);
-            want(format!("restamp k={k:x}"), got, &[0, 0x8_0000]);
+            want(format!("restamp k={k:x}"), got, &[0]);
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
@@ -6554,7 +6547,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
             if p != (vec![], 0) {
                 publish.push(k);
             }
-            if r != [0, 0x8_0000] {
+            if r != [0] {
                 restamp.push(k);
             }
             if NAMED.contains(&k)

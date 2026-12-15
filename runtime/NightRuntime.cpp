@@ -5696,17 +5696,24 @@ void night_runtime_ctor_restamp(uint64_t thisBits, uint32_t layoutId,
     }
     return false;
   };
+  // A prefix's word (stamped, or its early key) advancing to the row: the
+  // adds since the prefix were checked against some extension of it, not
+  // against this row, so the slots' names are checked here (issue #83).
   bool ok = false;
+  bool advance = false;
   if (w0 & js::night::kWordConstructing) {
     uint32_t key = (w0 >> 18) & 0x0FFF;
-    ok = key == 0 || key == layoutId + 1 || isPrefix(key);
+    advance = isPrefix(key);
+    ok = key == 0 || key == layoutId + 1 || advance;
   } else {
-    ok = isPrefix(idx) && !(w0 & js::night::kWordAdvIneligible);
+    advance = isPrefix(idx);
+    ok = advance && !(w0 & js::night::kWordAdvIneligible);
   }
   if (!ok ||
       !js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
                                        layoutId) ||
-      !js::night::NightSlotsCovered(obj, nFields)) {
+      !(advance ? js::night::NightSlotsHoldRow(obj, layoutId, nFields)
+                : js::night::NightSlotsCovered(obj, nFields))) {
     return;
   }
   NightCensusTraceStamp("restamp", layoutId, w0, keepBits);
@@ -7733,6 +7740,32 @@ bool js::night::NightSlotsCovered(js::NativeObject* obj, uint32_t n) {
     if (iter->hasSlot() && iter->slot() < n) {
       count++;
     }
+  }
+  return count == n;
+}
+
+// Whether slot i holds row `layoutId`'s name i for every i below `n`, and
+// no other property has a slot below `n` (permuted slots included): the one
+// check that a prefix advance publishes SLOTS only on a row the object
+// holds.
+bool js::night::NightSlotsHoldRow(js::NativeObject* obj, uint32_t layoutId,
+                                  uint32_t n) {
+  JSContext* cx = CurrentNightContext();
+  const auto& rows = RtLayouts(cx).rows;
+  if (layoutId >= rows.size() || n > rows[layoutId].size() ||
+      !RtNames(cx).ids || obj->inDictionaryMode() || obj->slotSpan() < n) {
+    return false;
+  }
+  uint32_t count = 0;
+  for (js::ShapePropertyIter<js::NoGC> iter(&obj->shape()->asNative());
+       !iter.done(); iter++) {
+    if (!iter->hasSlot() || iter->slot() >= n) {
+      continue;
+    }
+    if (iter->key() != LayoutRowKey(cx, rows[layoutId][iter->slot()])) {
+      return false;
+    }
+    count++;
   }
   return count == n;
 }
