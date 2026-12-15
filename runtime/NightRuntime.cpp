@@ -2357,6 +2357,11 @@ class MOZ_RAII AutoVouchedStore {
  public:
   explicit AutoVouchedStore(bool vouched) : on_(vouched) {
     if (on_) {
+      // Vouches never nest: each guards a region that runs no JS.
+      MOZ_ASSERT(js::night::gNightHooks.storeClearMask ==
+                     js::night::kStoreClearMask &&
+                 js::night::gNightHooks.storeNonNumberClearMask ==
+                     js::night::kStoreNonNumberClearMask);
       js::night::gNightHooks.storeClearMask = js::night::kWordRanges;
       js::night::gNightHooks.storeNonNumberClearMask = 0;
     }
@@ -4723,6 +4728,16 @@ bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
   if (!JS_ValueToId(cx, keyv, &id)) {
     return false;
   }
+  // A private field's define that adds a new data property to an extensible
+  // plain object runs no JS (no proxy trap, no resolve or addProperty hook,
+  // nothing to redefine), so it keeps TYPES (AutoVouchedStore). Where the
+  // property lands is the add check's business (NightAddPropCheck). Its own
+  // predicate, not PlainStore: a define consults no prototype, so it needs
+  // no prototype walk.
+  bool vouched = id.isPrivateName() && o->is<js::PlainObject>() &&
+                 o->as<js::NativeObject>().isExtensible() &&
+                 o->as<js::NativeObject>().lookupPure(id).isNothing();
+  AutoVouchedStore vouch(vouched);
   return JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs));
 }
 
