@@ -301,7 +301,9 @@ impl<'a> CtorRowExpander<'a> {
                     out.push(*n);
                     None
                 }
-                TEvent::Deleg(_) => None,
+                // A private define enters a row only through
+                // `expand_ctor_row`, from the constructor's own events.
+                TEvent::Deleg(_) | TEvent::WritePrivate(_) => None,
                 TEvent::DelegM(pc) => self
                     .follow_this_method_delegates
                     .then(|| self.single_call_target.get(&Site::new(f, *pc)).copied())
@@ -694,7 +696,7 @@ impl LayoutPlan {
                 }
                 for ev in sv.tables.this_events.get(&s).into_iter().flatten() {
                     let t = match ev {
-                        TEvent::Write(_) => None,
+                        TEvent::Write(_) | TEvent::WritePrivate(_) => None,
                         TEvent::Deleg(pc) => deleg.apply_targets.get(&Site::new(s, *pc)),
                         TEvent::DelegM(pc) => deleg.single_call_target.get(&Site::new(s, *pc)),
                     };
