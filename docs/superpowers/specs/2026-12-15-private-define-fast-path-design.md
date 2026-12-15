@@ -654,20 +654,21 @@ Not verified.
 - **`docs/agents/org.md`** in this repository is still the stale copy (#101); this document
   followed yurtos-rules.
 
-## 12. Open questions for the user
+## 12. Questions decided by the user (2026-12-15, Gate 1 at `09cbfcb`)
 
-1. **The host hook rule (6.2): H3 (recommended), H1, or H2?** PR 3 does not start before
-   this is answered.
-2. **What is PR 2 held to on its own?** Proposed: it is merged on correctness gates and its
-   census, with Priv/Pub reported; if the head measures above 1.50 (the prototype's range
-   ends at 1.49) the work stops and comes back. The 1.25 gate applies after PR 3.
-3. **Hint on the op (proposed, S4) or the word test in the row** (section 9, "Also
-   considered")? The second is about 30 lines smaller and changes no MIR text; the first
-   does not rest on the add check being a function of the word.
-4. **Baseline gets neither arm nor fill (proposed, S5).** Confirm, or ask for the
-   measurement of a baseline-heavy program first.
-5. **File the two unexplained costs of the generic define as an issue?** (Text in section
-   11; this design files nothing.)
+The user approved this spec at `09cbfcb` with the proposed answers:
+
+1. **The host hook rule (6.2): H3.** The check arm loads the engine's own
+   `canAddPrivateElement` word and takes the helper when it is set. The two offsets must be
+   pinned by `static_assert` against the engine headers; if they cannot be, the choice
+   (H1 or H2) goes back to the user before PR 3 starts.
+2. **PR 2 on its own** is held to its correctness gates and its census, with Priv/Pub
+   reported; if the head measures above 1.50 the work stops and comes back to the user.
+   The 1.25 gate applies after PR 3.
+3. **The hint goes on the op (S4)**, not the word test in the row.
+4. **Baseline gets neither arm nor fill (S5).** Not measured on baseline-heavy programs.
+5. **The two unexplained costs of the generic define are not filed as an issue**: both
+   vanish with the arm; the text stays in section 11.
 
 ## Appendix A. Measurements (2026-12-15)
 
