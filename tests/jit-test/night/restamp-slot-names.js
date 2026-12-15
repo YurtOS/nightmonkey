@@ -3,19 +3,24 @@
 // Issue #83: a restamp to row T must not publish SLOTS for an object whose
 // filled slots hold names other than T's at those positions.
 //
-// Each shape: a constructor publishes a prefix row [a] and calls an init
+// Shapes 1-3: a constructor publishes a prefix row [a] and calls an init
 // delegate that completes its full row T and restamps `this` at its
 // returns. On one path the delegate instead hands `this` to a helper that
 // adds names another constructor's row predicts at those slots (the add
-// check keeps SLOTS through that row), and returns. The restamp to T then
-// passes its gates (prefix id, advance-eligible, slots covered) and a
-// typed by-slot read of a T field reads the other name's value. The
-// interpreter reads `undefined`.
+// check keeps SLOTS through that row), and returns. MIR sees the prefix
+// stamped at the restamp, the baseline tier the sentinel with the prefix
+// as early key. Shape 4: a constructed object stamped with its row [a] is
+// filled after construction, and a local restamp advances it to T; on one
+// path a helper first adds a name a sibling row predicts. In each, the
+// restamp to T passes its other gates (prefix, advance-eligible, slots
+// covered), and a typed by-slot read of a T field would read the other
+// name's value. The interpreter reads `undefined`.
 //
 // The shapes use disjoint property names so their rows stay independent.
 
-const SLOTS = 0x20000;
+const SLOTS = 0x20000, CONSTRUCTING = 0x80000000;
 const id = w => w & 0xffff;
+const hex = w => "0x" + (w >>> 0).toString(16);
 const lane = nightTestLane();
 const aot = lane === "aot";
 const failures = [];
@@ -31,20 +36,29 @@ function rowLength(row) {
   }
   throw new Error("no field count for row " + row);
 }
-// A word with SLOTS on row R claims the object's first |R| slots hold R's
-// names. `good` holds its own row's names in insertion order, so where
-// `bad` carries SLOTS on the row `good` is stamped with, their first |R|
-// keys must agree. (Whichever row a correct restamp leaves `bad` on, the
-// prefix [a] or no stamp, this holds.)
-function checkWord(what, bad, good) {
+// The words, compiled tiers only. `good` must be stamped with T (its own
+// keys, T's field count, SLOTS, construction over): otherwise the setup
+// did not take effect and the shape proves nothing. `bad` may keep the
+// prefix row (`plen` fields) or no stamp (none, or still the sentinel),
+// but never T with SLOTS, and no row with SLOTS other than the prefix.
+function checkWords(what, bad, good, tlen, plen) {
   if (!aot) return;
-  const wb = nightClassWord(bad), wg = nightClassWord(good);
-  if ((wb & SLOTS) === 0 || id(wb) === 0 || id(wb) !== id(wg)) return;
-  const n = rowLength(id(wb) - 1);
-  const kb = Object.keys(bad).slice(0, n).join(), kg = Object.keys(good).slice(0, n).join();
-  if (kb !== kg) {
-    failures.push(what + ": word 0x" + (wb >>> 0).toString(16) + " publishes SLOTS on a row of " +
-                  n + " fields named " + kg + " over own keys " + Object.keys(bad).join());
+  const wg = nightClassWord(good), wb = nightClassWord(bad);
+  const gn = id(wg) ? rowLength(id(wg) - 1) : 0;
+  if (!(wg & SLOTS) || (wg & CONSTRUCTING) || gn !== tlen) {
+    failures.push(what + ": good word " + hex(wg) + " (row of " + gn + " fields) is not T (" +
+                  tlen + " fields) with SLOTS: the setup did not take effect");
+    return;
+  }
+  // Under the sentinel the low half is a set of fields, not a row: the
+  // object is unstamped.
+  if (wb & CONSTRUCTING) return;
+  if (id(wb) === id(wg) && (wb & SLOTS)) {
+    failures.push(what + ": bad word " + hex(wb) + " publishes SLOTS on T over own keys " +
+                  Object.keys(bad).join());
+  } else if (id(wb) !== 0 && (wb & SLOTS) && rowLength(id(wb) - 1) !== plen) {
+    failures.push(what + ": bad word " + hex(wb) + " publishes SLOTS on a row of " +
+                  rowLength(id(wb) - 1) + " fields, not the prefix's " + plen);
   }
 }
 
@@ -87,29 +101,49 @@ T3.prototype.init = function (k, v) {
 };
 function readD3(o) { return o.d3; }
 
-var good1, good2, good3;
+// Shape 4. Rows [a4] (B4), [a4,b4,c4] (filled in mk4), [a4,x4,b4,c4]
+// (S4). On the bad path setX4 adds x4 at slot 1 (kept through
+// [a4,x4,b4,c4], as are b4 and c4 after it); the local restamp to
+// [a4,b4,c4] after the fill leaves b4's slot holding x4. setX4 also takes
+// S4 objects, so its write's receiver class is not B4's and it is no
+// part of B4's fill row.
+function B4(a) { this.a4 = a; }
+function S4(a, x, b, c) { this.a4 = a; this.x4 = x; this.b4 = b; this.c4 = c; }
+function setX4(o, v) { o.x4 = v; }
+function mk4(a, k, v) { var o = new B4(a); if (k) setX4(o, v); o.b4 = 2.5; o.c4 = 3.5; return o; }
+function readB4(o) { return o.b4; }
+
+var good1, good2, good3, good4;
 for (var i = 0; i < 300; i++) {
   new C1(i, i + 0.5);
   new Y2(i, i + 0.5, i + 0.25);
   new X3(i, i + 0.5, i + 0.25);
+  setX4(new S4(i, i + 0.5, i, i), 0.5);
   good1 = new T1(i, false, 0);
   good2 = new T2(i, false, 0);
   good3 = new T3(i, false, 0);
-  assertEq(readB1(good1) + readX2(good2) + readD3(good3), 7.5);
+  good4 = mk4(i, false, 0);
+  assertEq(readB1(good1) + readX2(good2) + readD3(good3) + readB4(good4), 10);
 }
 
 var bad1 = new T1(7, true, 1234.5);
 var bad2 = new T2(7, true, 1234.5);
 var bad3 = new T3(7, true, 1234.5);
+var bad4 = mk4(7, true, 1234.5);
 assertEq(Object.keys(bad1).join(), "a1,c1");
 assertEq(Object.keys(bad2).join(), "a2,b2,c2");
 assertEq(Object.keys(bad3).join(), "a3,c3,b3");
-var r1, r2, r3;
-for (var i = 0; i < 5; i++) { r1 = readB1(bad1); r2 = readX2(bad2); r3 = readD3(bad3); }
+assertEq(Object.keys(bad4).join(), "a4,x4,b4,c4");
+var r1, r2, r3, r4;
+for (var i = 0; i < 5; i++) {
+  r1 = readB1(bad1); r2 = readX2(bad2); r3 = readD3(bad3); r4 = readB4(bad4);
+}
 check("shape 1 readB1", r1, undefined);
 check("shape 2 readX2", r2, undefined);
 check("shape 3 readD3", r3, undefined);
-checkWord("shape 1", bad1, good1);
-checkWord("shape 2", bad2, good2);
-checkWord("shape 3", bad3, good3);
+check("shape 4 readB4", r4, 2.5);
+checkWords("shape 1", bad1, good1, 2, 1);
+checkWords("shape 2", bad2, good2, 3, 1);
+checkWords("shape 3", bad3, good3, 3, 1);
+checkWords("shape 4", bad4, good4, 3, 1);
 assertEq(failures.join("\n"), "");
