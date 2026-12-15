@@ -1,3 +1,4 @@
+// |night-test| mir-has=new_this.init
 // An inlined `new` of a constructor whose body starts by storing its
 // formals into its first fields makes the object with those fields
 // (`new_this.init`): the construct cell's final shape and one check of the
