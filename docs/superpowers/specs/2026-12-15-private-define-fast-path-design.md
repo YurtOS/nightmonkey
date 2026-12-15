@@ -538,9 +538,14 @@ the site rows to a point the engine cannot skip.
   destroyed its lookup finds nothing and it returns, and a context without state runs no
   compiled code (`runtime/NightHooks.cpp:50-51`), so nothing reads a row afterwards. The
   same holds when an embedder replaces the hooks on a live runtime: the engine destroys
-  the state as part of the replacement (`ff:vm/ExternalCompilerHooks.cpp:23-41`). A state
-  whose activation stopped half way has no runtime part or no recorded region, and the
-  step does nothing.
+  the state as part of the replacement (`ff:vm/ExternalCompilerHooks.cpp:23-41`). An
+  activation can fail after the region addresses are recorded (they are stored at
+  `runtime/NightRuntime.cpp:1640-1654`, and the install can still return false at
+  `:1766-1783`; the caller keeps the descriptor, `runtime/NightInproc.cpp:328-334`). The
+  step may then zero the site region and move the generation on a later collection. That
+  is harmless: the regions were bounds-checked before the install began
+  (`runtime/NightRegistration.cpp:423-431`), the site region is still empty, and no
+  compiled code reads it. A state with no runtime part is skipped.
 - **Fill only across an idle collector.** The helper reads the generation and whether a
   collection is in progress (`JS::IsIncrementalGCInProgress(cx)`,
   `engine:include/js/GCAPI.h:1022`) **before** the engine define. The populate writes the
@@ -958,12 +963,15 @@ definition was looked for:
    - C++ side, add hook: the D6 branch does not set the bit, or clears SLOTS, for a private
      key at an opaque entry (`NightRuntime.cpp:7887-7892`): the helper-built word changes,
      the arm-built one does not.
-   - C++ side, store mask: the vouch clears nothing (`NightRuntime.cpp:2354-2376`), so the
-     helper-built word keeps RANGES. This needs RANGES on the word when the define runs,
-     which only a layout with a range claim and a leading private gives (8.2); otherwise a
-     recorded survivor. "The vouch also clears TYPES" is a survivor: no keyed
-     construct-time word has TYPES.
-   - Arm side: case 2 sets no bit, another bit, or keeps RANGES.
+   - C++ side, store mask (`NightRuntime.cpp:2354-2376`): the vouch also clears TYPES, so
+     the helper-built word loses TYPES and the arm-built one does not; or the vouch clears
+     nothing, so the helper-built word keeps RANGES. The first has a witness in the tree:
+     a typed `[P, a]` constructor's word has TYPES when the private define runs
+     (`compiler/src/wasm/mir/stamp.rs:142-152` seeds it for a layout that predicts field
+     types; `tests/jit-test/night/private-vouch.js:21-39` asserts it after the define of
+     `#p`). The second needs RANGES on the incoming word, which only a layout with a range
+     claim and a leading private gives (8.2).
+   - Arm side: case 2 sets no bit, another bit, keeps RANGES, or clears TYPES.
 3. Rust tests on the lowered body of parsed MIR, for what JavaScript cannot reach while
    keeping the hint (8.2): a define that is not the last field, and a slot that disagrees
    with the hint.
@@ -1106,7 +1114,7 @@ kill its mutant is reported in the PR as a survivor with the reason, not dropped
 
 | Rule | Fixture | Killed mutant |
 |---|---|---|
-| Helper path and arm leave the same word (the tie of section 7) | inlined-form classes with the pref on, hint asserted with `mir-has`. Every class has a **public field stored in the constructor body after the probe**, so its row has a public field (a row of privates only does not exist, `compiler/src/likelier/emit.rs:326-350`) and is incomplete at the probe: `[P, a]`, `[P, P, a]`, `[a, P, b]`, with `nightClassWord(this)` as the body's first statement and the store of the last field after it. The builder publishes before a call only once all of the constructor's fields are there (`build/ctors.rs:33-38`), and a published word has the layout id in place of the construction bits (`lower/stamps.rs:87-93`), which would hide a missing field bit; so the fixture asserts on the probed word itself the sentinel, the row's early key and the bit of each private entry, and the PR shows from the dump that no `ctor.publish` or `ctor.stamp` precedes the probe's call (the directives match text, not order). Sequence: a group of constructions (the last is arm-built), `gc()`, one construction (helper-built, the row is empty), again arm-built; the three probed words are equal. `--site` per define with slow calls 2 | add hook sets no bit or clears SLOTS; arm sets no bit or another bit. **RANGES**: the construct-time word has it only for a layout with range claims (`compiler/src/wasm/mir/stamp.rs:46-54`, `:78-83`) and an earlier public field store clears it (`lower/props.rs:712-723`), so the two RANGES mutants (vouch mask keeps it; arm keeps it) need `[P, a]` with a range claim on `a` and the private first; the incoming bit is then the construct-time word's, shown by a Rust test of that word, not by the probe. If no such layout can be written, both are recorded survivors. **TYPES**: a keyed construct-time word never has it (`stamp.rs:50-54`), so "the vouch also clears TYPES" is a recorded survivor (*none run*) |
+| Helper path and arm leave the same word (the tie of section 7) | inlined-form classes with the pref on, hint asserted with `mir-has`. Every class has a **public field stored in the constructor body after the probe**, so its row has a public field (a row of privates only does not exist, `compiler/src/likelier/emit.rs:326-350`) and is incomplete at the probe: `[P, a]`, `[P, P, a]`, `[a, P, b]`, **one file per layout** (the runner's `mir-has` needs one class and one constructor per file), with `nightClassWord(this)` as the body's first statement and the store of the last field after it; the fields are int32 so that the layout predicts types, as in `tests/jit-test/night/private-vouch.js:21-23`. A published word has the layout id in place of the construction bits (`lower/stamps.rs:87-93`), which would hide a missing field bit. **The proof that the probe saw the construction word is on the probed word itself**: the fixture asserts the sentinel, the row's early key, the bit of each private entry and TYPES. The dump may well contain a `ctor.publish` before the probe: an ordinary call makes the builder emit one without looking at how complete the row is (`build/op_calls.rs:83`, `build/ctors.rs:40-63`; the unconditional stamp of a complete row is `publish_ctor`, `:344`, `:371`, `:380`), and the lowered op declines an object whose slot span is short of the row (`lower/stamps.rs:51-60`). Such a conditional publish is accepted; no directive forbids it. Sequence: a group of constructions (the last is arm-built), `gc()`, one construction (helper-built, the row is empty), again arm-built; the three probed words are equal. `--site` per define with slow calls 2 | add hook sets no bit or clears SLOTS; arm sets no bit or another bit. **TYPES**: the incoming word of a typed `[P, a]` has it (`compiler/src/wasm/mir/stamp.rs:142-152`; the existing test above; Appendix A.1's words differ in that bit), and the three probed words must all have it: "the vouch also clears TYPES" changes the helper-built word, "the arm clears TYPES" the arm-built ones, and either turns the file red. **RANGES**: the construct-time word has it only for a layout with range claims (`compiler/src/wasm/mir/stamp.rs:46-54`, `:78-83`) and an earlier public field store clears it (`lower/props.rs:712-723`), so the two RANGES mutants (vouch mask keeps it; arm keeps it) need `[P, a]` with a range claim on `a` and the private first; the incoming bit is then the construct-time word's, shown by a Rust test of that word, not by the probe. If no such layout can be written, both RANGES mutants are recorded survivors, with that evidence (*none run*) |
 | Case 2 on a field that is not last | **Rust, on the lowered body** of parsed MIR with a hinted define `(K, 1)` of a three-entry row: the arm's word compare uses `SENTINEL \| early_key(K) << 18 \| SLOTS` under the mask of 5.4, and its update is `& ~RANGES \| 1 << 1`. JavaScript cannot read the word between two inlined fields. This checks emitted constants, not behaviour; the behaviour is the final-word row above | wrong mask, key or bit in the emitted case |
 | Shape compare | **one site, one key, two receiver shapes**: `class S extends B { #s = 0 }` over a returned `{}` and a returned `{a: 1}`: a run of the first, then a run of the second, then one more of the first; assert `o.a`, `Object.keys(o)` and the private on all. `--site` with slow calls 3 (one per change of shape) | shape compare dropped: the `{a: 1}` receiver gets the other shape and loses `a` |
 | Key compare | **one lowered site, two keys, one receiver shape**: a function returning `class extends B { #x = 0; static has(o) { return #x in o } }` called twice (A, B); a run of `new A(o)` over fresh `{}` (a hit is established), then `new B(o2)`; assert `B.has(o2) && !A.has(o2)`. `--site js.rt.initelem:hidden=N:2..2` proves that **one** site ran all N defines and missed exactly twice | key compare dropped: `o2` gets the shape that holds A's key |
@@ -1285,8 +1293,8 @@ at Gate 1; section 7 reports what review round 1 adds to that question.
 | PR 2 tasks | 6 | 8 | **7** |
 | PR 3 production lines (guessed) | 60 to 95 | 65 to 100 | 70 to 100 |
 | PR 3 tasks | 4 | 4 | 4 |
-| All PRs, production | 240 to 335 | 300 to 410 | 310 to 420 (about 1.27x) |
-| Night files | about 14 | about 19 | about 21 |
+| All PRs, production | 240 to 335 | 300 to 410 | 320 to 430: 310 to 420 for PR 2 and PR 3, plus about 10 in the tooling PR (about 1.3x) |
+| Night files | about 14 | about 19 | about 23 |
 
 The growth is inside the 2x signal, and with the tooling in its own PR (the user's
 decision) no PR has more than seven tasks. What revisions 3 and 4 added to PR 2: the split of the
@@ -1315,7 +1323,9 @@ PR 2, seven tasks:
    calls equal its executions (an empty row never hits), the allocator's Rust test passes,
    a version-mismatched pair is refused, results unchanged.
 4. **The collector rules and the populate**: `NightInvalidateSiteRows`, its call from the
-   `TraceRoots` hook, the fill predicate with its unit test, the populate. Verified on its own: the case-1 fixtures go green
+   `TraceRoots` hook, the fill predicate with its unit test (the pinned case count in
+   `scripts/test-layout-table.py:12-13`, checked at `:44-45`, is raised with it), the
+   populate. Verified on its own: the case-1 fixtures go green
    (slow calls drop to their bounds), and the collection fixtures pass and their mutants
    fail.
 5. **The hint**: first the round-trip and negative tests of 5.2, failing; then the
@@ -1342,7 +1352,7 @@ PR 3, four tasks:
 | Tooling | about 10 (the slow-call line) | 2 | about 170 lines: checker rules, runner directive, their tests |
 | 2 | 240 to 320: lowering arm 60 to 80; row allocator 10 to 15; op field, print, parse 30 to 40; hint validation 10 to 15; builder 20 to 25; runtime populate, fill rules, constants, `cacheIdx` 80 to 105; purge split and its call from the root-tracing hook 10 to 15; signature split, call sites and ABI bump 20 to 25 | 7 | about 18 night files, 6 Rust tests, 1 C++ unit test |
 | 3 | 70 to 100: check arm 25 to 35; pairing 15 to 25; hook rule and ABI bump 25 to 35; counting unpaired checks about 5 | 4 | about 5 night files, 1 Rust test, the shell test functions |
-| All | **310 to 420**, against the parent's 700 to 910 for its two outlines | 13 | |
+| All | **320 to 430** (310 to 420 for PR 2 and PR 3, plus about 10; about 1.3x the approved 240 to 335), against the parent's 700 to 910 for its two outlines | 13 | |
 
 The components are chosen to add up to the headline ranges (in revision 2 they summed to
 230 to 310 and 65 to 95 against headlines of 235 to 310 and 65 to 100).
@@ -1429,14 +1439,17 @@ Not verified.
 - **Fixtures marked *not run*** in section 8: designed in review, not executed. In
   particular the hinted foreign callee for case 2's key and a layout with a range claim
   after a leading private may not exist; each then becomes a recorded survivor. Recorded
-  survivors already known: the store-mask TYPES mutant, each in-progress test dropped
-  alone and "idle before" dropped at the JavaScript level (the unit test kills these
-  three), and the hook's call dropped.
+  survivors already known: each in-progress test dropped alone and "idle before" dropped
+  at the JavaScript level (the unit test kills these), and the hook's call dropped.
+- **Which values the populate samples, and when** (the generation and the collector's
+  state before the engine define, both again after it): the unit test covers the predicate,
+  not its arguments; a sample taken at the wrong moment is covered by review only, apart
+  from the one-slice collection fixture.
 - **A word with RANGES and without SLOTS**: whether one is reachable at a private-define
   site was not established.
 - **The two-site word rule is tied by tests** (section 7), by the user's decision. Two of
-  the ties are checks of emitted constants, and the store-mask mutants are survivors or
-  need a layout that may not exist (8.2).
+  the ties are checks of emitted constants, and the RANGES mutants need a layout
+  that may not exist (8.2).
 - **Which form a fixture's class takes** (section 4) was read in the engine's front end,
   not dumped for each fixture; that the initializer-function form lowers to a paired check
   is shown only by the bounds of 8.3 once they run.
@@ -1736,7 +1749,7 @@ PR 3 has 1, the tooling PR about 160 lines (was 150). Tasks unchanged: 2, 7, 4.
 | Finding | Disposition |
 |---|---|
 | Codex I1, Astra 1: a root tracer registered by the runtime outlives the state it reads; a collection pending in its prepare phase at teardown, or a hook replacement, calls it on freed state | **Resolved**, 5.7 and 7: confirmed (`ff:vm/JSContext.cpp:222-224`, `ff:vm/Runtime.cpp:213-245`, `runtime/NightHooks.cpp:54-68`). No tracer is registered any more: the invalidation is one step inside the existing, state-guarded `TraceRoots` hook, which the engine calls from the same root trace at the start of marking. Proof step 1 and the invalidation list are redone; a teardown fixture is added and marked weak. The slice callback's own lifetime is an issue to be filed |
-| Codex I2, Astra 2, Claude N1: `[P]` and `[P, P]` have no row; a private-last probe can come after a publish that hides the field bit; RANGES on the result says nothing about RANGES before | **Resolved**, 7 and 8.2: confirmed (`compiler/src/likelier/emit.rs:326-350`, `build/ctors.rs:33-38`, `lower/stamps.rs:87-93`, `stamp.rs:46-54`). The differential uses rows left incomplete at the probe by a later public store, asserts the sentinel, key and field bits on the probed word, and shows from the dump that no stamp precedes the probe. The RANGES mutants need a range-claimed layout with a leading private, else survivors; the TYPES mutant is a survivor |
+| Codex I2, Astra 2, Claude N1: `[P]` and `[P, P]` have no row; a private-last probe can come after a publish that hides the field bit; RANGES on the result says nothing about RANGES before | **Resolved**, 7 and 8.2: confirmed (`compiler/src/likelier/emit.rs:326-350`, `build/ctors.rs:33-38`, `lower/stamps.rs:87-93`, `stamp.rs:46-54`). The differential uses rows left incomplete at the probe by a later public store, asserts the sentinel, key and field bits on the probed word, and shows from the dump that no stamp precedes the probe. The RANGES mutants need a range-claimed layout with a leading private, else survivors. (This entry first called the TYPES mutant a survivor and required that no stamp precede the probe; both were wrong and are corrected in round 4) |
 | Codex I3, Astra 3, Claude N2: the collection fixtures cannot isolate the three fill conditions | **Resolved**, 8.2: the predicate is a pure function with a truth-table unit test in the runtime's existing C++ test program; the one-slice collection inside a define stays as the witness for the generation comparison; the single-condition mutants are recorded survivors at the JavaScript level, with the reason. No purge-suppression switch is added |
 | Codex M2, Astra 4, Claude N3: `--site` matches a distribution, not a field | **Resolved**, 8.1 and 8.2: the assignment rule is stated with its limit and a checker test for exchanged counts; the fixed-slot fixture is two files with one executing site each |
 | Codex M1, Astra 6: the inlined form has more conditions (pref, eager constructor, names, decorators, at most eight fields) | **Resolved**, 4 and 8.1: full predicate; hinted fixtures set the pref; the 18-field class is gone |
@@ -1747,3 +1760,13 @@ PR 3 has 1, the tooling PR about 160 lines (was 150). Tasks unchanged: 2, 7, 4.
 100, all three PRs 310 to 420 plus about 10 in the tooling PR. Tests: PR 2 gains one Rust
 test, one C++ unit test and two night files; the tooling PR's tests grow by about 10 lines.
 Tasks unchanged: 2, 7, 4.
+
+### Round 4, at `6b95c05`: Claude approved; Codex and Astra "changes required", no design finding
+
+| Finding | Disposition |
+|---|---|
+| Both: the TYPES mutant is not a survivor; a keyed construct-time word carries TYPES for a layout that predicts field types | **Resolved**, 7, 8.2, 11: confirmed (`compiler/src/wasm/mir/stamp.rs:142-152`; `tests/jit-test/night/private-vouch.js:21-39`). The differential uses typed `[P, a]`-style layouts, asserts TYPES on all three probed words, and names the mutant on the helper side and on the arm side |
+| Both, Claude N2: the differential must not require that no `ctor.publish` precede the probe | **Resolved**, 8.2: confirmed (`build/op_calls.rs:83`, `build/ctors.rs:40-63`, `lower/stamps.rs:51-60`). The proof is the sentinel, key, private bits and TYPES on the probed word; a conditional publish that declines is accepted; the citation is corrected |
+| Codex M1, Claude N1: an install can fail after the regions are recorded | **Resolved**, 5.7: the step may then run on a validated, empty region, which is harmless |
+| Numbers: total of the three PRs; night files | **Resolved**, section 9: 320 to 430 in both tables; about 23 files |
+| Claude nits: the populate's sampling points; the unit-test program's pinned case count; one file per layout | **Resolved**, 11, 9 (task 4), 8.2 |
