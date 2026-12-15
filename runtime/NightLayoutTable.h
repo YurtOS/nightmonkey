@@ -113,7 +113,9 @@ inline const std::vector<uint32_t>* NightPrefillRow(
 // word constructing with the row's own key). An id with no installed row
 // is not this function's to refuse.
 inline bool NightRowStampAllowed(
-    const std::vector<std::vector<uint32_t>>& rows, uint32_t layoutId) {
+    const std::vector<std::vector<uint32_t>>& rows, uint32_t layoutId,
+    uint32_t word) {
+  (void)word;  // Red-commit stub: 1a's refusal, the word ignored.
   return layoutId >= rows.size() ||
          LayoutRowPrefixIsNamed(rows[layoutId].data(), rows[layoutId].size());
 }

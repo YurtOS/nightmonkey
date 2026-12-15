@@ -5661,7 +5661,7 @@ void night_runtime_ctor_stamp(uint64_t thisBits, uint32_t layoutId,
   }
   // Never a row with an opaque entry (NightRowStampAllowed).
   if (!js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
-                                       layoutId) ||
+                                       layoutId, w0) ||
       !js::night::NightSlotsCovered(obj, nFields)) {
     return;
   }
@@ -5711,7 +5711,7 @@ void night_runtime_ctor_restamp(uint64_t thisBits, uint32_t layoutId,
   }
   if (!ok ||
       !js::night::NightRowStampAllowed(RtLayouts(CurrentNightContext()).rows,
-                                       layoutId) ||
+                                       layoutId, w0) ||
       !(advance ? js::night::NightSlotsHoldRow(obj, layoutId, nFields)
                 : js::night::NightSlotsCovered(obj, nFields))) {
     return;

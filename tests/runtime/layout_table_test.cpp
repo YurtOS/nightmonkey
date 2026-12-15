@@ -654,17 +654,52 @@ void prefill_row_refuses_opaque() {
 }
 void stamp_allowed_named_rows() {
   const std::vector<std::vector<uint32_t>> rows = Installed();
-  CHECK(NightRowStampAllowed(rows, 0));
-  CHECK(NightRowStampAllowed(rows, 3));
-  // An id with no installed row is not this function's to refuse.
-  CHECK(NightRowStampAllowed(rows, 4));
-  CHECK(NightRowStampAllowed({}, 0));
+  // A named row is not this predicate's to refuse, whatever the word:
+  // keyless, another row's key, stamped.
+  for (uint32_t w : {CtorWord(0), CtorWord(1), CtorWord(2), uint32_t(2)}) {
+    CHECK(NightRowStampAllowed(rows, 0, w));
+    CHECK(NightRowStampAllowed(rows, 3, w));
+    // An id with no installed row is not this function's to refuse.
+    CHECK(NightRowStampAllowed(rows, 4, w));
+    CHECK(NightRowStampAllowed({}, 0, w));
+  }
 }
-void stamp_refused_for_opaque_rows() {
+void stamp_opaque_row_own_key_only() {
   const std::vector<std::vector<uint32_t>> rows = Installed();
-  // An opaque entry anywhere in the target row: first or not.
-  CHECK(!NightRowStampAllowed(rows, 1));
-  CHECK(!NightRowStampAllowed(rows, 2));
+  const uint32_t kSlots = 0x0002'0000, kRanges = 0x4000'0000;
+  // D9. Rows 1 ([P, a]) and 2 ([a, P, b]): an opaque entry first or not.
+  // The word constructing with the row's own early key, whatever its
+  // validity bits and its set of fields.
+  CHECK(NightRowStampAllowed(rows, 1, CtorWord(2)));
+  CHECK(NightRowStampAllowed(rows, 1, CtorWord(2) | kSlots | kRanges | 3));
+  CHECK(NightRowStampAllowed(rows, 2, CtorWord(3)));
+  // Keyless.
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(0)));
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(0) | kSlots));
+  // Another row's key: a prefix's ([a, b] is not one, [a] would be; the
+  // predicate does not look), and the neighbour's.
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(1)));
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(3)));
+  CHECK(!NightRowStampAllowed(rows, 2, CtorWord(2)));
+  // A stamped word: of a prefix row, of the row itself, and one whose
+  // key-field bits spell the own key without the sentinel.
+  CHECK(!NightRowStampAllowed(rows, 2, 1 | kSlots));
+  CHECK(!NightRowStampAllowed(rows, 1, 2 | kSlots));
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(2) & 0x7FFF'FFFF));
+  // The key is twelve bits: RANGES (bit 30) above it is not part of it.
+  CHECK(!NightRowStampAllowed(rows, 1, CtorWord(0) | kRanges));
+}
+void stamp_opaque_row_unrepresentable_key() {
+  // A row whose id has no early key (D10: id + 1 does not fit twelve bits):
+  // no word may take it, and a key equal to id + 1 modulo the field does not.
+  std::vector<std::vector<uint32_t>> rows(0x1002, std::vector<uint32_t>{0});
+  rows[0x0FFF] = {kLayoutOpaque | 0, 0};
+  rows[0x1001] = {kLayoutOpaque | 0, 0};
+  CHECK(!NightRowStampAllowed(rows, 0x0FFF, CtorWord(0)));
+  CHECK(!NightRowStampAllowed(rows, 0x0FFF, CtorWord(0xFFF)));
+  CHECK(!NightRowStampAllowed(rows, 0x1001, CtorWord(2)));
+  // The named row beside them is not refused.
+  CHECK(NightRowStampAllowed(rows, 0x1000, CtorWord(0)));
 }
 
 const uint32_t kWireNamedRows[] = {
@@ -1463,7 +1498,8 @@ const Case kCases[] = {
     CASE(prefill_row_named_requests),
     CASE(prefill_row_refuses_opaque),
     CASE(stamp_allowed_named_rows),
-    CASE(stamp_refused_for_opaque_rows),
+    CASE(stamp_opaque_row_own_key_only),
+    CASE(stamp_opaque_row_unrepresentable_key),
     CASE(wire_named_rows_accepted),
     CASE(wire_private_rows_accepted),
     CASE(wire_private_rows_collapsed_rejected),
