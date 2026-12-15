@@ -3405,6 +3405,61 @@ mod tests {
         assert_eq!(exp.caps.layout_fields, 1);
     }
 
+    /// `LAY_CAP` leading privates then a public field: the bounded row would
+    /// hold no public name, so the constructor keeps its public row, and
+    /// nothing is counted as dropped.
+    #[test]
+    fn ctor_row_cap_all_private() {
+        let mut names = crate::ids::Names::default();
+        let ps: Vec<NameId> = (0..LAY_CAP as u32)
+            .map(|i| names.intern_private(7, i + 2))
+            .collect();
+        let a = names.intern_str("a");
+        let mut evs: Vec<TEvent> = ps.iter().map(|&n| wp(n)).collect();
+        evs.push(w(a));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        assert_eq!(exp.expand_ctor_row(TOP), [a]);
+        assert_eq!(exp.caps.layout_fields, 0);
+    }
+
+    /// The control: one private fewer, and the public field fits.
+    #[test]
+    fn ctor_row_cap_public_fits() {
+        let mut names = crate::ids::Names::default();
+        let ps: Vec<NameId> = (0..LAY_CAP as u32 - 1)
+            .map(|i| names.intern_private(7, i + 2))
+            .collect();
+        let a = names.intern_str("a");
+        let mut evs: Vec<TEvent> = ps.iter().map(|&n| wp(n)).collect();
+        evs.push(w(a));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        let mut want = ps.clone();
+        want.push(a);
+        assert_eq!(exp.expand_ctor_row(TOP), want);
+        assert_eq!(exp.caps.layout_fields, 0);
+    }
+
+    /// A leading private and `LAY_CAP` distinct public writes: the one
+    /// public name the private displaces is counted once.
+    #[test]
+    fn ctor_row_cap_counts_once() {
+        let mut names = crate::ids::Names::default();
+        let p = names.intern_private(7, 2);
+        let ws: Vec<NameId> = (0..LAY_CAP)
+            .map(|i| names.intern_str(&format!("f{i}")))
+            .collect();
+        let mut evs = vec![wp(p)];
+        evs.extend(ws.iter().map(|&n| w(n)));
+        let fx = RowFx::new(evs, D, Vec::new());
+        let mut exp = fx.exp(true);
+        let mut want = vec![p];
+        want.extend_from_slice(&ws[..LAY_CAP - 1]);
+        assert_eq!(exp.expand_ctor_row(TOP), want);
+        assert_eq!(exp.caps.layout_fields, 1);
+    }
+
     #[test]
     fn ctor_row_repeat() {
         let [p, _, a, _, c] = row_names();
