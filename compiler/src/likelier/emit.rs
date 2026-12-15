@@ -324,8 +324,8 @@ impl<'a> CtorRowExpander<'a> {
 
     /// A constructor's row: `expand(top)`, with the constructor's own leading
     /// private defines in place where its shape is the simple one (no `Deleg`,
-    /// every `WritePrivate` before the first `DelegM`) and it has a public
-    /// field. Any other shape keeps the public row: its privates land where
+    /// every `WritePrivate` before the first `DelegM`) and the row, bounded
+    /// by `LAY_CAP`, keeps a public field. Any other shape keeps the public row: its privates land where
     /// no row predicts them and the add check clears SLOTS, as before private
     /// rows existed. A constructor with no public field keeps no row: a row
     /// of opaque slots only gives a reader nothing, and an object with a
@@ -352,11 +352,29 @@ impl<'a> CtorRowExpander<'a> {
                 out.push(*n);
             }
         }
-        for n in public {
+        for &n in &public {
             out.push(n);
         }
-        self.caps.layout_fields += out.dropped;
-        out.into_names()
+        let row = out.into_names();
+        // The public-field rule holds for the bounded row: `LAY_CAP` leading
+        // privates leave no room for one.
+        if !row.iter().any(|n| public.contains(n)) {
+            return public;
+        }
+        // Each name the privates displaced, once: `expand` already counted
+        // the ones its own row refused, and the replay of `public` meets the
+        // leading writes again.
+        let displaced = events[..lead]
+            .iter()
+            .filter_map(|e| match e {
+                TEvent::WritePrivate(n) => Some(n),
+                _ => None,
+            })
+            .chain(&public)
+            .filter(|n| !row.contains(n))
+            .count();
+        self.caps.layout_fields += displaced as u64;
+        row
     }
 
     fn note_participant(&mut self, target: ScriptId, top: ScriptId) {
