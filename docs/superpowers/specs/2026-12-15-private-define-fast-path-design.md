@@ -1,10 +1,24 @@
 # Fast private-field define on the constructor path: slices 2 and 3 of #53
 
-Date: 2026-12-15. Issue: YurtOS/nightmonkey#53. Status: **design, revision 1, for the user's
-Gate 1**; not reviewed, nothing implemented. Base: `yurt` at `3a3e6b6` (steps H, K, T, 1a, 1b
-and the #83 fix); every `file:line` is to that tree, paths relative to the repository root.
-Engine headers are those of the pinned release `engine-v161.0-5` (`engine/ENGINE_RELEASE`),
-cited as `engine:<path>`.
+Date: 2026-12-15. Issue: YurtOS/nightmonkey#53. Status: **design, revision 2**. Revision 1
+was approved by the user at Gate 1 (`09cbfcb`, answers recorded at `d5f30af`), then reviewed
+by three agents, all asking for changes; this revision answers that round (the "Review log"
+at the end lists every finding). Nothing is implemented. **One item is waiting for the
+user**: PR 2 now has eight tasks, one more than the organisation rule allows without a
+decision (section 9). Base: `yurt` at `3a3e6b6` (steps H, K, T, 1a, 1b and the #83 fix);
+every `file:line` is to that tree, paths relative to the repository root.
+
+Two engine sources are cited:
+
+- `engine:<path>`: the headers of the pinned release `engine-v161.0-5`
+  (`engine/ENGINE_RELEASE`).
+- `ff:<path>`: the Firefox 161.0 engine source, `js/src` unless the path starts with
+  `js/public`, in the checkout the release is built from (the release's base commit
+  `9c70d5d48c` plus the patch queue, at `9a5d515908`). That checkout is at least one patch
+  behind release `-5` (its `ExternalCompilerHooks.h` lacks the newest hook), so a `ff:`
+  line number is to that checkout; the headers cited here (`vm/JSContext.h`, `vm/Runtime.h`,
+  `gc/Cell.h`, `gc/GCRuntime.h`, `js/public/Context.h`) are byte-identical to the pinned
+  ones. No `.cpp` file can be compared with the release's binary: **read, not run**.
 
 Parent spec: `2026-12-08-private-name-ctor-layouts-design.md` (its "Slice 2 outline" and
 "Slice 3 outline", `:1274-1308`, and its gate, open question 1, `:1373-1374`). This document
@@ -12,9 +26,9 @@ replaces both outlines. It also answers the 1b plan's follow-up 7 (profile befor
 slice 2; `plans/2026-12-12-private-name-ctor-layouts-1b.md:2730-2736`).
 
 Every factual statement is one of: **measured** (a timing or census run of 2026-12-15,
-Appendix A), **read** (from the code or the pinned engine's headers, not run), **guessed**.
-Choices are **decided** (the user, 2026-12-15) or **proposed** (this document, open until
-Gate 1).
+Appendix A), **read** (from the code or the engine sources above, not run), **guessed**.
+A number about PR 2 or PR 3 as designed here is a **projection** from a prototype that
+differs from the design (section 11 lists how); only the prototypes were measured.
 
 ## 1. Summary
 
@@ -25,16 +39,24 @@ Gate 1).
   private define first tries the site's own cache row inline: old shape, the actual key
   symbol and a class-word rule are compared, then slot, shape and word are written. On a
   miss it calls today's helper, which fills the row. No new MIR opcode, no fail edge, no
-  resume rule. Prototype: Priv/Pub 3.71x to **1.37x** (measured). About 180 to 240
-  production lines (guessed), 6 tasks.
+  resume rule. A prototype of this shape measured Priv/Pub 3.71x to **1.37x**. About 235 to
+  310 production lines (guessed), **eight tasks** (section 9).
 - **PR 3 (slice 3, decided: stacked on PR 2, no `guard.private_absent` op).** The
   `CheckPrivateField ThrowHas` before a private define is answered `false` from the define's
   row: a hit on (shape, key) proves the key absent. With the check removed entirely (an
-  unsound stub, as a bound) Priv/Pub is **1.05x** (measured). About 60 to 95 production
-  lines (guessed), 4 tasks. It needs a rule for the engine's `canAddPrivateElement` host
-  hook, which is **open** (section 6.2).
-- The parent's gate, Priv within 1.25x of Pub, is met by PR 2 and PR 3 together, not by
-  PR 2 alone.
+  unsound stub, as a bound) Priv/Pub measured **1.05x**. About 65 to 100 production lines
+  (guessed), 4 tasks. Its rule for the engine's `canAddPrivateElement` host hook is
+  **decided again** (section 6.2): the rule approved at Gate 1 could never take the fast
+  path, because the engine installs a default hook.
+- **What review round 1 changed.** The row is filled only while the garbage collector is
+  idle and only when no collection ran during the define (section 5.7; this closes two
+  memory-safety holes of revision 1 and costs nothing on a hit). The helper's signature is
+  split from a sibling's. The hint on the op is validated against the module's layout. A
+  committed test mechanism now asserts that the arm ran. Several fixtures whose mutants
+  could not be killed are replaced.
+- The parent's gate, Priv within 1.25x of Pub, is a **target pending measurement**: it is
+  expected from PR 2 and PR 3 together, not from PR 2 alone, and no build of this design
+  has been timed.
 - Private reads and writes are out of scope and recorded as a follow-up with their numbers
   (section 10).
 
@@ -54,7 +76,10 @@ on this host and 3.80x on the 1b plan's (measured).
    an exact replay or it is not taken;
 3. the invariant of the parent spec (`:68-77`) holds unchanged: SLOTS on a row with an
    opaque entry says the slot holds *some* private name, **occupancy, never identity**; no
-   consumer learns which private name an object has, or lacks, from its layout.
+   consumer learns which private name an object has, or lacks, from its layout;
+4. the garbage collector's invariants hold: compiled code stores no pointer the engine
+   would have put behind a barrier while a barrier is required, and compares or stores no
+   address of a cell the collector may have freed or moved (section 5.7).
 
 JavaScript semantics follow ECMAScript and the pinned engine (`AGENTS.md`); there is no
 Linux interface here. Consumers: guest programs with private fields in base classes whose
@@ -64,25 +89,30 @@ constructors have the supported shape of the parent spec (section 1 there).
 remainder of #53's goal ("about public-field speed").
 
 **Target.** The parent's gate (`:1373-1374`): **Priv <= 1.25 x Pub in the same run**, after
-PR 3, on the harness of section 8. Expected from the prototype: 1.37x after PR 2 (range 1.34
-to 1.49 over passes), 1.05x with the check removed by a stub; a real check arm keeps two
-compares and a load, so 1.05 to 1.10 after PR 3 (the range is guessed). PR 2 alone is
-expected to miss 1.25x; what PR 2 is held to on its own is open question 2.
+PR 3, on the harness of section 8. It is a target pending measurement. What supports it: the
+prototype of PR 2 measured 1.37x (range 1.34 to 1.49 over passes) and the stub that removes
+the check measured 1.05x; a real check arm keeps three compares and three loads, so 1.05 to
+1.12 after PR 3 is a guess. PR 2 alone is expected to miss 1.25x and is held to its
+correctness gates, its census and a **stop at 1.50** (decided, section 12).
 
 ## 3. Decisions
+
+"Decided" is the user's decision; the date is 2026-12-15 unless noted.
 
 | # | Decision | Status |
 |---|---|---|
 | U1 | Slice 2 is option B2: an inline arm in the lowering of the existing op, keyed by the site's own row; the helper fills the row through a dedicated populate. No new MIR opcode, no fail or resume edge. Options A and B are rejected (section 9). | decided |
 | U2 | Slice 3 is a second PR stacked on slice 2: the paired `CheckPrivateField ThrowHas` is answered from the define's row. No `guard.private_absent` op. | decided |
 | U3 | Read-side work (private reads and writes) is out of scope; follow-up with numbers. | decided |
-| S1 | The key lives in the site row, at the word the named rows use for prototype pointer 0. | proposed |
-| S2 | The arm compares the **actual key symbol**. The layout contributes only which word bit to set (case 2). | proposed |
-| S3 | Two class-word cases are inline; every other word goes to the helper (section 5.4). | proposed |
-| S4 | The op carries an optional prediction `(K, i)`; it is a hint, checked at run time, never trusted. | proposed |
-| S5 | The helper learns the site through a new `cacheIdx` argument, as `night_runtime_init_prop` does. Baseline passes "none": it gets neither the arm nor the fill. | proposed |
-| S6 | The check's arm finds the define's row by a pairing rule in the lowering; the pairing is a lookup aid and carries no proof (section 6.1). | proposed |
-| S7 | Host hook rule: read the engine's own hook word inline (H3), with the embedding rule (H1) as the smaller alternative. | **open**, section 6.2 |
+| S1 | The key lives in the site row, at the word the named rows use for prototype pointer 0. | decided with the Gate 1 approval |
+| S2 | The arm compares the **actual key symbol**. The layout contributes only which word bit to set (case 2). | decided with the Gate 1 approval |
+| S3 | Two class-word cases are inline; every other word goes to the helper (section 5.4). | decided with the Gate 1 approval |
+| S4 | The op carries an optional `(K, i)`. The **receiver** part is a prediction, checked at run time on the object. The **layout** part (entry `i` of K is opaque) is a fact the lowering checks against the module's layout and refuses to lower without (5.2). | decided (Gate 1, question 3); the check is new in revision 2 |
+| S5 | The helper learns the site through a new `cacheIdx` argument, as `night_runtime_init_prop` does. Baseline passes "none": it gets neither the arm nor the fill. | decided (Gate 1, question 4) |
+| S6 | The check's arm finds the define's row through the one row allocator of 5.1; the pairing is a lookup aid and carries no proof (section 6.1). | decided with the Gate 1 approval; the allocator is new in revision 2 |
+| S7 | Host hook rule: the fast path runs only while the engine's hook word holds the engine's own default callback; any other value goes to the helper, which runs the hook. No baked engine offset. | **decided again** after review round 1 (section 6.2); replaces the Gate 1 answer |
+| G1 | A row is filled only when the collector is idle and no collection began or ended during the define (section 5.7). The arm itself tests nothing about the collector. | proposed (revision 2; the coordinating session asked for the smallest provable rule) |
+| T1 | PR 2 has eight tasks. Proposed: move the census tooling (task 1) into a small PR of its own ahead of PR 2. | **open, for the user** (section 9) |
 
 ## 4. Common ground (read)
 
@@ -95,7 +125,10 @@ expected to miss 1.25x; what PR 2 is held to on its own is open question 2.
         ...
         js.rt.initelem v1, v19, v24 1 -> ok_clean b8, ok_dirty b8, err b9
 
-  Builder: `compiler/src/wasm/mir/build/op_misc.rs:85-97` (check),
+  The first immediate of the check is its throw condition: 0 is `ThrowHas` (throw if the
+  key is present: an initialization), 1 is `ThrowHasNot` (a read or write), 2 is
+  `OnlyCheckRhs` (`#x in o`) (`ff:vm/ThrowMsgKind.h:32`). All three print with the same
+  mnemonic. Builder: `compiler/src/wasm/mir/build/op_misc.rs:85-97` (check),
   `build/op_objects.rs:91-110` (define, then `ctor_note_private_add`,
   `build/ctors.rs:244-276`). Lowering: `compiler/src/wasm/mir/lower/inst_runtime.rs:56-76`
   and `:304-307`, both ending in the generic `js_call` (`:314`, `lower/calls.rs:150-166`),
@@ -103,42 +136,55 @@ expected to miss 1.25x; what PR 2 is held to on its own is open question 2.
   defines the next constructor store re-guards the hinted receiver with `guard.unbox.obj` +
   `guard.ctor` (`build/ctors.rs:316-335`, lowering `lower/inst_construct.rs:199-224`).
 - **Helpers.** `night_runtime_init_elem` (`runtime/NightRuntime.cpp:4686-4742`): the define
-  runs under `AutoVouchedStore` when the key is a private name and the receiver is a plain,
-  extensible object without the key (`:4737-4741`). `night_runtime_check_private_field`
-  (`:6622-6662`): the host hook first (`:6638-6645`), then `HasOwnProperty`, then the throw.
-- **Site rows.** One row per property site in linear memory, 48 bytes: old shape, new
-  shape, slot byte offset, absolute slot, four (prototype pointer, prototype shape) pairs
-  (`compiler/src/wasm/mir/abi.rs:377-380`, `:401-407`). The runtime reaches a row only
-  through its cache index (`InlineTransRow`, `NightRuntime.cpp:802-807`; five callers:
-  `:3344`, `:3377`, `:3477`, `:4643`, `:4674`). Two sweeps zero whole rows and interpret no
-  word: `NightPurgeMovableCaches` zeroes the whole region (`:3825-3836`) at the begin and
-  end of every major GC and at the end of each slice of a shrinking one (`:3952-3958`); the
-  minor-GC callback zeroes every row when one held a nursery prototype (`:4002-4013`). A
-  zeroed row matches no live shape (`abi.rs:363-364`). A hidden-define site has no row
-  today.
+  runs under `AutoVouchedStore` when the key is a private name and the receiver is a
+  **plain object**, extensible, without the key (`:4737-4741`); "vouched" below means this
+  predicate held. `night_runtime_check_private_field` (`:6622-6662`): the host hook first
+  (`:6638-6645`), then `HasOwnProperty`, then the throw.
+- **Site rows.** Each property site owns `INLINE_IC_STRIDE` = **128 bytes** of linear
+  memory: four 20-byte inline ways for reads and writes, then a 48-byte add-transition row
+  (`runtime/NightRegionShape.h:50-53`, `compiler/src/wasm/mir/abi.rs:387-389`; the region is
+  sized as sites times the stride, `compiler/src/wasm/mod.rs:2391`). The transition row
+  holds old shape, new shape, slot byte offset, absolute slot and four (prototype pointer,
+  prototype shape) pairs (`abi.rs:377-380`, `:401-407`). Site indices come from one
+  module-wide counter, `next_prop_cache()` (`compiler/src/wasm/translate.rs:910-912`). The
+  runtime reaches a row only through its index (`InlineTransRow`,
+  `NightRuntime.cpp:802-807`). A hidden-define site has no row today.
+- **Who empties rows.** Two owners, neither interprets a word.
+  `NightPurgeMovableCaches` (`NightRuntime.cpp:3825-3836`) zeroes the whole region and
+  adds one to the generation word that `InlineGen(cx)` reads (`:808-810`, `:3827-3829`); it
+  runs from the garbage collector's slice callback at the begin and the end of every
+  collection and at the end of each slice of a shrinking one (`:3952-3958`), and from
+  `NightClearCaches` (`:3915-3916`). Separately, the minor-collection callback zeroes every
+  transition row when one of them held a nursery prototype pointer (`:4004-4012`); it does
+  not change the generation. A zeroed row matches no live shape (`abi.rs:363-364`).
 - **The add hook and the store mask.** The engine calls `propertyAdded` only for an object
-  whose word is nonzero (`engine:include/js/ExternalCompilerHooks.h:100-103`); it is
+  whose class word is nonzero (`engine:include/js/ExternalCompilerHooks.h:100-103`); it is
   `NightAddPropCheck` (`runtime/NightHooks.cpp:98-102`, `NightRuntime.cpp:7796-7897`). That
   function clears CLOSED on a stamped word (`:7799`, `runtime/NightObjectWord.h:118-125`)
   and returns at once without SLOTS (`:7801-7803`); with SLOTS, a private key at an opaque
-  entry of the receiver's own row keeps SLOTS and, under the sentinel, sets the entry's bit
-  (D6, `:7847-7850`, `:7887-7892`). Under the vouch every engine-path store clears RANGES and
-  nothing else (`NightRuntime.cpp:2354-2376`; masks at
-  `engine:include/js/ExternalCompilerHooks.h:94-99`).
+  entry of the receiver's own row keeps SLOTS and, under the sentinel (the word of an
+  object still under construction), sets the entry's bit (rule D6 of the parent spec,
+  `:7847-7850`, `:7887-7892`). Under the vouch every engine-path store clears RANGES and
+  nothing else (`AutoVouchedStore`, `NightRuntime.cpp:2354-2376`; masks at
+  `NightObjectWord.h:92-93` and `engine:include/js/ExternalCompilerHooks.h:94-99`).
 - **Slot placement.** `NightShapeForAdd` returns without placing anything unless the flags
   are the default data-property flags (`NightRuntime.cpp:7700-7703`); a hidden define is not
   enumerable, so the engine appends it at the slot span.
 - **Symbols.** `JS::Symbol` is a tenured cell (`engine:include-private/vm/SymbolType.h:69`)
   whose alloc kind is neither nursery-allocable nor compacted
-  (`engine:include-private/gc/AllocKind.h:100`). The parent spec listed "symbols are always
-  tenured in 161" as unverified; it is now read, and PR 2 pins it with a `static_assert`.
+  (`engine:include-private/gc/AllocKind.h:100`). PR 2 pins it with a `static_assert`.
 - **The host hook.** `cx->runtime()->canAddPrivateElement`
-  (`engine:include-private/vm/Runtime.h:477`), set through
-  `JS::SetHostEnsureCanAddPrivateElementHook` (`engine:include/js/Context.h:86-101`) at any
-  time; the interpreter consults it only for `ThrowHas`
-  (`engine:include-private/vm/Interpreter-inl.h:546-556`). Nothing in `runtime/`, `shell/`,
-  `compiler/`, `nightmonkey/`, `guest/` or `wasm-jit-runner/` installs one (grep; the only
-  mention is the helper's read at `NightRuntime.cpp:6639-6640`).
+  (`engine:include-private/vm/Runtime.h:477`) is **never null by default**: the runtime's
+  constructor sets it to the engine's own `DefaultHostEnsureCanAddPrivateElementCallback`
+  (`ff:vm/Runtime.cpp:77-78`, `:101`), which returns true for anything that is not a proxy
+  and throws for a proxy whose handler asks for it (`ff:proxy/Proxy.cpp:1042-1057`; the
+  header says the same, `engine:include/js/Context.h:92-96`). An embedder may replace it at
+  any time through `JS::SetHostEnsureCanAddPrivateElementHook`
+  (`engine:include/js/Context.h:99-100`, `ff:jsapi.cpp:2049-2052`). The interpreter calls
+  whatever is installed, for `ThrowHas` only, before the presence test
+  (`ff:vm/Interpreter-inl.h:549-556`). Nothing in `runtime/`, `shell/`, `compiler/`,
+  `nightmonkey/`, `guest/` or `wasm-jit-runner/` installs one (grep), so today the word
+  holds the default.
 - **Precedent for an inline add that skips the add hook.** `init_prop_inline` sends a
   receiver whose word holds SLOTS or CLOSED to the helper, because the add hook "does
   nothing while the receiver's word holds neither" (`lower/construct.rs:457-490`).
@@ -147,9 +193,11 @@ expected to miss 1.25x; what PR 2 is held to on its own is open question 2.
 
 ## 5. PR 2: the inline define
 
-### 5.1 The row (S1)
+### 5.1 The row, and who allocates it (S1)
 
-A hidden-define site owns one site row, with a layout of its own over the same 48 bytes:
+A hidden-define site owns one site index. Its 48-byte transition row has a layout of its
+own; the four ways of the stride are unused (80 bytes per site, accepted: the alternative
+is a second region with its own purge).
 
 | Offset | Word | Constant |
 |---|---|---|
@@ -160,28 +208,66 @@ A hidden-define site owns one site row, with a layout of its own over the same 4
 | +16 | **the key: the private-name symbol's cell address** | new, shared by `abi.rs` and the runtime through the region-shape header |
 | +20..+47 | zero | |
 
-Only this site's arm reads the row and only the helper, through this site's cache index,
-writes it. The row holds no class word and no layout id.
+The row holds no class word and no layout id.
+
+**Allocation has one owner.** The word at +16 is a symbol here and a prototype pointer in a
+named row, so a row shared across kinds would be a memory-safety defect, not a missed
+optimization. One lowering function, `private_define_row(define_inst)`, returns the site
+index of a hidden `InitElem` instruction: it looks the instruction up in a map kept for the
+function being lowered and, on first request, takes a fresh index from `next_prop_cache()`.
+Rules:
+
+- the key of the map is the lowered instruction, so the result does not depend on whether
+  the define or its check (PR 3) asks first, nor on how often either asks;
+- an instruction that inlining or any other pass copied is a different instruction and gets
+  its own index;
+- no other lowering calls this function, and this function is the only source of an index
+  for a hidden define: a named add, an element site or another hidden define can never
+  receive the same index.
+
+Test (Rust, lowering level): one module with two hidden defines, a named add site and an
+inlined copy of one of the defines has four distinct indices; asking twice, and in either
+order, returns the same index.
 
 ### 5.2 The op and its hint (S4)
 
 `RtOp::InitElem(attrs, ranges)` (`compiler/src/mir/ops.rs:265-269`) gains a third field, an
-optional `(LayoutKey, i)`: "the builder predicts that this define is entry `i` of row K".
-Signature, effects (`mir/ops/effects.rs:196`), the three edges and the exits are unchanged.
-The field is printed and parsed (round-trip test); a site without a prediction prints as
-today, so only private-define sites with a row change their dump text.
+optional `(LayoutKey, i)`. Signature, effects (`mir/ops/effects.rs:196`), the three edges
+and the exits are unchanged. The field is printed and parsed (round-trip test); a site
+without it prints as today, so only private-define sites with a row change their dump text.
+
+The field says two different things, and they are treated differently.
+
+1. **A prediction about the receiver**: "when this define runs, the object is under
+   construction for row K and has exactly the first `i` fields". Nothing may assume it. The
+   lowering uses it only to choose which word test to emit (case 2 of 5.4), and that test
+   is made on the object's actual word and the row's actual slot.
+2. **A fact about the module**: "row K exists, has an early key, and its entry `i` is
+   opaque (a private name's slot), with `i` below 16". No run-time compare can establish
+   this: an object whose word names K and whose new slot is `i` looks the same whether
+   entry `i` is opaque or a named field, and for a named entry the add hook would clear
+   SLOTS where case 2 keeps it. So the **lowering checks it** before emitting case 2, on
+   `self.mm.layouts` (the module's layout table, the one `init_field` reads at
+   `lower/props.rs:667-673` and the runtime's table is installed from): K is in the table,
+   `early_key(K)` is `Some` (`compiler/src/wasm/mir/stamp.rs:17-19`), `is_opaque(i)` holds
+   (`compiler/src/mir/module.rs:81-83`) and `i < FieldSet::WORD_BITS`. A hint that fails
+   any of the four is a compiler bug: the lowering returns an error, as it does for a
+   `guard.ctor` of a layout with no early key (`lower/inst_construct.rs:200-201`), and the
+   body is compiled by baseline. This holds for MIR from the builder, from the parser and
+   after any pass. Negative test (Rust): parsed MIR whose hint names a real K with a
+   **named** entry at `i` is rejected by the lowering; so is a hint with an unknown K and
+   one with `i = 16`.
 
 The prediction has one owner. The body of `ctor_note_private_add` up to its final test
 (`build/ctors.rs:252-273`) becomes one function, "the entry of K this site's define adds",
 used twice: for the op's field, on the receiver as it stands before the op, and, as today,
-for the hint advance after the op's fence. The field is set only when all of
-`ctor_note_private_add`'s conditions hold (the site's `private_inits` id is entry `i` of K
-as ids, the module layout holds entry `i` opaque, the receiver is predicted with exactly the
-first `i` fields) and `early_key(K)` exists (`compiler/src/wasm/mir/stamp.rs:17-19`).
-
-It is a **prediction**: nothing downstream may assume it. The lowering uses it only to
-choose which word test to emit (case 2 below), and that test is made on the object's actual
-word.
+for the hint advance after the op's fence. Before the op the receiver is in one of two
+forms, and the function accepts both, as `ctor_set` does (`build/ctors.rs:294-300`): a typed
+object under construction (`Ty::Ctor(key, n, _)`), or a boxed value with a recorded hint
+(`Ty::Val` with `ctor_hint`), which is the only form `ctor_note_private_add` sees today
+because it runs after the op's fence (`:256-258`). The field is set only when the site's
+`private_inits` id is entry `i` of K as ids, the module layout holds entry `i` opaque, the
+receiver is predicted with exactly the first `i` fields, and `early_key(K)` exists.
 
 ### 5.3 The arm
 
@@ -196,11 +282,20 @@ helper call. `miss` is the block that makes today's call.
    with `row.abs_slot` unless the value is statically a number; store `w'` if it differs.
 6. Take the op's `ok_clean` edge.
 
+**No store precedes the last compare**: steps 1 to 4 only load and compare, so a miss
+leaves the object untouched and the helper sees exactly what it sees today.
+
 Steps 5 and 6 are `init_field`'s (`lower/props.rs:705-725`) without the prototype hops and
-without the hole fill: the populate admits no skip transition. The arm makes no call, cannot
-GC and cannot throw. On `miss` the lowering counts a slow call when the census is on
-(`slow_census`, `lower/props.rs:146-170`), then calls the helper exactly as today, with the
-site's cache index as a new last argument.
+without the hole fill: the populate admits no skip transition. The arm makes **no call that
+can collect or throw**. Its one possible call is the post-write barrier's slow path
+(`post_barrier`, `lower/props.rs:338-365`), taken for a tenured receiver and a nursery
+value: a leaf helper that records a store-buffer edge, with no rooting and no error
+handshake (`NightRuntime.cpp:1028-1042`). The arm tests nothing about the collector; why
+that is sound is section 5.7.
+
+On `miss` the lowering counts a slow call when the census is on (`slow_census`,
+`lower/props.rs:148-170`; section 8 gives the record its text), then calls the helper
+exactly as today, with the site's index as a new last argument.
 
 ### 5.4 The class-word rule (S3)
 
@@ -212,110 +307,287 @@ clears CLOSED only on a stamped word that has it and returns without SLOTS, and 
 store clears only RANGES. Bit 19 is CLOSED on a stamped word and an early-key bit under the
 sentinel; testing it in both readings sends some constructing words without SLOTS to the
 helper, which is correct and costs nothing that matters (such an object is off the layout
-path already). Word-0 objects, in particular instances of privates-only classes, take this
-case.
+path already). CLOSED is set only together with SLOTS (`NightObjectWord.h:105-107`), so on
+every reachable word the CLOSED bit of this mask is implied by the SLOTS bit; it stays in
+the mask so that the rule does not rest on that invariant. Word-0 objects, in particular
+instances of privates-only classes, take this case.
 
-**Case 2: the op has `(K, i)` and `w & (SENTINEL | KEY_FIELD | SLOTS) ==
+**Case 2: the op has a validated `(K, i)` and `w & (SENTINEL | KEY_FIELD | SLOTS) ==
 SENTINEL | early_key(K) << 18 | SLOTS` and `row.slot_off == FIXED_SLOTS_BASE + 8 * i`:
-`w' = (w & ~RANGES) | 1 << i`.** This is what D6 computes for this add. The word names row
-K and has SLOTS; slot `i` is below K's own length, hence below the extension bound; the key
-is a private name (step 3 matched a key that only the private populate writes); entry `i` of
-K is opaque (checked when the hint was made, on the module's layout, which is the table
-install reads back); the slot is fixed (the populate caches fixed slots only). So the add
-check sets `pos = i`, keeps SLOTS and sets bit `i` (`NightRuntime.cpp:7847-7850`,
-`:7887-7892`), and the vouched store clears RANGES. It is also exactly the word
-`init_field` writes (`lower/props.rs:714-723`). `i < 16` always (`LAY_CAP`).
+`w' = (w & ~RANGES) | 1 << i`.** This is what the engine path computes for this add, from
+two owners:
+
+- the add hook's rule D6 keeps SLOTS and sets bit `i`. Its inputs here: the word names row
+  K and has SLOTS (compared); slot `i` is below K's own length, hence below the extension
+  bound; the key is a private name (step 3 matched a key that only the private populate
+  writes); entry `i` of K is opaque (checked by the lowering, 5.2); the slot is fixed (the
+  populate caches fixed slots only). So the hook sets `pos = i`, keeps SLOTS and sets bit
+  `i` (`NightRuntime.cpp:7847-7850`, `:7887-7892`);
+- the vouched store's mask clears RANGES and nothing else (`NightRuntime.cpp:2354-2376`).
+
+It is also exactly the word `init_field` writes (`lower/props.rs:714-723`).
 
 Emitted without a hint, the arm has case 1 only.
 
 **Why a rule and not a cached word.** The prototype cached the word before and after and
 compared the whole word. That form rests on the add check being a function of the word
-alone; the rule rests on the two branches of the add check named above and is a few
-instructions different. Its speed is guessed equal, not measured (section 11).
+alone; the rule rests on the two engine-path owners named above and is a few instructions
+different. Its speed is guessed equal, not measured (section 11). Section 7 says what ties
+the rule to its two owners, and why a single owner was not chosen.
 
-### 5.5 The helper and the populate
+### 5.5 The helper, its signature and the populate
 
-`night_runtime_init_elem` gains `cacheIdx` (`UINT32_MAX` = none), mirroring
-`night_runtime_init_prop` (`NightRuntime.cpp:4620-4622`). When `cacheIdx` names a site and
-the define was **vouched** (the existing predicate, `:4737-4739`), the helper records the
-shape and the shared slot span before the define and, after a successful define, calls a
-dedicated populate, `NightPopulatePrivateDefine` (proposed name; beside the others in
-`runtime/NightInlineCaches.cpp`). It fills the row only for the **exact fixed-slot append**:
+**Signature.** `night_runtime_init_elem` gains a last argument `cacheIdx` (`UINT32_MAX` =
+none), mirroring `night_runtime_init_prop` (`NightRuntime.cpp:4620-4622`). Everything that
+names the helper changes in the same commit:
 
-- the object is native with a shared (non-dictionary) shape before and after; no
-  `addProperty` class hook; not watched for property adds;
-- new span = old span + 1;
-- the new shape's last property is this key: a data property with a slot equal to the old
-  span and **below the fixed-slot count**, writable, configurable, **not enumerable**.
+| Where | Today | After |
+|---|---|---|
+| C++ definition and declaration | `NightRuntime.cpp:4686-4687`, `runtime/NightRuntime.h:756-757` | one more `uint32_t` |
+| Wasm signature in the stub module | `init_elem_sig`, `compiler/src/wasm/translate.rs:3614-3625`, **shared with `night_runtime_init_elem_getset`** (`:3626-3632`) | two signatures: `init_elem_sig` with the new `i32`; `init_elem_getset_sig` with today's six parameters. The getter/setter helper, its C++ and its callers (`baseline/codegen/op_objects.rs:100-107`, `mir/lower/inst_runtime.rs:291-294`) do not change |
+| Baseline callers | three: `InitElem`/`InitHiddenElem`/`InitLockedElem` (`op_objects.rs:57`), `InitElemArray` (`:65`), `InitElemInc` (`:72`) | each passes `u32::MAX` |
+| MIR caller | one, for every attrs value: `inst_runtime.rs:75` | the site's index for hidden attrs, `u32::MAX` otherwise |
+| Helper doc | `translate.rs:389-391` | updated |
 
-Anything else leaves the row as it was. The row is written old-shape-last, as `FillTransRow`
-does (`:911-926`). The populate does not walk prototypes (a define consults none) and admits
-neither a fill nor a skip transition; `NightPopulateAddTransition` does both and refuses
-non-enumerable properties (`NightInlineCaches.cpp:118-143`), which is why it is not reused.
-The populate has no word condition: the row holds shape facts only.
+**A pre-made image from an older runtime.** The snapshot tool resolves helpers in an
+existing image by export name and does not compare function types
+(`compiler/src/wasm/mod.rs:54-62`, `:841`). An image whose runtime predates PR 2 exports the
+six-parameter helper; code emitted against it would call it with seven operands, which is
+not valid WebAssembly, so the merged module is refused when it is validated at load: a loud
+failure, not a silent change of ABI, and the same exposure every earlier helper change had
+(`init_prop` gained its `cacheIdx` the same way). No type check is added here: a check for
+two helpers only would be a partial owner, and a check for all helpers is its own change
+(**issue to be filed**: "the snapshot tool should compare each resolved helper's function
+type with the signature the compiler will call it with, and name the helper on a mismatch").
+The registration version is not bumped: it covers the registration block, the layout
+descriptor, the env regions and the layout-table entries
+(`runtime/NightRegistration.h:30-32`), none of which changes.
+
+**The fill.** When `cacheIdx` names a site and the define is vouched, the helper:
+
+1. reads the generation `g0 = InlineGen(cx)`, the receiver's shape address and its shared
+   slot span;
+2. runs the engine define as today;
+3. on success, calls the dedicated populate `NightPopulatePrivateDefine` (proposed name;
+   beside the others in `runtime/NightInlineCaches.cpp`) with the rooted receiver, the
+   rooted key, `g0` and the two values of step 1.
+
+The populate writes the row only if **all** of the following hold; anything else leaves the
+row as it was.
+
+- *Collector rule (5.7).* `InlineGen(cx) == g0`, and `JS::IsIncrementalGCInProgress(cx)`
+  is false, and the environment has a generation word at all. Between these tests and the
+  last store to the row the populate makes no call that can collect.
+- *Exact fixed-slot append.* The object is native with a shared (non-dictionary) shape
+  before and after; new span = old span + 1; the new shape's last property is this key: a
+  data property with a slot equal to the old span and **below the fixed-slot count**,
+  writable, configurable, **not enumerable**.
+- *No add side effect.* No `addProperty` class hook; not watched for property adds
+  (`ff:vm/Watchtower.h:66-70`); and the old shape's property map is short enough that the
+  engine's dictionary-conversion heuristic cannot apply
+  (`numPreviousMaps() < NumPrevMapsConsiderDictionary`, section 5.8 says why).
+
+The shapes and the key are read from the rooted receiver and id after the define; the old
+shape's address is the one read in step 1, which the collector rule proves is still that
+shape's address. The row is written old-shape-last, as `FillTransRow` does
+(`NightRuntime.cpp:911-926`). The populate does not walk prototypes (a define consults
+none) and admits neither a fill nor a skip transition; `NightPopulateAddTransition` does
+both and refuses non-enumerable properties (`NightInlineCaches.cpp:118-143`), which is why
+it is not reused. The populate has no word condition: the row holds shape facts only.
 
 The `static_assert` on `!IsNurseryAllocable(AllocKind::SYMBOL) &&
 !IsCompactingKind(AllocKind::SYMBOL)` sits at the populate.
-
-No ABI version bump: the version covers the registration block, the layout descriptor, the
-env regions and the layout-table entries (`runtime/NightRegistration.h:30-32`), none of
-which changes. The site region grows by one row per hidden-define site.
 
 ### 5.6 Tiers and lanes
 
 | Path | PR 2 | PR 3 |
 |---|---|---|
 | MIR lowering (default, `--pipeline mir`, `--mir-stress`) | arm, then the helper with the site's index | check arm, then the helper |
-| Baseline tier (`compiler/src/wasm/baseline/codegen/op_objects.rs:47-57`, `:115-123`) | the helper with `cacheIdx` none: **no arm, no fill**, today's behaviour | unchanged |
-| Runtime helpers | `init_elem` fills the row on request; nothing else changes | `check_private_field` unchanged (plus the hook rule's line, 6.2) |
+| Baseline tier (`compiler/src/wasm/baseline/codegen/op_objects.rs:47-72`, `:115-123`) | the helper with `cacheIdx` none: **no arm, no fill**, today's behaviour | unchanged |
+| Runtime helpers | `init_elem` fills the row on request; nothing else changes | `check_private_field` unchanged; the context state gains the two hook words (6.2) |
 | Interpreter lane (`NIGHT_INPROCESS_OFF=1`) | no compiled code: unchanged | unchanged |
-| Snapshot tool lane (`nightmonkey`) | same lowering; rows are born zero and are not serialized | same |
+| Snapshot tool lane (`nightmonkey`) | same lowering; rows are not serialized | same |
 
 Baseline gets nothing because the measured cost is in the optimized constructor, a baseline
 arm would be a second implementation of the word rule, and option B's helper-side table
 (which would serve baseline) is rejected. Not measured: what a baseline-heavy program pays.
 
-Rows and snapshots: the tool reserves the site region when it merges the compiled code into
-an existing image (`nightmonkey/src/main.rs:551`, `:698-699`), so no row has been written
-when an image is made. Should an image ever be taken with warm rows, the last GC before a
-snapshot is a shrinking one (`runtime/NightSnapshotExtras.cpp:497-498`), which zeroes them.
+Rows and snapshots: the tool claims the site region past the image's memory end when it
+merges the compiled code into an existing image and records its address and length for the
+runtime (`nightmonkey/src/main.rs:260-262`, `:698-699`), so no row has been written when an
+image is made. That the claimed range reads as zero is not traced here (section 11); every
+existing row depends on the same thing. Should an image ever be taken with warm rows, the
+last collection before a snapshot is a shrinking one
+(`runtime/NightSnapshotExtras.cpp:497-498`), which zeroes them.
 
-### 5.7 GC and barriers
+### 5.7 The garbage collector: when a row may be filled, and why the arm needs no barrier
 
-- **Sweeps.** A major GC zeroes the row at its begin and end, a shrinking one after each
-  slice. Shapes move only in a compacting (shrinking) GC; symbols never move. A minor GC
-  zeroes rows only when one holds a nursery prototype; a private row holds two shapes and a
-  symbol, all tenured, so a minor GC neither needs to touch it nor is harmed by doing so.
-- **Lifetime of the key.** The symbol dies with its class's environment, in a major GC.
-  Every word of a row was written after that cycle's begin purge by the helper, from an
-  object the engine had just transitioned, so the shapes and the symbol were live then; the
-  end purge removes them before the next cycle can free them (the argument the shape
-  pointers of every existing row rest on).
-- **Post-write barrier.** As `init_field`: by `row.abs_slot`, skipped for a value that is
-  statically a number.
-- **Pre-write barrier.** None on the slot (it held nothing). None on the shape word either,
-  as in `init_field` and `init_prop_inline` (`lower/props.rs:706-707`,
-  `lower/construct.rs:501-502`), while the runtime's replay uses the barriered `setShape`
-  (`NightInlineCaches.cpp:253`). Taken from existing practice, **not verified** (section
-  11).
+Revision 1 had two holes here, both real (read in the code; neither was ever observed):
+
+1. *A stale address.* The helper read the old shape's address before the define and wrote
+   it into the row after. The define can allocate and so can run a collection, including a
+   compacting one that moves the shape; the purge that collection triggers runs **before**
+   the helper publishes, so the row would name an address that may later belong to another
+   shape. A receiver of that other shape would then hit the row and get a wrong shape and a
+   store into the wrong slot.
+2. *An unbarriered shape store on a weak row.* The arm overwrites the object's shape word
+   directly. The engine's own setter runs a pre-write barrier on the old shape first
+   (`engine:include-private/vm/JSObject.h:200-203`,
+   `engine:include-private/gc/Cell.h:889-894`). During incremental marking that barrier is
+   what keeps the collector's snapshot complete; and the row's shapes and symbol are raw
+   addresses that keep nothing alive. Revision 1 argued that everything in a row was
+   written after the collection's begin purge and is therefore marked. That fails: a
+   collection does not start marking in its first step. It can return to the program in
+   its *prepare* phase, before barriers are on (`ff:gc/GC.cpp:4481-4499`); a row filled in
+   that window holds a shape no read barrier marked, the object that had it can die, and
+   the arm would then store a shape the collector is about to free into a live object.
+
+**The rule (G1).** A row is filled only when
+
+- (a) the generation word is unchanged across the engine define, and
+- (b) the engine reports no collection in progress after the define
+  (`JS::IsIncrementalGCInProgress(cx)`, `engine:include/js/GCAPI.h:1022`).
+
+The arm is unchanged: it tests neither the generation nor the collector. Rule (a) was chosen
+over holding the old shape in a root because the generation word is the existing owner of
+"a purge happened" (`:3827-3829`), the tables beside the rows already use it, and a root
+would keep the address correct but would not say whether a collection began, which (b)
+needs anyway.
+
+**What this gives: a row is non-empty only while the collector is idle, and everything it
+names was live when it was filled and cannot have been freed or moved since.** Call the
+collector *idle* when its state is `NotActive`. The proof, with its sources:
+
+1. *Every collection announces itself before it does anything.* The only caller of the
+   collector's state machine is `gcCycle` (`ff:gc/GC.cpp:5145`; the definition is at
+   `:4434`). Before that call `gcCycle` constructs the slice scope (`:5123-5124`), whose
+   constructor calls `Statistics::beginSlice` (`ff:gc/Statistics.h:517-522`), which
+   delivers `GC_CYCLE_BEGIN` to the slice callback when no collection was in progress
+   (`ff:gc/Statistics.cpp:1218`, `:1243-1250`). The state leaves `NotActive` only inside the
+   state machine (`ff:gc/GC.cpp:4466-4470`). The runtime's callback purges on
+   `GC_CYCLE_BEGIN` (`NightRuntime.cpp:3954-3957`). So when the program next runs with a
+   collection in progress, every row is empty and the generation has moved.
+2. *No row is filled while a collection is in progress.* Rule (b). The predicate is the
+   engine's own state test (`ff:gc/GCAPI.cpp:441-443`,
+   `engine:include-private/gc/GCRuntime.h:493-495`); the state stays non-idle from the first
+   slice to `finishCollection` (`ff:gc/GC.cpp:4648-4650`), across every return to the
+   program. With 1: **rows are empty for the whole of every collection**, the prepare
+   window included.
+3. *A fill names only cells that are live and at their current address.* If (a) and (b)
+   hold, the collector was idle at the read in step 1 of the fill and stayed idle: had a
+   collection begun, its begin purge would have moved the generation; had one been in
+   progress and ended, its end purge would have (`NightRuntime.cpp:3954-3957`); had one been
+   in progress and still be, (b) fails. While idle the collector neither moves nor frees a
+   tenured cell: sweeping, including its background part, is finished before the state
+   returns to idle (`ff:gc/GC.cpp:3857-3858`, asserted again at the next start,
+   `:5073-5079`), and compaction is a phase of a collection. Shapes and symbols are tenured,
+   and a minor collection touches only the nursery. So the old shape's address read before
+   the define is still that shape, and the new shape and the symbol, read after it from the
+   rooted receiver and id, are live.
+4. *Nothing a row names is freed or moved while the row is non-empty.* A cell is freed or
+   moved only inside a collection (3), and rows are empty for the whole of every collection
+   (2). The symbol and both shapes may become unreachable while the row still names them;
+   they then stay allocated until the next collection sweeps, which first empties the row.
+   **An address in a row is therefore never reused while the row names it.**
+5. *The arm stores no shape while a barrier is required.* A zone needs a marking barrier
+   only while it is being marked: the flag is written by `Zone::changeGCState` and the two
+   enable/disable functions only (`ff:gc/Zone.cpp:231-249`, `ff:gc/GC.cpp:4277-4297`), all
+   of which run inside a collection (zones leave their idle state in the prepare phase,
+   `ff:gc/GC.cpp:2930`, and return to it in `finishCollection`, `:3889`). The engine's
+   pre-write barrier does nothing when the flag is clear (`ff:gc/Cell.h:589-604`). The arm
+   stores only on a row hit, a hit needs a non-empty row, and rows are empty for the whole
+   of every collection. So on every hit the engine's own `setShape` would have run no
+   barrier either: the raw store is the same operation.
+
+**The fresh slot is a separate argument.** The arm also writes the value without a
+pre-write barrier. That needs no collector state at all: the slot is the one the transition
+adds, it held no value the program could reach, and the engine's own add initializes it
+without a pre-barrier too (`ff:vm/NativeObject-inl.h:606-620`). The post-write barrier, for
+a nursery value in a tenured receiver, is `init_field`'s (by `row.abs_slot`, skipped for a
+value that is statically a number).
+
+**What would invalidate the proof.**
+
+- *The slice callback is replaced.* The engine has one slice-callback slot. The runtime
+  installs its callback and chains the previous one (`NightRuntime.cpp:1790`,
+  `:3962-3964`); an embedder that installs another later without chaining removes the
+  purge. Every existing cache has this condition (`:3941-3951`).
+- *The engine skips the callback.* `beginSlice` returns before the callbacks if recording
+  the slice runs out of memory (`ff:gc/Statistics.cpp:1233-1238`). Rule (b) still stops
+  fills, but rows filled earlier would survive into the collection. Every existing cache
+  has this condition too; it goes into the issue below.
+- *A build with the barrier verifier* (`JS_GC_ZEAL`): it turns barriers on outside a
+  collection and makes the predicate of (b) false while it runs
+  (`engine:include-private/gc/GCRuntime.h:493-495`, `:664-669`). The pinned release is built
+  without it (`engine:include/js-config.h:48`).
+- *An engine in which the collector frees, moves or marks outside the window between
+  `GC_CYCLE_BEGIN` and `GC_CYCLE_END`*, or delivers `GC_CYCLE_BEGIN` after the state
+  change. Concurrent marking is inside that window in 161 (it sets a second bit of the same
+  barrier flag, `ff:gc/Zone.cpp:231-241`). Re-read items 1, 3 and 5 at every engine bump.
+- *Objects of another zone.* The rule does not look at zones, so it does not depend on the
+  receiver being in the context's zone.
+
+**Rejected alternative: a barrier test in the arm.** The arm could instead miss while
+`cx -> zone -> needsIncrementalBarrier` is set, the test the named-property stores make
+before overwriting a slot (`lower/props.rs:320-322`, offsets `abi.rs:268-270`, their
+asserts `runtime/NightInlineHeap.cpp:259-273`). It costs two loads and a branch on every
+construction and does not close the hole: a row filled in the prepare window survives into
+the sweep phase, where the flag is clear again, and can name a shape that was never marked.
+Making that sound needs a purge at the start of marking, for which the engine has no
+callback. G1 needs neither.
+
+**Cost: to be measured.** A hit costs nothing extra. The cost is that every private define
+executed while a collection is in progress takes the helper, as on head, and that the first
+define after each collection refills. How much of a run is spent inside collections on the
+timed programs is not known. PR 2 measures it: the slow-call count of the hidden defines of
+each timed program, against its constructions (section 8). **Stop condition:** if on any
+timed private program more than 1% of the hidden defines are slow calls, or Priv/Pub is
+above 1.50, the work stops and returns to the user with the numbers; the alternative to put
+to them then is the barrier test plus a proof for the sweep phase, which this revision did
+not find.
+
+**The same pattern exists on head (out of scope).** The named rows are filled without
+either rule: the set helper and `init_prop` publish a shape address read before a call that
+can collect (`NightRuntime.cpp:3445`, `:3479`; `:4654`, `:4676`), the generation-tagged
+tables beside them stamp the generation read *after* that call on the same address
+(`:3483-3485`, `:4668-4671`), so the fills seeded from those tables inherit it (`:3382`,
+`:4646`); and `init_field` and `init_prop_inline` replay such rows with an unbarriered
+shape store during a collection. **Issue to be filed**: "named add-transition rows can be
+filled with a pre-collection shape address and are replayed during incremental marking
+without a barrier; apply the idle-and-generation fill rule of the private rows, and decide
+what to do when the engine skips the slice callback." This spec does not change those
+paths.
 
 ### 5.8 Soundness, by the constraints of the parent outline
 
 - **(old shape, slot, key).** Shape and key are compared on every hit. The slot comes from
   the row and is compared in case 2, the only place a slot fact is used (the word bit); in
-  case 1 the word needs no slot fact. `Reflect.construct(A1, [], N)` and
-  `Reflect.construct(A2, [], N)` share a shape and differ in the key compare.
+  case 1 the word needs no slot fact.
 - **Exact fixed-slot append only.** The populate, 5.5. A replay on another object of the
   old shape then writes one fixed slot and one shape word, which is all the engine's add
   does for that transition.
+- **The same old shape and key give the same add.** Read in the engine's `addProperty`
+  (`ff:vm/Shape.cpp:337-441`), in its order: the watch test reads object flags, which are
+  in the shape (`ff:vm/Watchtower.h:66-70`, excluded by the populate); the dictionary
+  conversion reads the shape's property map and can depend on mutable history only from 32
+  previous maps on (`ff:vm/PropMap-inl.h:188-209`,
+  `engine:include-private/vm/PropMap.h:634`; excluded by the populate's bound, and never
+  reached by a constructor's object, which has at most a few maps); the external
+  placement hook declines hidden flags (`NightRuntime.cpp:7700-7703`); the new shape is then looked up or built from the old
+  shape's base, fixed-slot count, map and flags and the key; the object gets the shape and
+  one initialized slot (`ff:vm/NativeObject-inl.h:606-620`); the add hook runs for a nonzero
+  word (5.4 replays it). Two calls can return different shape *objects* for the same
+  transition only if the first was collected in between, and a row does not live across a
+  collection (5.7).
 - **What the old shape pins.** Class (plain object: no proxy trap, no resolve or
   `addProperty` hook), fixed-slot count, object flags (extensible, not watched) and the
   property list, so the key's absence. These are the vouch's three conditions, so a hit is
   a define the helper would have vouched: it runs no JS and keeps TYPES.
-- **Key lifetime against the GC.** 5.7.
+- **Lifetime of the row's addresses.** 5.7.
 - **Slow path, exceptions, relocated receiver.** The miss path is today's call with today's
-  rooting; the op's signature is unchanged, so no out-slot convention is added. The arm
-  cannot GC or throw.
+  rooting and reload of live values; the op's signature is unchanged, so no out-slot
+  convention is added. The arm makes no call that can collect or throw. The helper adds no
+  root: the old shape's address is used only under the collector rule.
 - **Resume at the pc on `fail`.** There is no fail edge. A miss is the generic define at the
   same op, with the op's existing exits.
 - **Occupancy is not identity.** The arm compares the actual symbol; the layout says only
@@ -323,7 +595,10 @@ snapshot is a shrinking one (`runtime/NightSnapshotExtras.cpp:497-498`), which z
   1b plan's misprediction case, "What a key proves" point 1, `:1420-1433`) comes from
   another site, whose hint is absent or names another row: case 2's key test fails, case 1
   fails on SLOTS, and the helper path gives the 1b result (SLOTS kept, bit set, by
-  occupancy). The arm adds no reader of an opaque slot (1b follow-up 10).
+  occupancy). A class evaluated twice reaches case 2 at one site with a second symbol; its
+  row is refilled for that symbol and bit `i` is set for it too, by occupancy, exactly as
+  the add hook does for any private name at an opaque entry. The arm adds no reader of an
+  opaque slot (1b follow-up 10).
 - **Private brand semantics.** PR 2 does not touch the check. PR 3: section 6.3.
 - **Stamp epoch.** Case 1 changes no bit. Case 2 rewrites a sentinel word, on which no fact
   rests and for which no demotion bumps the epoch (`NightObjectWord.h:95-104`); hence
@@ -351,14 +626,16 @@ snapshot is a shrinking one (`runtime/NightSnapshotExtras.cpp:497-498`), which z
   megamorphic site, for example a mixin's field initializer. Neither is worse than head by
   more than the populate and the failed compares. Option B's table behind the arm would cap
   the miss at about 60 ns over a hit; it is left out until a program needs it.
+- **A program that is always collecting.** While a collection is in progress every private
+  define takes the helper (5.7): head's speed plus the failed compares. To be measured.
 - **A site that never hits.** A computed-key method (`[k]() {}`) is also an
   `InitHiddenElem`; its key is never a private name, so its row stays empty and the site
-  pays three loads and compares before the call. Cold code.
+  pays three loads and compares before the call, and one unused stride. Cold code.
 - **Dynamic slots.** A private field past the fixed slots is never cached (populate) and
   takes the helper, as today.
-- **A wrong hint.** A hint that does not match the run-time object fails a compare and
-  takes the helper. A hint cannot produce a wrong word: case 2's inputs are all read from
-  the object and the row.
+- **A wrong receiver prediction.** It fails a compare and takes the helper. It cannot
+  produce a wrong word: case 2's run-time inputs are all read from the object and the row,
+  and its one static input is checked by the lowering (5.2).
 
 ## 6. PR 3: the presence check from the define's row
 
@@ -377,53 +654,107 @@ differs from `row.old`, so the helper throws the `TypeError` there. MIR is uncha
 new op, no new exit, no change to any dump. `ThrowHasNot` and `OnlyCheckRhs` checks are not
 touched.
 
-**Pairing.** The check must read the row of a define that is lowered after it. The rule,
-with one owner in the lowering: a `ThrowHas` check is paired with a define when both of
-the check's success edges lead to one block whose terminator is an `InitElem` with hidden
-attrs on the same receiver and key values, which is the shape the builder emits for a
-simple initializer (section 4's dump). The check allocates the site row and records it for
-that define, which then uses it instead of allocating its own. An unpaired check has no arm.
+**Pairing.** A `ThrowHas` check is paired with a define when both of the check's success
+edges lead to one block whose terminator is an `InitElem` with hidden attrs on the same
+receiver and key values, which is the shape the builder emits for a simple initializer
+(section 4's dump). The paired check obtains the row by calling `private_define_row` (5.1)
+with that define instruction; the define calls the same function for itself. Neither needs
+to be lowered first. An unpaired check has no arm.
 
-The pairing carries **no proof**. A hit is sound on any private-define row (6.3); pairing
-only decides where to look, so a pairing mistake costs a miss. If a later MIR pass breaks
-the pattern, the census of section 8 fails, not a program.
+The pairing carries **no proof**. A hit is sound on any private-define row (6.3), and 5.1
+guarantees that the index is a private-define row and nothing else; pairing only decides
+which one to look at, so a pairing mistake costs a miss. If a later MIR pass breaks the
+pattern, the slow-call bound of section 8 fails, not a program: **every** `ThrowHas`
+lowering counts its helper call under the census, paired or not, so a check that lost its
+pairing shows up as slow calls.
 
-### 6.2 The host hook: **open decision for the user**
+### 6.2 The host hook: decided (S7)
 
-The engine runs an installed `canAddPrivateElement` before the presence test, for `ThrowHas`
-only, and the hook may throw. An arm that answers from the row would skip it. No embedding
-of this runtime installs one today (section 4), and the setter can be called at any time.
+The engine runs the installed `canAddPrivateElement` before the presence test, for
+`ThrowHas` only, and the hook may throw. An arm that answers from the row skips that call.
 
-| Option | What | Lines (guessed) | Holds when |
-|---|---|---|---|
-| H1: embedding rule | Release-assert at activation, and again in the check helper, that no hook is installed; state in `docs/INTEGRATION.md` that an embedding of the compiled tier must not install one. | about 10 | the embedder obeys. A hook installed after sites are warm is skipped on every row hit until the helper next runs; the second assert makes that a crash at the next slow check, not a guarantee. |
-| H2: mirror cell | A runtime-owned cell the arm loads; the runtime copies the hook's presence into it at activation and in the check helper. | 25 to 35 | as H1 between syncs: the engine has no notification for the setter (`engine:include/js/Context.h:100-101`), so the copy can be stale. Exact only with an engine patch and a new release. |
-| H3: the engine's own word | The arm loads `cx -> runtime -> canAddPrivateElement` and takes the helper when it is nonzero. Two loads and a branch per check; the two offsets join the baked-layout contract with `static_assert`s (`runtime/NightInlineHeap.cpp:45-62` is that contract). | 20 to 30 | always: the helper then runs the hook before the presence test, in the interpreter's order. No embedding rule, no copy to go stale. |
+**What was approved at Gate 1, and why it failed.** Revision 1 proposed, and the user
+approved, "H3": the arm loads `cx -> runtime -> canAddPrivateElement` and takes the helper
+when the word is nonzero, with both offsets pinned by `static_assert`. Review round 1 found
+two faults (both read in the sources, section 4):
 
-**Recommendation: H3.** It is the only option under which the contract of section 2 holds
-for every embedding without a rule nobody can enforce; its cost is about 15 lines over H1
-and two loads (guessed about 1 ns per check, not measured). H2 is dominated: more lines
-than H3 and the same hole as H1. **H1 is the smaller change** and is sound for every
-embedding that exists today; if the user prefers it, the rule and both asserts go in as
-written.
+- the word is never zero by default: the engine installs its own default callback, so the
+  arm would take the helper on every check, PR 3 would gain nothing and its census would
+  stay red;
+- `JSContext::offsetOfRuntime()` is not `constexpr`
+  (`engine:include-private/vm/JSContext.h:484-487`), so the approved `static_assert` cannot
+  be written as worded. (The second offset can: `ProtectedData::offsetOfValue()` is
+  `constexpr`, `engine:include-private/threading/ProtectedData.h:160`.)
 
-Not verified for H3: the offset of the runtime pointer in `JSContext` and that the
-`MainThreadData` wrapper of the field (`engine:include-private/vm/Runtime.h:477`) adds
-nothing before the pointer in this build. Both are read first in PR 3; if either cannot be
-pinned by a `static_assert`, the choice comes back to the user.
+The approval said the choice returns to the user if the offsets cannot be pinned; it did.
 
-Testing either rule needs a hook, which no shell can install today: a test-only function in
+**The rule (decided by the user, 2026-12-15, after review round 1; relayed by the
+coordinating session).** *The fast path runs only while the engine's hook word holds the
+engine's default callback. Any other value, null included, goes to the helper, which runs
+whatever is installed before the presence test, in the interpreter's order. No engine
+offset is baked into compiled code.*
+
+Mechanism:
+
+- At context install (`runtime/NightHooks.cpp:71`) the runtime writes two words into the
+  per-context state that compiled code already reaches through its context
+  (`NightContextState`, `runtime/NightContext.h:50-55`; its base offset is asserted at
+  `runtime/NightInlineHeap.cpp:92-98`), appended after the existing fields: the **address
+  of the hook word**, computed in C++ as the address of the value inside
+  `cx->runtime()->canAddPrivateElement` (the wrapper exposes it,
+  `engine:include-private/threading/ProtectedData.h:157-160`), and the **value of the
+  default callback**. Their offsets in the state are shared constants with a `static_assert`
+  each, as for the property-cache base.
+- The default callback is taken **by name**, not by reading the word at install: the
+  runtime declares `extern bool DefaultHostEnsureCanAddPrivateElementCallback(JSContext*,
+  JS::HandleValue);`, the same declaration the engine's own `Runtime.cpp` uses
+  (`ff:vm/Runtime.cpp:77-78`). The symbol has external linkage in the pinned
+  `libjs_static.a` (`nm`: defined `T`). Reading the word at install instead would record an
+  embedder's hook as "the default" whenever the embedder installed it before the tier was
+  set up, and the arm would then skip it. If a later engine makes the callback `static` or
+  renames it, the runtime fails to link: a loud failure, and the rule returns to the user.
+- The arm: load the hook word's address from the state, load the word, load the recorded
+  default, compare; unequal is a miss. Three loads and a branch per check (guessed 1 to
+  2 ns; not measured).
+
+**Why skipping the default is unobservable.** With the word equal to the default, the
+helper would call the default on the receiver. The default returns true without any effect
+for a value that is not a proxy (`ff:proxy/Proxy.cpp:1042-1057`); whether an object is a
+proxy is a property of its shape (`ff:js/public/Proxy.h:403-405`). The arm answers only on
+a row hit, and a row's old shape is the shape of a plain object (the vouch, 5.5). So on
+every path where the arm answers, the hook the interpreter would have called is the default
+and it would have returned true and done nothing.
+
+**What holds when.** Always: the word is loaded on every check, so a hook installed at any
+time, before or after sites are warm, is seen by the next check and run by the helper
+before the presence test. There is no embedding rule and no copy that can go stale. The
+recorded default is a function address in the engine and does not change.
+
+**Options not chosen.**
+
+| Option | Why not |
+|---|---|
+| H3 as approved (helper when the word is nonzero) | never takes the fast path (above) |
+| The same with baked offsets and an install-time release assert ("H3b") | adds two engine offsets to the baked-layout contract to save one load; the offset of the runtime pointer cannot be a compile-time assert in this engine |
+| H1: an embedding rule ("do not install a hook"), asserted at activation and in the helper | sound for today's embeddings only; a hook installed after sites are warm is skipped until the helper next runs. Corrected for the default callback it would assert "the word equals the default", which is the chosen rule's test without the per-check load |
+| H2: a runtime-owned mirror of the hook's presence | the engine has no notification for the setter, so the copy can be stale; more lines than the chosen rule |
+
+**PR 2 does not depend on this rule**: it does not touch the check.
+
+**Testing the rule** needs a hook, which no shell can install today: a test-only function in
 `js-inproc` (under `NIGHT_TEST_HOOKS`, as PR T's functions) that installs a refusing hook,
-about 15 lines of test infrastructure. Under H1 the test is that activation with a hook
-aborts; under H3, that a warm site throws the hook's error once the hook is installed.
+one that installs null and one that restores the default; about 20 lines of test
+infrastructure in `shell/`. The fixture is in section 8.
 
 ### 6.3 Soundness
 
 - **A hit proves absence.** A private-define row `(S, k)` is written only by the populate,
-  which saw an object of shared shape S gain `k` as a new last property. So `k` is not in
-  S's property list, and S is a plain-object shape. Any object whose shape pointer is S is
-  a plain object without own `k`, for which the helper's `HasOwnProperty` returns false with
-  no hook to run. The arm's answer is the helper's.
+  for a vouched define that saw a plain object of shared shape S gain `k` as a new last
+  property. So `k` is not in S's property list, and S is a plain-object shape. Any object
+  whose shape pointer is S is a plain object without own `k`, for which the helper's
+  `HasOwnProperty` returns false and runs nothing. The arm's answer is the helper's. This
+  needs the row to be live and its addresses unreused, which is 5.7, and the row to be a
+  private-define row, which is 5.1.
 - **Occupancy is not identity.** The arm compares the actual key with the row's key and
   uses no layout fact, no class word and no slot.
 - **Brand semantics.** A second initialization finds a shape that has the key, which is
@@ -432,108 +763,240 @@ aborts; under H3, that a warm site throws the hook's error once the hook is inst
 - **Order with the hook.** 6.2.
 - **Between check and define.** The answer is computed at the check's pc, as the helper's
   is. The define re-checks its own row; nothing is carried from the check to the define.
-- **GC.** The row is the define's; 5.7 applies. The arm reads two words and writes nothing.
+- **The collector.** The arm reads two row words and writes nothing; 5.7 items 1 to 4
+  apply.
 - **D9, `NightSlotsHoldRow`, TYPES, epoch.** The arm writes nothing: unaffected.
 
 ## 7. Owners and entry paths
 
 | Invariant or policy | Owner | Entry paths that delegate |
 |---|---|---|
-| Which transition a private-define row may hold (exact fixed-slot append, vouched) | `NightPopulatePrivateDefine`, called only from `night_runtime_init_elem` | MIR miss path (the only caller with a site); baseline and the interpreter never fill |
-| When an inline define may replace the helper, and the word it leaves | one lowering function for the hidden `InitElem` arm (5.3, 5.4) | every MIR lowering of the op; no other tier has an arm |
-| What the class word becomes on a private add | `NightAddPropCheck` (D6) for every engine-path add; the arm's case 2 is its inline twin for one branch, pinned by fixtures that compare both paths word for word (section 8) | helper path: engine hook; arm: 5.4 |
+| Which transition a private-define row may hold, and when it may be written (exact fixed-slot append, vouched, collector idle, generation unchanged) | `NightPopulatePrivateDefine`, called only from `night_runtime_init_elem` | MIR miss path (the only caller with a site); baseline and the interpreter never fill |
+| Which site index a hidden define has | `private_define_row` (5.1), on top of `next_prop_cache()` | the define's arm; the paired check's arm |
+| When an inline define may replace the helper | one lowering function for the hidden `InitElem` arm (5.3, 5.4) | every MIR lowering of the op; no other tier has an arm |
+| That entry `i` of K is opaque, for case 2 | the module's layout table, checked by the lowering (5.2) | builder-made, parsed and transformed MIR alike |
+| What the class word becomes on a private add | **two engine-path owners**: `NightAddPropCheck` (D6) for SLOTS and the entry's bit; the vouched store mask (`AutoVouchedStore`) for RANGES. The arm's case 2 is an inline restatement of both for one transition | helper path: engine hook and store mask; arm: 5.4 |
 | "This site's define is entry `i` of K" (prediction) | the function split out of `ctor_note_private_add` | the op's hint field; the hint advance |
 | TYPES across a private define | the vouch predicate in `night_runtime_init_elem` (unchanged); the arm inherits it through the populate's "vouched only" rule | helper; arm |
 | Who may stamp an opaque-bearing row | D9: `NightRowStampAllowed`, `own_key_only` (unchanged) | all stamp writers of the parent's table, plus the new row for the arm |
 | Presence of a private name, and its error | the engine op in `night_runtime_check_private_field`; the check arm is a cache of its `false` answer, valid by 6.3 | MIR: arm then helper; baseline: helper; interpreter: engine |
-| Order of the host hook and the presence test | `night_runtime_check_private_field` (`:6638-6645`); the arm defers to it whenever a hook exists (H3) or the embedding rule excludes one (H1) | as above |
+| Order of the host hook and the presence test | `night_runtime_check_private_field` (`:6638-6645`); the arm answers only while the hook is the engine's default, whose call it proves to be a no-op (6.2) | as above |
 | Which define a check is paired with | one lowering function (6.1); no soundness role | MIR lowering only |
 | Row layout | the shared region-shape constants (`abi.rs`, runtime header) | arm, check arm, populate |
-| Row lifetime | `NightPurgeMovableCaches` (unchanged) | GC callbacks |
+| Emptying rows at a collection | `NightPurgeMovableCaches`, from the slice callback and `NightClearCaches` (unchanged) | collector callbacks |
+| Emptying rows that hold nursery prototypes | the minor-collection callback (`NightRuntime.cpp:4004-4012`, unchanged); a private row holds two shapes and a symbol, all tenured, sets no nursery flag and is not harmed by being zeroed | minor collections |
 
-Asynchronous and teardown paths: the purge runs on the GC slice callback and
-`NightClearCaches` (`NightRuntime.cpp:3915-3916`); both zero whole rows and need no change.
+**The class-word rule has two sites, and why.** Case 2 restates in emitted code what the
+add hook and the store mask do in C++. One authoritative definition was looked for and not
+found at a proportionate cost under the decided design:
+
+- *Shared constants.* The masks and bit positions are already the shared class-word
+  constants; nothing new can be shared, because what differs between the two sites is
+  logic (a table lookup in C++, a compare against a constant in emitted code), not data.
+- *The populate certifies the transition into the row.* The helper could record, with the
+  shapes, the masked word the add hook accepted and the bit it set; the arm would compare
+  the object's word with the row's instead of with a constant from the hint. The add hook
+  would then be the only owner, the hint and its validation would go (about 40 lines
+  fewer), and no MIR text would change. This is the design the user declined at Gate 1
+  (question 3, "the hint goes on the op"); it rests on the add hook's verdict being a
+  function of the masked word, the key being private, the slot and the shape, which was
+  read as true (`NightRuntime.cpp:7796-7897`) and not tested. **It is not adopted here; it
+  is reported to the user as the alternative that would give a single owner**, should they
+  want to revisit question 3.
+
+What ties the two sites under the decided design: (1) the lowering's check of the hint
+against the module layout (5.2), which removes the one input the arm did not compare;
+(2) the fixtures of section 8 that run the same define through the helper (first
+iteration) and through the arm (later iterations) in one loop and require the same class
+word, for both cases and for RANGES; (3) a comment at `NightAddPropCheck`'s D6 branch, at
+`AutoVouchedStore` and at the arm, each naming the other two. A change to either C++ owner
+that the arm does not follow turns (2) red. This is a tie by test, not by construction, and
+is listed as a risk (section 11).
+
+Asynchronous and teardown paths: the purge runs on the collector's slice callback and
+`NightClearCaches`; both zero whole rows and move the generation, and need no change. A
+fill in progress when either runs is discarded by the generation test.
 
 ## 8. Test strategy
 
-Red first: each PR's first commit is its failing tests, shown failing for the stated
+Red first: each PR's first test commit is its failing tests, shown failing for the stated
 reason. Every night test runs in both lanes and in the four tiers the 1b plan used
-(default, `--pipeline baseline`, `--pipeline mir`, `--mir-stress 3`). Word assertions are
-AOT-lane only, behind `nightTestLane()`.
+(default, `--pipeline baseline`, `--pipeline mir`, `--mir-stress 3`). Baseline and the
+interpreter lane supply the semantic oracle; assertions about the arm and the hint apply to
+the MIR configurations of the AOT lane only. Word assertions are AOT-lane only, behind
+`nightTestLane()`.
+
+### 8.1 A committed mechanism that asserts the arm ran
+
+Revision 1 had none: `tools/census-check.py` is run by hand (only
+`scripts/tests/test_census_check.py` calls it), the timed programs live outside the
+repository, and the night-test runner knows four directives, none about counts
+(`scripts/run-night-tests.sh:61-87`). PR 2's only committed red test would have been dump
+text. Three pieces, all test tooling:
+
+1. **The slow-call record gets a discriminator.** `slow_census` prints one static line per
+   site, `night: mir slowcall <id> sid#<s> <mnemonic><name>` (`lower/props.rs:148-170`).
+   The mnemonic alone cannot tell a hidden define from an array-literal store, nor a
+   `ThrowHas` check from a `ThrowHasNot` one. The record for these two ops gains a suffix:
+   `js.rt.initelem:hidden`; `js.rt.checkprivatefield:throwhas`. (PR 3 counts **every**
+   `ThrowHas` lowering's helper call, paired or not; `ThrowHasNot` and `OnlyCheckRhs` checks
+   have no arm, are not counted, and so never appear under this record.)
+2. **`tools/census-check.py` gains `--slow RECORD=MIN..MAX`** (repeatable). It parses the
+   slow-call static lines into its "complete join" rule, sums the kind-97 counts of the
+   sites whose record is RECORD, and fails when no site has that record, when the sum is
+   below MIN or when it is above MAX. `scripts/tests/test_census_check.py` gains the cases
+   that prove it can fail, as it has for the existing rules: a census with no such record,
+   with the sum one below MIN, one above MAX, with a slow-call count that names no static
+   line, and with the same site counted twice.
+3. **The runner gains one directive**, `// |night-test| census=<arguments>`: in the AOT
+   lane the file is run once more under `NIGHT_OPTIONS="--mir-exit-census --block-census"`
+   and the output is given to `tools/census-check.py` with those arguments; a non-zero
+   status fails the file. The checker stays the only owner of the rules. A fixture states
+   three numbers: how often the op's blocks ran (`--op js.rt.initelem --count N`, the
+   existing rule 3, which is the positive evidence that the site executed), and the least
+   and most slow calls. `scripts/tests/test_run_night_tests.py` gains a file whose bound is
+   violated and must fail.
+
+**This is the red test.** Task 2 of PR 2 commits the fixtures with their directives;
+before the arm exists the hidden define makes no slow-call record at all, so every one of
+them fails with "no site has record `js.rt.initelem:hidden`". For PR 3 the same with
+`js.rt.checkprivatefield:throwhas`.
 
 **A rule for every fixture here: warm, then assert.** The arm replaces the helper only
 after a row fill, so a scenario run once tests the helper. Each fixture runs its scenario
-in a loop over fresh objects of one shape, asserts on a late iteration, and the census says
-how many slow calls were made.
+in a loop over fresh objects, asserts on a late iteration, and states its exact slow-call
+bounds: with no collection in the loop a site misses once per (shape, key) it sees, so MIN
+and MAX are equal and small; MIN at least 1 proves the cold miss was seen.
 
-**The signal that the arm ran (PR 2), and its red state.** The miss path counts a slow call
-per site (`night: mir slowcall`, kind 97, under `--mir-exit-census`).
-`tools/census-check.py` gains an option that bounds the slow calls of a named op (tooling)
-and fails when the op has no slow-call record. Red at the test commit: no record exists for
-`js.rt.initelem`. Green: for Priv, PrivSum, W3priv, W3lead, P2, P5priv and Lpriv, slow calls
-of `js.rt.initelem` are at most a small constant (warm-up and GC refills), exits taken are
-zero with no `--allow-exit`, and `publish_layout` or `ctor.publish` counts equal the
-constructions, as in the 1b census. For PR 3 the same with `js.rt.checkprivatefield`.
+### 8.2 Night fixtures, one per rule (PR 2)
 
-**Night fixtures, one per rule (PR 2).**
+"Mutant" is the defect introduced to show the fixture can fail. Fixtures marked *not run*
+were designed in review and have not been executed; a fixture that turns out unable to
+kill its mutant is reported in the PR as a survivor with the reason, not dropped silently.
 
 | Rule | Fixture | Killed mutant |
 |---|---|---|
-| Helper path and arm leave the same word | one loop; `nightClassWord(this)` after each define on the first iteration (helper) and a late one (arm): equal, for case 1 (a privates-only class, word 0) and case 2 (`[P, a]`, `[a, P, b]`, private-last) | case 2 sets no bit, the wrong bit, or keeps RANGES (the last needs a keyed word with RANGES: a class with a range-claimed field; if none can be built, a survivor to record) |
-| Key compare | a class evaluated twice through one site, instances alternating; `static has(o) { return #x in o }` of each evaluation is true for its own instances only | key compare dropped: the second evaluation's objects get the first's shape |
-| Shape compare | second define of the same private on a warm site (`class S extends B { #s = 0 }` over a returned object, twice): `TypeError`, word as after the first | shape compare dropped |
-| Case 1's mask | the 1b rows "private past the own row of a stamped word" (must end advance-ineligible) and "foreign private on a stamped `[P, a]`" (CLOSED cleared), **warmed** | SLOTS or CLOSED dropped from the mask |
-| Case 2 needs the word's key | the 1b misprediction rows (G under C's key; G under T's key), warmed: words as in 1b | key test dropped or compared with the wrong K |
-| Case 2 needs the slot | none found from JavaScript (no route was found to a receiver with K's key, SLOTS and another span at the site); a lowering-level test if one is practical, else a recorded survivor with this reason, as 1b recorded its D2 | slot compare dropped |
-| Fixed-slot only | a class with more private fields than fixed slots: fields readable, later ones take the helper (census) | populate admits a dynamic slot |
-| Vouched only | a non-extensible receiver and non-plain receivers (array, function, proxy from a return override), warmed: behaviour as the interpreter, no row hit | populate without the vouch test |
-| GC | `gc()`, `minorgc()` and a sliced collection (`startgc`/`gcslice`) between and during warm loops; a class and its symbol dropped and collected, then the site reused by a new evaluation | row not purged; stale key |
-| Value barrier | nursery object values stored by the arm into a tenured receiver, then `minorgc()`, then read back | post barrier dropped |
+| Helper path and arm leave the same word | one loop; `nightClassWord(this)` after each define on the first iteration (helper) and a late one (arm): equal, for case 1 (a privates-only class, word 0) and case 2 (`[P, a]`, `[a, P, b]`, private-last). Probing between defines needs a non-simple initializer, which may lose the hint: the file asserts the hint (`mir-has`) and the arm (`census=`) together | case 2 sets no bit, the wrong bit, or keeps RANGES (the last needs a keyed word with RANGES: a class with a range-claimed field; if none can be built, a survivor to record) |
+| Shape compare | **one site, one key, two receiver shapes**: `class S extends B { #s = 0 }` over a returned `{}` and a returned `{a: 1}`, alternating, warmed; assert `o.a`, `Object.keys(o)` and the private on both. (Revision 1 used a second define of the same private: that throws in the check before the define runs and cannot see the define's compare.) | shape compare dropped: the `{a: 1}` receiver gets the other shape and loses `a` |
+| Key compare | **one lowered site, two keys, one receiver shape**: a function returning `class extends B { #x = 0; static has(o) { return #x in o } }` called twice (A, B); `new A(o1)`, `new B(o2)` over fresh `{}`; assert `B.has(o2) && !A.has(o2)`. The `census=` directive proves one site ran all of them | key compare dropped: `o2` gets the shape that holds A's key |
+| Case 1's mask: SLOTS | the 1b row "private past the own row of a stamped word" (must end advance-ineligible), **warmed** | SLOTS dropped from the mask |
+| Case 1's mask: RANGES | a word with RANGES and without SLOTS at a warmed site: RANGES cleared, as on the helper path (*not run*; if no such word is reachable, a survivor) | RANGES dropped from the mask |
+| Case 1's mask: CLOSED | none: **recorded as a redundant mutant.** CLOSED is set only with SLOTS (5.4), so a mask without CLOSED still misses on SLOTS; the 1b row "foreign private on a stamped `[P, a]`" stays as a behaviour test | (equivalent) |
+| Case 2 needs the word's key | a **hinted** site reached with a receiver that is under construction for another row: the callee's dump shows its `(K, i)` (`mir-has`) and `nightClassWord` shows the receiver carries another early key; words as on the helper path (*not run*; the 1b misprediction class G has no row and so no hint, and cannot test this) | key test dropped or compared with the wrong K |
+| Case 2 needs the slot | candidate route, *not run*: row `[a, P, b]` with `class C { a = (this.b = 7, 1); #x = 0; ... }`: the placement hook puts `b` at slot 2 and `a` at slot 0, the private is appended at span 3 while the hint says `i = 1`. Try it, and check the site keeps its hint with a non-simple initializer before it; if it does not work, a lowering-level test, else a recorded survivor | slot compare dropped: bit 1 set over a hole |
+| The hint's layout fact | the Rust negative tests of 5.2 | validation dropped |
+| Fixed-slot only | a class with more private fields than fixed slots: fields readable, later ones take the helper (their slow calls equal their executions) | populate admits a dynamic slot |
+| Vouched only | a non-extensible receiver and non-plain receivers (array, function, proxy from a return override), warmed: behaviour as the interpreter. **Probably an equivalent mutant** (a non-extensible define throws; arrays fail the `addProperty` test; proxies are not native; a remaining hookless native replays exactly the engine's add): kept as a behaviour test, the mutant recorded as a survivor if it survives. The populate is called only for a vouched define, which is what 6.3 relies on | populate without the vouch test |
+| A purge empties the row | a retained class and an unchanged shape: warm, `gc()`, construct, repeated k times; slow calls are exactly `1 + k` (a refill is compulsory after every purge), and `minorgc()` adds none | row not purged; or the bound is not checked (MIN too low) |
+| No fill while a collection is in progress | warm; `startgc` with a budget that leaves the collection unfinished; n constructions; finish the collection with `gcslice`; m constructions. Slow calls exactly `1 + n + 1` | fill allowed during a collection (the sum drops to 3) |
+| A collection inside the fill | a collection must run between the helper's read of the old shape and the populate. Preferred route, *not run*: lower the heap limit with the shell's `gcparam` so that the first-time transition's shape allocation collects; then the next construction must miss again (slow calls 2, not 1). If the shell has no deterministic route, the alternative is a one-shot "collect after the next define" switch compiled only into the test shell, which puts a test hook into the helper and therefore **needs the user's agreement** (org rule: test fixtures stay out of production paths); failing both, a recorded survivor, the rule covered by review only | generation test dropped |
+| A dropped class | a class and its symbol dropped and collected, then the site reused by a new evaluation: correct results. A behaviour test only: it cannot show a stale key unless an address is reused, and the two rows above are what test the purge | (none claimed) |
+| Value barrier | the receiver is **tenured**: a return override over an object made old by `minorgc()`; the stored value is a fresh nursery object whose **only** reference is the private slot; `minorgc()`; read the value's contents back through the private. The `census=` bound proves the store was a row hit | post barrier dropped |
 | Hint text | `mir-has` on the hinted op for one class, one constructor per file (the runner's limits, parent `:770-775`) | hint not emitted |
 
-Existing private fixtures (`tests/jit-test/night/private-*.js`, 18 files) must pass
-unchanged; those that assert words get a warmed loop where they have none.
+Existing private fixtures (`tests/jit-test/night/private-*.js`, 18 files) keep every
+assertion they have; none is weakened or removed. Those that assert words are **extended**
+with a warmed loop, so that the same assertion is also made on an object the arm built; a
+file changed this way is listed in the PR.
 
-**PR 3 fixtures.** Double initialization on a warm site throws at the check
-(`private-semantics.js`'s cases, warmed); a class evaluated twice (the check must miss on
-the other evaluation's key and still answer correctly); `#x in o` unchanged; the hook
-fixture of 6.2; a non-simple initializer (`#x = f()`), which is unpaired: correct, and the
-census shows its check as a slow call. Mutants: shape compare dropped (a second
-initialization does not throw), key compare dropped (same, through the twice-evaluated
-class), hook rule dropped (the hook fixture).
+### 8.3 PR 3 fixtures
 
-**No-change gates.** PR 2 changes no scanner fact: `tools/diff-facts.py --fail-on-diff` over
-the 1b manifest shows no difference, pref on and off; MIR dumps differ only by the hint
-field on private-define sites, and every difference is listed in the PR. PR 3 changes
-neither facts nor MIR text: both diffs are empty.
+- **Key compare, with the other key present** (*not run*): A and B from one class-returning
+  function, both with `#x` over a return override. `new A(o1); new A(o2)`; then
+  `new B(o1)`, which caches (the shape holding A's key, B's key) on the site; then
+  `new A(o2)` must throw `TypeError`. Mutant, key compare dropped: the check hits B's row,
+  answers "absent", and the define redefines A's field without an error.
+- **Shape compare / double initialization**: `private-semantics.js`'s cases, warmed: the
+  second initialization throws `TypeError` and the object's fields and class word are as
+  after the first. To show the error comes from the check and not from something later,
+  a variant with an unpaired initializer that has a visible side effect (`#x = f()`)
+  asserts that `f` did not run on the throwing construction.
+- **`#x in o`** unchanged.
+- **The hook**: on a warm site, install the refusing hook *after* a demonstrated hit
+  (`census=` bound) and construct: the hook's own error is thrown, before any initializer
+  side effect; restore the default: hits resume; install null: results as the interpreter,
+  every check a slow call. Mutant, hook rule dropped: the refusing hook is skipped.
+- **An unpaired check** (`#x = f()`): correct, and its `ThrowHas` slow calls equal its
+  executions, which shows the unpaired path is counted.
+- Mutants: shape compare dropped; key compare dropped; hook rule dropped; pairing returns
+  another define's row (must still be correct: only the slow-call bound changes).
 
-**Engine suites.** jit-tests in both lanes. Scoped jstests in both lanes with counts:
+### 8.4 The census of the timed programs (PR evidence, run by hand)
+
+The timed programs are not in the repository; their census is run with the exact commands
+recorded in the PR, as in 1b. Revision 1 required "one publish per construction" for every
+program, which the prototype's own logs contradict. Per program, with N = 14,100,000
+constructions in the current harness (counts read from `census-l1-*.log` and, for W3lead
+and P5priv, from the 1b run `1b-step0/r4/census4/`; the PR re-reads them at its head):
+
+| Program | Stamp blocks that must each run N times | Hidden-define executions | `ThrowHas` executions |
+|---|---|---|---|
+| Priv | one `publish_layout` | 2N (+7 harness `js.rt.initelem`, not hidden) | 2N |
+| PrivSum | one `publish_layout` | 2N | 2N (its other 2N `js.rt.checkprivatefield` are `ThrowHasNot` reads, a different record) |
+| W3priv | one `ctor.publish` | 2N | 2N |
+| W3lead | one `publish_layout` | to be read at the head | to be read at the head |
+| Lpriv | **two** `ctor.publish` blocks, N each | N | N |
+| P2 | **none**: the class has no row | 2N | 2N |
+| P5priv | **none**: no row | to be read at the head | to be read at the head |
+
+For every program: exits taken are zero with no `--allow-exit` (a private shape that exits
+where the base does not is a failure whatever the timing says, the 1b rule); the stamp
+blocks read as in the table; and `--slow js.rt.initelem:hidden=1..B` holds, and after PR 3
+`--slow js.rt.checkprivatefield:throwhas=1..B`, with **B = 1% of that program's
+executions of the op** (for Priv, 282,000). MIN 1 requires the cold miss to be observed.
+B is the stop condition of 5.7 expressed as a count: it allows for refills after
+collections and for defines made while a collection is in progress, neither of which is
+known yet. The PR reports the actual counts; a count near B is reported to the user even
+though it passes.
+
+### 8.5 No-change gates
+
+PR 2 changes no scanner fact: `tools/diff-facts.py --fail-on-diff` over the 1b manifest
+shows no difference, pref on and off; MIR dumps differ only by the hint field on
+private-define sites, and every difference is listed in the PR. PR 3 changes neither facts
+nor MIR text: both diffs are empty.
+
+### 8.6 Engine suites and the snapshot flow
+
+jit-tests in both lanes. Scoped jstests in both lanes with counts:
 `non262/PrivateName`, `test262/language/statements/class/elements`,
 `test262/language/expressions/class/elements` (the parent's scope, `:767-768`, plus the
-class-expression twin). Rust: fmt, check, test, clippy. Because a helper signature changes,
-the shipping snapshot flow is run once per PR on a program with private fields and compared
-with the interpreter (`AGENTS.md`, "Verification").
+class-expression twin). Rust: fmt, check, test, clippy. Because a helper signature changes
+and a sibling's is split from it, the shipping snapshot flow is run once per PR, with an
+image and a tool from the same build, on a program that has private fields, an array
+literal (`InitElemArray`, `InitElemInc`), a computed key and a computed-key getter and
+setter, and compared with the interpreter (`AGENTS.md`, "Verification").
 
-**Timing (a measurement, reported apart from correctness).** The harness of Appendix A
-(`timeS.sh`, `analyzeS.py`; 1b's method), base and head built from clean trees, same host,
-at least 6 passes, the matrix run alone. Reported: the 15 programs, Priv/Pub and
-PrivSum/PubSum with ranges, and the census of every timed private shape. **Gate after PR 3:
-the median of per-pass Priv/Pub is at most 1.25.** PR 2 reports its ratio against the
-prototype's 1.37 (open question 2). A private shape that exits where the base does not is a
-failure whatever the timing says (the 1b rule).
+### 8.7 Timing (a measurement, reported apart from correctness)
+
+The harness of Appendix A (`timeS.sh`, `analyzeS.py`; 1b's method), base and head built
+from clean trees, same host, at least 6 passes, the matrix run alone.
+
+**The ratio.** For each pass p, `r_p = best_p(Priv) / best_p(Pub)`, where `best_p` is that
+pass's best-of-7 time; the reported ratio is the **median of `r_p` over the passes**, with
+its range. `analyzeS.py` prints medians and paired differences today and does not compute
+this; it is extended to print the per-pass ratios, their median and a verdict line, and to
+exit non-zero when the median is above the threshold it is given.
+
+- After PR 2: threshold **1.50** (the user's stop, section 12). Above it the work stops and
+  returns to the user. The prototype's 1.37 is the expectation, not a gate.
+- After PR 3: threshold **1.25**, the parent's gate, a target until this run exists.
+
+Reported with it: the 15 programs, PrivSum/PubSum, and the census of 8.4.
 
 ## 9. Options, sizes, proportion
 
 | Option | Production lines | Priv/Pub | With the check also removed (stub) |
 |---|---|---|---|
 | B: replay table inside the helper, runtime only | 70 to 90 (guessed from the 80-line scratch version) | 2.08 (measured) | 1.64 (measured: `c1def`, 284.0 / 173.1) |
-| **B2: inline arm on the existing op (chosen)** | 180 to 240 (guessed) | 1.37 (measured) | 1.05 (measured) |
+| **B2: inline arm on the existing op (chosen)** | 235 to 310 (guessed) | 1.37 (measured on the prototype, which lacks the hint, the word rule and the collector rule) | 1.05 (measured, same prototype with a stub) |
 | A: the outline's `init_private(i)` opcode | 500 to 650 (the parent's estimate, not re-derived) | as B2 within noise (not built) | as B2 |
 
 **Smallest viable fix and why it is not chosen.** B is the smallest sound change. It fails
 the contract's target: 2.08x, and 1.64x even with the presence check gone, against 1.25x.
-It leaves the helper call, 48 to 60 ns per field (measured). B2 is about 2.7x B's size,
-inside org.md's 3x, and the reason is that number.
+It leaves the helper call, 48 to 60 ns per field (measured). B2 is now about 3.4x B's size
+(it was about 2.7x in revision 1), **over org.md's 3x**; the stated reason is that number:
+B cannot reach the target at any size, because what it leaves is the call itself.
 
 **Why not A.** A must prove everything B2 does and also a resume rule (`fail` resumes
 baseline at the `InitHiddenElem` pc with `[obj, key, val]`), the alias region it writes, and
@@ -541,57 +1004,87 @@ plumbing through ops, printer, parser, verifier, effects, inliner, rooting and l
 What it adds is a typed object across the define, which removes the `guard.ctor` after the
 defines. That guard, together with everything else that is not the two calls, is under 5 ns
 per construction (measured: with the define inline and the check stubbed, Priv is within
-6 ns of Pub). About 2.7x B2 for no measured gain.
+6 ns of Pub). About 2x B2 for no measured gain.
 
 **Also considered.** The element-add table (`elem_add_arm`,
 `compiler/src/wasm/mir/lower/elements.rs:108`) replays keyed adds inline, but its replay
 does not set the constructing bit, so `guard.ctor` would fail on every construction, and
 the table is shared with string-keyed adds. A cheaper check body (`pure`): no measurable
-gain. Carrying the word test in the row instead of a hint on the op (the helper would
-record the word pattern it saw D6 accept): about 30 lines fewer and no MIR text change, but
-it rests on the add check being a function of the word, which S3 avoids; open question 3.
+gain. Carrying the word test in the row instead of a hint on the op: declined by the user
+at Gate 1; section 7 reports what review round 1 adds to that question.
+
+**Growth since the approved revision, stated plainly.**
+
+| | Approved (revision 1) | Now | Factor |
+|---|---|---|---|
+| PR 2 production lines (guessed) | 180 to 240 | 235 to 310 | about 1.3x |
+| PR 2 tasks | 6 | **8** | over the "about 7" rule |
+| PR 3 production lines (guessed) | 60 to 95 | 65 to 100 | about 1.1x |
+| PR 3 tasks | 4 | 4 | |
+| Both PRs, production | 240 to 335 | 300 to 410 | about 1.25x |
+| Test tooling (checker rule, runner directive, record suffix, their tests) | 0 | about 110 lines, outside the production count | new |
+| Night files | about 14 | about 19 | |
+
+The line growth is inside the 2x signal. **The task count is not inside the rule: PR 2 has
+eight independently verifiable tasks.** This needs the user's decision before planning
+(T1). The proposal: task 1 below (test tooling only; no compiled code changes except the
+text of a census record) becomes a small PR of its own, merged first, which leaves PR 2
+with seven tasks and gives PR 3 the same tooling. The alternative is to accept eight.
 
 **Tasks.**
 
-PR 2, six tasks:
+PR 2, eight tasks:
 
-1. Red: the census option and the fixtures of section 8 that can be red (slow-call bound,
-   hint text).
-2. The hint: the prediction function, the op's field, printer and parser, round-trip test.
-3. Runtime: row constants, `cacheIdx`, `NightPopulatePrivateDefine`, the symbol
-   `static_assert`; baseline passes none. Verified by "no behaviour change" (all night
-   tests, both lanes) and by task 4.
-4. The arm: steps 1 to 6 and the two word cases; task 1 goes green.
-5. Semantic fixtures and mutants (section 8's table), existing fixtures warmed.
-6. Verification and measurement.
+1. **Census tooling** (8.1): the record suffix, `--slow`, the `census=` directive, with the
+   checker's and the runner's failing cases. Verified by those tests.
+2. **Red**: the fixtures of 8.2 with their directives, failing with "no site has record
+   `js.rt.initelem:hidden`"; the Rust tests of 5.1 and 5.2 failing.
+3. **Signature**: `cacheIdx` on the helper, the split of the shared signature, every caller
+   of the table in 5.5; baseline passes none. Verified by "no behaviour change" (all night
+   tests in both lanes; the snapshot flow of 8.6 with an array literal and an accessor).
+4. **The row allocator and the arm with case 1**, the populate not yet called. Verified on
+   its own: every hidden define has a record, its slow calls equal its executions (an empty
+   row never hits), the allocator's Rust test passes, results unchanged.
+5. **The populate with the collector rule**. Verified on its own: the case-1 fixtures go
+   green (slow calls drop to their bounds), and the purge and collection fixtures pass and
+   their mutants fail.
+6. **The hint**: the prediction function, the op's field, printer and parser, the
+   lowering's validation, case 2. Verified by the round-trip and negative tests and the
+   case-2 fixtures going green.
+7. **Mutants and existing fixtures**: every mutant of 8.2 shown red for its reason or
+   recorded as a survivor; existing word fixtures extended.
+8. **Verification and measurement**: the gates of 8.5 and 8.6, the census of 8.4, the
+   timing of 8.7 and the stop conditions.
 
-PR 3, four tasks, after the user's hook decision:
+PR 3, four tasks:
 
-1. Red: slow-call bound for `js.rt.checkprivatefield`; the hook fixture and its test-only
-   shell function.
-2. The hook rule (H3: offsets, asserts, the load; or H1: asserts and the rule's text).
-3. Pairing and the check arm.
-4. Mutants, verification, measurement against the 1.25 gate.
+1. **Red**: the fixtures of 8.3 with `--slow js.rt.checkprivatefield:throwhas` bounds, and
+   the test-only shell functions for the hook.
+2. **The hook rule**: the two state words, their constants and asserts, the extern
+   declaration. Verified on its own by the context-state asserts and by a C++-level check
+   that the published address reads the default after install.
+3. **Pairing and the check arm**; task 1 goes green.
+4. **Mutants, verification, measurement** against the 1.25 target.
 
 | PR | Production lines (guessed) | Tasks | Tests |
 |---|---|---|---|
-| 2 | 180 to 240: lowering 60 to 80; op field, print, parse 30 to 40; builder 15 to 20; runtime populate, constants, `cacheIdx` 65 to 85; signature and baseline call sites about 10 | 6 | about 10 night files, 1 Rust round trip, tooling |
-| 3 | 60 to 95: check arm 25 to 35; pairing 15 to 25; hook rule 20 to 30 (H1: about 10) + 5 | 4 | about 4 night files, the shell test function |
-| Both | **240 to 335**, against the parent's 700 to 910 for its two outlines | 10 | |
+| 2 | 235 to 310: lowering arm 60 to 80; row allocator 10 to 15; op field, print, parse 30 to 40; hint validation 10 to 15; builder 20 to 25; runtime populate, collector rule, constants, `cacheIdx` 80 to 105; signature split and call sites 15 to 20; census record text 5 to 10 | 8 (7 if the tooling moves out) | about 14 night files, 3 Rust tests, the tooling and its tests |
+| 3 | 65 to 100: check arm 25 to 35; pairing 15 to 25; hook rule 20 to 30; counting unpaired checks about 5 | 4 | about 5 night files, the shell test functions |
+| Both | **300 to 410**, against the parent's 700 to 910 for its two outlines | 12 | |
 
 The scratch prototype is 46 lowering + 40 helper + 27 populate lines without the hint, the
-word rule or the argument.
+word rule, the collector rule, the allocator or the argument.
 
 ## 10. Out of scope, follow-ups
 
 - **Private reads (follow-up, own design).** A read is two helper calls
   (`js.rt.checkprivatefield 1, 5`, then a keyed get): 43.7 ns against 1.3 for `this.x`
   (measured), of which 18 is the check, 14 the engine's by-value lookup over a cached slot
-  and 12 the remaining call. After PR 2, PrivSum/PubSum is 2.02x and the two reads are about
-  130 of the 180 ns left; PR 3 takes it to 1.71x (measured with the stub); read-side work
-  would go towards 1.3x (guessed). A helper-side cache with no check reaches 12.6 ns
-  (measured); an inline arm was not prototyped. The same (shape, symbol) row applies, and a
-  hit also proves presence, which removes the `ThrowHasNot` check.
+  and 12 the remaining call. With the prototype of PR 2, PrivSum/PubSum is 2.02x and the two
+  reads are about 130 of the 180 ns left; the check stub takes it to 1.71x (measured);
+  read-side work would go towards 1.3x (guessed). A helper-side cache with no check reaches
+  12.6 ns (measured); an inline arm was not prototyped. The same (shape, symbol) row
+  applies, and a hit also proves presence, which removes the `ThrowHasNot` check.
 - **Private writes.** 87.6 ns against 0.8 (measured), and a private write drops TYPES
   (parent spec section 10).
 - **Rows for privates-only classes** (1b open choice 3, plan `:2651-2656`). Unchanged here:
@@ -600,75 +1093,104 @@ word rule or the argument.
   private (1b follow-up 4); `static` privates, private methods and accessors; derived-class
   initialization as such (an initializer function's hidden defines get the arm with case 1
   only).
-- **Unexplained in the generic define** (section 11): worth an issue, since baseline and
-  every miss still pay it.
+- **Issues to be filed** (by the coordinating session; one line each):
+  1. Named add-transition rows can be filled with a pre-collection shape address and are
+     replayed during incremental marking without a barrier; the engine can also skip the
+     slice callback that purges every cache (5.7).
+  2. The snapshot tool should compare each resolved helper's function type with the
+     signature the compiler calls it with (5.5).
+- **Unexplained costs inside the generic define** (section 11): not filed, by the user's
+  decision (section 12, item 5).
 
 ## 11. Risks and what is not verified
 
 Risks.
 
-- **The word rule is not the prototype's.** Section 5.4's rule was not built; its speed is
-  guessed equal to the measured whole-word compare.
-- **A hand-written twin of D6.** Case 2 restates one branch of `NightAddPropCheck`. If that
-  function changes, the arm must change with it. Mitigation: the helper-versus-arm word
-  fixtures, and a comment at both sites naming the other.
-- **Pairing by MIR shape** (6.1) can be broken by a later pass. It then costs speed, and the
-  census gate shows it.
-- **H3's offsets** (6.2).
+- **The design differs from the measured prototype** in four places: the word rule (5.4)
+  instead of a cached whole word; the hint; the collector rule, which sends defines made
+  during a collection to the helper; and, in PR 3, a real arm with a hook test where the
+  measurement had a stub. Every speed number for the design is a projection.
+- **The class-word rule is tied to its two C++ owners by tests, not by construction**
+  (section 7).
+- **The collector proof rests on the engine's callback order** and on four conditions
+  listed in 5.7. It was read in the 161.0 source, not run, and must be re-read at an engine
+  bump.
+- **Pairing by MIR shape** (6.1) can be broken by a later pass. It then costs speed, and
+  the slow-call bound shows it.
+- **The default hook is reached by an undeclared symbol** (6.2): a link error if the engine
+  changes it.
 - **Thrash** on twice-evaluated classes and megamorphic sites (5.9): bounded, not measured.
 
 Not verified.
 
-- **Pre-barrier on the inline shape store.** The arm overwrites the shape word without a
-  pre-write barrier, as `init_field` and `init_prop_inline` do. An argument was sketched and
-  not checked against the engine: the row's shapes were obtained by the engine in the
-  current GC cycle through its own barriered transition, so they are marked for that cycle,
-  and the old shape of the object being overwritten equals `row.old`. Whether the engine's
-  incremental marking can observe the unbarriered store in any other way was not settled;
-  the engine's own inline caches do barrier the shape store. If it is a defect it exists
-  today in the two named arms.
-- **Shape-tree determinism for private keys.** That (old shape, private-name key, hidden
-  flags) maps to one new shape, independent of the object's word, is read from the hook's
-  contract (`engine:include/js/ExternalCompilerHooks.h:104-113`) and from `NightShapeForAdd`
-  declining hidden flags, not from the engine's source. The named rows rest on the same
-  property; the prototype ran 28M replays per program with 0 exits.
+- **How often the collector is in progress** on the timed programs, and so what the
+  collector rule costs. Measured in PR 2 with a stop condition (5.7).
+- **`ff:` sources against the release.** The `.cpp` files cited are from the checkout the
+  release is built from, at least one patch behind `-5`; they were not compared with the
+  release's binary.
+- **A deterministic collection inside the fill** from JavaScript in this shell (8.2): the
+  route through `gcparam` was not tried, and the shell's set of test functions was not
+  listed for this revision.
+- **Fixtures marked *not run*** in section 8: designed in review, not executed. In
+  particular the hinted foreign callee for case 2's key and the route for case 2's slot may
+  not exist; each then becomes a recorded survivor.
+- **A word with RANGES and without SLOTS**: whether one is reachable at a private-define
+  site was not established.
+- **The site region reads as zero** when the snapshot tool claims it (5.6): not traced;
+  every existing row relies on it.
 - **The first private field of an object costs about 100 ns more** than later ones on head
   (Kpriv1 - K0 = 275; (Kpriv4 - Kpriv2) / 2 = 171). Inside the generic define; cause not
-  found. Gone with the arm (36 and 37).
+  found. Gone with the prototype's arm (36 and 37).
 - **Objects with a class word pay about 50 ns more per generic define** than word-0 objects
   (P2). The add hook is 12 to 20 of it; the rest was not found. Gone with the arm.
-- **No profile.** No `perf` on the host and no engine source in the repository: every
-  number is a difference between builds, and the inside of `JS_DefinePropertyById` (100 to
-  125 ns) is not split.
+- **No profile.** No `perf` on the host: every number is a difference between builds, and
+  the inside of `JS_DefinePropertyById` (100 to 125 ns) is not split.
 - **Timing conditions.** Three pinned streams at once on a shared host, 3 or 4 passes;
   differences under about 20 ns per construction on private programs are noise.
 - **Prototype coverage.** The prototypes passed the 167 night tests in the AOT lane only;
-  the interpreter lane, jit-tests and jstests were not run on them. The check arm and the
-  pairing rule were not prototyped at all: PR 3's 1.05x is a stub's bound.
-- **Non-plain receivers** miss by the populate's plain-object test: read, not run.
+  the interpreter lane, jit-tests and jstests were not run on them. The check arm, the
+  pairing rule and the hook rule were not prototyped at all: PR 3's 1.05x is a stub's
+  bound.
+- **Non-plain receivers** miss by the vouch's plain-object test: read, not run.
 - **Baseline-heavy programs**: what they pay is not measured.
 - **Snapshots with warm rows**: no flow that takes one was found; not exhaustively traced.
 - **Line counts** are guesses anchored on the scratch diff.
-- **Lpriv and P5priv are faster than their public twins with the arm** (0.94 to 0.97x):
-  not investigated.
+- **Lpriv and P5priv are faster than their public twins with the prototype's arm** (0.94 to
+  0.97x): not investigated.
 - **`docs/agents/org.md`** in this repository is still the stale copy (#101); this document
   followed yurtos-rules.
 
-## 12. Questions decided by the user (2026-12-15, Gate 1 at `09cbfcb`)
+## 12. The user's decisions
 
-The user approved this spec at `09cbfcb` with the proposed answers:
+**Gate 1 (2026-12-15, at `09cbfcb`).** The user approved revision 1 with the proposed
+answers:
 
-1. **The host hook rule (6.2): H3.** The check arm loads the engine's own
-   `canAddPrivateElement` word and takes the helper when it is set. The two offsets must be
-   pinned by `static_assert` against the engine headers; if they cannot be, the choice
-   (H1 or H2) goes back to the user before PR 3 starts.
+1. **The host hook rule: H3** (helper when the engine's hook word is nonzero; offsets
+   pinned by `static_assert`; if they cannot be, the choice goes back to the user).
+   **Reopened by review round 1 and decided again, below.** The record of what was approved
+   and why it failed is in 6.2.
 2. **PR 2 on its own** is held to its correctness gates and its census, with Priv/Pub
    reported; if the head measures above 1.50 the work stops and comes back to the user.
    The 1.25 gate applies after PR 3.
-3. **The hint goes on the op (S4)**, not the word test in the row.
+3. **The hint goes on the op (S4)**, not the word test in the row. (Section 7 reports an
+   ownership argument for the other form that review round 1 raised; the decision stands
+   unless the user changes it.)
 4. **Baseline gets neither arm nor fill (S5).** Not measured on baseline-heavy programs.
 5. **The two unexplained costs of the generic define are not filed as an issue**: both
    vanish with the arm; the text stays in section 11.
+
+**After review round 1 (2026-12-15, relayed by the coordinating session).**
+
+6. **The host hook rule is "fast path on the default hook"** (6.2): the runtime records the
+   engine's default hook; the fast path runs only while the live hook word still equals it;
+   any other value goes to the helper, which runs the hook. No baked engine offsets. This
+   revision adds one detail to the rule as relayed: the default is taken by name, not by
+   reading the word at install, for the reason given in 6.2.
+
+**Waiting for the user.**
+
+7. **T1: PR 2 has eight tasks.** Move the census tooling into its own PR first (proposed),
+   or accept eight (section 9).
 
 ## Appendix A. Measurements (2026-12-15)
 
@@ -763,8 +1285,9 @@ Matrix c (`timingS-c.log`, 270 cells); ratios are medians of per-pass ratios:
 | `l1` (option B2) | 224.8 | 162.8 | **1.37** (1.34 to 1.49) | 2.02 | 1.49 | 1.26 |
 | `l1c1` (B2, no check call) | 170.8 | 162.5 | **1.05** (1.04 to 1.10) | 1.71 | 1.00 | 0.92 |
 
-- PR 2, per field: 168 to 200 ns of the 203 to 227 (`l1` is a working prototype, so this is
-  an expected value and not only a bound).
+- PR 2, per field: 168 to 200 ns of the 203 to 227 (`l1` is a working prototype of the arm,
+  without the hint, the word rule and the collector rule of this revision, so this is a
+  projection for PR 2 and not only a bound).
 - PR 3, per field: 27 to 37 ns more as an upper bound (`l1` - `l1c1`; the stub removes the
   check entirely).
 - Both: the public twin. Priv 166.5 against Pub 161 to 165 in matrix a; Kpriv4 172 against
@@ -803,6 +1326,43 @@ Matrix r (`timingS-r.log`, 234 cells, ran mostly alone), ns per loop iteration:
 `buildv.sh`, `buildc.sh`, `buildl.sh`; `aborted-timingS-m1.partial.log` (a first serial
 run, stopped for time, unused).
 
-Read for this revision and run on the clean build, not kept as evidence: the shell has
+Read for revision 1 and run on the clean build, not kept as evidence: the shell has
 `gc`, `minorgc`, `startgc` and `gcslice` and no `gczeal`; two evaluations of one class
 through one constructor site end with the same class word (`000b0001`).
+
+## Review log
+
+### Round 1, at `d5f30af`: Codex, Astra, Claude; all "changes required"
+
+Every finding was checked against the code before it was acted on. "Resolved" names the
+section that now holds the answer.
+
+| Finding | Disposition |
+|---|---|
+| Codex C1, Astra 1, Claude I1: the populate can publish an old-shape address read before a define that collects | **Resolved**, 5.5 and 5.7: generation sampled before the define, fill skipped if it moved; a fixture for a collection inside the fill (8.2), whose route is not yet verified. The same pattern on head is out of scope, issue to be filed (5.7, section 10). Detail differing from the reviews: of the three named fills, `:3479` and `:4676` publish a pre-call address directly; `:4646` (and `:3382`) inherit it through the generation-tagged tables |
+| Codex C2, Astra 2, Claude I2: unbarriered inline shape store and weak row lifetime left "not verified" | **Resolved**, 5.7: rule G1 (fill only while the collector is idle and the generation is unchanged) with a proof from the engine source and its invalidation conditions. Claude's prepare-phase window was confirmed (`ff:gc/GC.cpp:4481-4499`). The barrier test in the arm (Codex's and Claude's suggestion) was evaluated and rejected: it costs on every hit and does not cover the sweep phase. Astra's variant is what was adopted, with the engine's own predicate instead of a flag kept by the callback |
+| Codex I1, Claude I5, Astra 8: the approved hook rule never takes the fast path (the engine installs a default hook); `offsetOfRuntime()` is not `constexpr` | **Resolved**, 6.2 and section 12: confirmed in the source; the rule was returned to the user and decided again ("fast path on the default hook", no baked offsets; the hook word's address is published in the context state, as Claude preferred). The default is taken by name (verified `T` in the pinned library) |
+| Codex I2 (six fixtures), Astra 6, Claude I4, M1, M2, M3: mutants that their fixtures cannot kill | **Resolved**, 8.2 and 8.3: shape compare by two receiver shapes at one site; key compare at one lowered site; PR 3 key compare with the other key present; CLOSED mask recorded as redundant; case 2's key by a hinted foreign callee; purge by a compulsory refill; value barrier with a tenured receiver and a nursery-only reference; "vouched only" recorded as probably equivalent; case 2's slot gets Claude's candidate route before a survivor is recorded. Several of these are marked *not run* |
+| Claude I3: nothing committed asserts the arm ran | **Resolved**, 8.1: the `census=` runner directive, the `--slow` rule and the record suffix; it is the red test of both PRs |
+| Codex I3, Astra 7, Claude I6: the census gate has wrong expectations and no defined bound | **Resolved**, 8.1 and 8.4: per-program stamp expectations (P2 and P5priv have no row; Lpriv has two `ctor.publish` blocks; verified in the logs), `ThrowHas` counted under its own record, unpaired checks counted, a numeric bound with a minimum of 1, and the checker's failing cases |
+| Codex I4, Astra 5, Claude "also noted": the signature change misses two baseline callers and silently changes `init_elem_getset`'s shared signature | **Resolved**, 5.5: all callers enumerated, the signature split |
+| Codex I4, last part: a pre-made image with the old helper type passes the registration version | **Rebutted in part, deferred in part**, 5.5. True that helpers are resolved by name with no type check (`compiler/src/wasm/mod.rs:54-62`, `:841`). But the result is a call with seven operands to a six-parameter function, which fails WebAssembly validation at load: not a silent ABI change, and no different from any earlier helper change. A general type check is its own change: issue to be filed |
+| Codex I5, Astra 3 (first half), Claude M5: the hint's layout fact is trusted, and the receiver's two forms | **Resolved**, 5.2: the lowering validates `(K, i)` against the module layout as a hard precondition, for parsed MIR too, with negative tests; the prediction function accepts both receiver forms |
+| Codex I5, Astra 3 (second half), Claude M4: case 2 duplicates D6; two owners, and the store mask is a third party | **Resolved as a stated limit, with an alternative deferred to the user**, section 7: both C++ owners are listed; a single owner is possible only with the in-row form the user declined at Gate 1, which is reported, not adopted; the tie under the decided design is the validation plus differential fixtures |
+| Codex I6, Astra 4: row identity and pairing need an allocation contract | **Resolved**, 5.1 and 6.1: one get-or-allocate function keyed by the lowered define instruction, order-independent, with its test |
+| Codex M1, Astra 4, Claude nit: a site costs a 128-byte stride; the nursery sweep is its own owner | **Resolved**, sections 4, 5.1, 7 |
+| Astra 4: document the reserved range and its zero initialization for snapshots | **Resolved in part**, 5.6: the citation is corrected; that the claimed range reads as zero was not traced and is listed in section 11 |
+| Codex M2, Astra 9: "the arm makes no call" is wrong (post-barrier leaf helper) | **Resolved**, 5.3 and 5.8 |
+| Codex M3: close the shape-determinism question from the engine source | **Resolved**, 5.8, with one new populate condition (the dictionary-conversion bound) that the reading produced |
+| Codex M4, Astra 9: measured results against projected gates; the ratio's calculation | **Resolved**, header, sections 1, 2, 8.7, 9, 11 |
+| Astra 9: PR 2's populate task is not independently observable | **Resolved**, section 9: the arm lands first with empty rows (slow calls equal executions), the populate second (slow calls drop) |
+| Codex nits, Astra 9, Claude M6: stale status text | **Resolved** throughout (header, summary, section 2, decision table, 6.2, 9, 12) |
+| Codex nit, section 8: "existing fixtures unchanged" against added warm loops | **Resolved**, 8.2: assertions kept, files extended and listed |
+| Codex nit, section 4: the inference from "nobody calls the setter" | **Resolved**, section 4 |
+| Codex nit, section 11: the stale policy copy | No change needed: already recorded (#101) |
+| Claude nit: no store before the last compare | **Resolved**, 5.3 |
+| Claude nit: a twice-evaluated class sets bit `i` by occupancy | **Resolved**, 5.8 |
+
+**Consequences for size**, reported to the user: PR 2 grew from 6 to 8 tasks and from
+180-240 to 235-310 production lines (guessed); B2 is now about 3.4x the smallest sound
+option, over the 3x rule, for the reason in section 9.
