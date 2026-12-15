@@ -26,10 +26,15 @@ pub fn row_is_prefix(a: &[NameId], b: &[NameId]) -> bool {
     a.len() <= b.len() && b[..a.len()] == *a
 }
 
-// Red-commit stub: wired up by the next commit.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn own_key_only(_: &crate::ids::Names, _: &[NameId]) -> bool {
-    false
+/// Whether a stamp of `row` is allowed only on a word that is constructing
+/// with the row's own early key (D9): the row has a private id. Only under
+/// its own key was every add that kept SLOTS checked against this row, so
+/// nothing else proves that its opaque slots hold private names. The
+/// compiler's side of `NightRowStampAllowed` (runtime/NightLayoutTable.h):
+/// such a row's first stamp has the exact arm only (`ctor.publish`), and
+/// no restamp to it is emitted (`restamp_args`), in either tier.
+pub fn own_key_only(names: &crate::ids::Names, row: &[NameId]) -> bool {
+    row.iter().any(|&n| names.is_private(n))
 }
 
 /// The construct-time allocation word for a resolved `new` site:
@@ -185,9 +190,11 @@ pub(crate) fn ctor_stamp_keep_bits(si: &StampCtorIn) -> u32 {
 /// The arguments after `this` of `night_runtime_ctor_restamp` for init
 /// delegate `si`: layout, field count, kept bits, then up to four prefix
 /// layout ids + 1 (0: none). `None` for a delegate with more prefixes
-/// (it is then not restamped, which costs typed accesses only).
+/// (it is then not restamped, which costs typed accesses only), and for
+/// an `own_key_only` target: a restamp is what a prefix-keyed, keyless or
+/// stamped word takes, and none of those may take that row (D9).
 pub(crate) fn restamp_args(si: &StampCtorIn) -> Option<[u32; 7]> {
-    if si.prefix_keys.len() > 4 {
+    if si.own_key_only || si.prefix_keys.len() > 4 {
         return None;
     }
     let mut a = [

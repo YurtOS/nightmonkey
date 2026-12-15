@@ -15,11 +15,17 @@ impl<'s, 'a> Run<'s, 'a> {
         {
             return;
         }
-        let op = Opcode::CtorStamp(
-            si.layout_id,
+        let (nfields, keep) = (
             u32::try_from(si.fields.len()).unwrap(),
             crate::wasm::mir::stamp::typed_keep_bits(self.s.ctx, si),
         );
+        // An own-key-only row (D9) takes the exact arm only: no keyless
+        // alternative.
+        let op = if si.own_key_only {
+            Opcode::CtorPublish(si.layout_id, nfields, keep)
+        } else {
+            Opcode::CtorStamp(si.layout_id, nfields, keep)
+        };
         let t = self.boxed(self.st[0]);
         self.inst(op, vec![t], None);
     }

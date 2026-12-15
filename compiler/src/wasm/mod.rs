@@ -1349,7 +1349,7 @@ pub fn layout_env(
                     prefix_keys,
                     ext_bound: ext_bound_of(LayoutKey::new(key.get())),
                     closable: facts.closed_layouts.contains(&key),
-                    own_key_only: false,
+                    own_key_only: mir::stamp::own_key_only(&facts.names, fields),
                 },
             )
         })
