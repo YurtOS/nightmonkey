@@ -6385,6 +6385,94 @@ b9:
         );
     }
 
+    /// The constant arguments `back` places from the end of every call of
+    /// `f` in a body, in the body's value order. An argument that is not a
+    /// constant is a test failure, not a skip.
+    fn call_consts(body: &waffle::FunctionBody, f: Func, back: &[usize]) -> Vec<Vec<u32>> {
+        let mut out = Vec::new();
+        for (_, def) in body.values.entries() {
+            let waffle::ValueDef::Operator(Operator::Call { function_index }, args, _) = def else {
+                continue;
+            };
+            if *function_index != f {
+                continue;
+            }
+            let args = &body.arg_pool[*args];
+            out.push(
+                back.iter()
+                    .map(|&k| i32_const(body, args[args.len() - 1 - k]).expect("a constant"))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    /// Spec 5.1: every hidden define (`js.rt.initelem` with
+    /// `INIT_ATTR_HIDDEN`) lowers with a site row of its own. Two defines on
+    /// different keys, a third with the first one's operands (what a copied
+    /// or inlined define is to the lowering: another instruction) and a
+    /// named add have four distinct site indices; an enumerable `InitElem`
+    /// has none. Each hidden define's arm has the first case of the
+    /// class-word rule, `w & (SLOTS | CLOSED | RANGES) == 0`.
+    #[test]
+    fn hidden_defines_lower_to_distinct_site_rows() {
+        use crate::wasm::mir::abi::{
+            CLASS_WORD_CLOSED, CLASS_WORD_RANGES, CLASS_WORD_SLOTS, INIT_ATTR_ENUMERATE,
+            INIT_ATTR_HIDDEN,
+        };
+        let (body, h) = lower_mir_text_atoms(
+            "func @s1 (formals=3, locals=0, depths={0:0}) {
+  root entry b0
+b0(v0: obj{Function(s1)}, v1: val, v2: val, v3: val, v4: val):
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b1, ok_dirty b1, err b9
+b1:
+  js.rt.initelem v1, v3, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b3, ok_dirty b3, err b9
+b3:
+  js.rt.initprop v1, v4 named, 0 -> ok_clean b4, ok_dirty b4, err b9
+b4:
+  js.rt.initelem v1, v2, v4 0 -> ok_clean b5, ok_dirty b5, err b9
+b5:
+  return v1
+b9:
+  v5 = const.val dead
+  exit.throw pc=0 this=v5 args=[v5, v5, v5] locals=[] rval=v5 stack=[]
+}
+",
+            &[],
+        );
+        // (attrs, cacheIdx) of every call of the two helpers.
+        let elems = call_consts(&body, h.init_elem, &[1, 0]);
+        let props = call_consts(&body, h.init_prop, &[1, 0]);
+        let hidden: Vec<u32> = elems
+            .iter()
+            .filter(|c| c[0] == INIT_ATTR_HIDDEN)
+            .map(|c| c[1])
+            .collect();
+        let plain: Vec<u32> = elems
+            .iter()
+            .filter(|c| c[0] == INIT_ATTR_ENUMERATE)
+            .map(|c| c[1])
+            .collect();
+        assert_eq!(hidden.len(), 3, "three hidden defines: {elems:?}");
+        assert_eq!(plain, [u32::MAX], "the enumerable InitElem has no site");
+        assert_eq!(props.len(), 1, "one named add: {props:?}");
+        let mut sites = hidden.clone();
+        sites.push(props[0][1]);
+        let distinct: std::collections::BTreeSet<u32> = sites.iter().copied().collect();
+        assert_eq!(distinct.len(), 4, "four distinct site indices: {sites:?}");
+        assert!(!sites.contains(&u32::MAX), "every one a site: {sites:?}");
+        assert_eq!(
+            masked_eq_consts(
+                &body,
+                CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES
+            ),
+            [0, 0, 0],
+            "the first case of the class-word rule, once per hidden define"
+        );
+    }
+
     /// One MIR function whose body is `op` on `this`.
     fn one_op_mir(op: &str) -> crate::mir::Module {
         crate::mir::parse(&format!(
