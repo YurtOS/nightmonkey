@@ -861,7 +861,7 @@ Mechanism:
     function's own body and could not fail, and the Rust bases are not constants.
   - *An independent layout test.* The derived value is checked against a literal by a
     unit case of the engine-free layout test (`tests/runtime/layout_table_test.cpp`): the
-    cells start at 72, every named word before them ends at or before 64, and the first
+    cells start at 72, every pre-existing named word before them ends at or before 64, and the first
     derived base is `72 + 8 * 30`. It fails if a base is derived from another constant.
     (Corrected 2026-12-16 after the plan's review round 2: this item, the one above and
     the offset assertions were one sentence that put the derived bases under the

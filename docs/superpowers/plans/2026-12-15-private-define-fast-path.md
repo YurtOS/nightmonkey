@@ -180,13 +180,14 @@ Points against the spec or the repository's rules, all in "Deviations and open p
       (The old directory's settings are the reference for that `diff`: `NIGHT_SYSROOT`,
       `NIGHT_TEST_HOOKS`, `NIGHT_TOOLCHAIN_ROOT` and `SPIDERMONKEY_DIST` at lines 246,
       250, 254 and 263 of the saved cache, every other `NIGHT_` entry at its default.)
-    - **Before `BASE`'s first use in each part** (Part T included), the re-check, which
-      prints nothing and exits 0 when the claim holds:
+    - **Before `BASE`'s first use in each part** (Part T included), the re-check, whose
+      three chained checks print nothing and exit 0 when the claim holds (`cmake --build`
+      then prints its own output, and its status is read as well):
 
       ```sh
-      git -C "$BT" diff --quiet 3a3e6b6 HEAD -- . ':(exclude)docs'   # status 1: code differs, BT is not a base tree
-      test -z "$(git -C "$BT" status --porcelain)"                  # status 1: uncommitted changes (a left-over prototype patch)
-      grep -x "CMAKE_HOME_DIRECTORY:INTERNAL=$BT" "$BASE/CMakeCache.txt"   # status 1: the directory serves another tree
+      git -C "$BT" diff --quiet 3a3e6b6 HEAD -- . ':(exclude)docs' &&   # status 1: code differs, BT is not a base tree
+      test -z "$(git -C "$BT" status --porcelain)" &&                  # status 1: uncommitted changes (a left-over prototype patch)
+      grep -qx "CMAKE_HOME_DIRECTORY:INTERNAL=$BT" "$BASE/CMakeCache.txt"   # status 1: the directory serves another tree
       cmake --build "$BASE"
       ```
 
@@ -513,18 +514,23 @@ so the stub is not dead code and needs no attribute.)
    ran (`:6`). `exits.js` was not shown by reading to have such a site either (its read
    `new P(i).x` need not lower to `getprop.data`), so it is not used.
    - **The fixture**: one function compiled by the MIR pipeline whose body has one
-     by-name read, `function get(o) { return o.x; }`, called from a loop over receivers
-     of k different shapes (k = 4: object literals whose properties before `x` differ),
+     by-name read, `function get(o) { return o.censusSlowX; }`, called from a loop over receivers
+     of k different shapes (k = 4: object literals whose properties before `censusSlowX` differ),
      E times in all (E = 400, the shapes in turn), with the sum of the results asserted.
-     The read is to lower to `getprop.data x` (`compiler/src/wasm/mir/build/elems.rs:234-256`:
+     The property's name is the fixture's own, chosen so that no slow-call line of
+     another compiled script can carry the record (`censusSlowX` occurs nowhere in the
+     repository at `364cfb0`, by `grep`).
+     The read is to lower to `getprop.data censusSlowX` (`compiler/src/wasm/mir/build/elems.rs:234-256`:
      a by-name read whose name no known getter has), whose slow call runs when the
      site's ways and the shared probe both miss (`props.rs:63-91`); the helper then
      fills the ways, so the count is one per shape first seen, **predicted k, not run**.
      The header comment states the sequence and that derivation.
      The fixture's top-level script has no by-name read of its own (object literals,
-     calls and arithmetic only), so `get`'s is the program's one `getprop.data x`.
+     calls and arithmetic only), so `get`'s is the program's one `getprop.data censusSlowX`.
+     The loop takes no exit: rule 2 fails on any taken exit without `--allow-exit`, and
+     an exit taken here is fixed in the fixture, not allowed in the rule.
    - **E and S are established without the field under test.** The red build's
-     slow-call line has no block: it is `night: mir slowcall <id> sid#<s> getprop.data x`
+     slow-call line has no block: it is `night: mir slowcall <id> sid#<s> getprop.data censusSlowX`
      (`compiler/src/wasm/mir/lower/props.rs:148-170`), and the block census numbers its
      records separately (`night: mir block <id> sid#<s> <b> <ops>`,
      `compiler/src/wasm/mir/lower/flow.rs:67-85`). So the red output cannot say which
@@ -537,14 +543,14 @@ so the stub is not dead code and needs no attribute.)
        fixture is not what its header says (a warm-up before compilation, an inlined
        copy): fix the fixture or the header, do not pin the number found.
      - **S selects the fixture**: the census must have exactly one slow-call line with
-       the record `getprop.data x`, and the kind-97 count of its id is S. **S must be
+       the record `getprop.data censusSlowX`, and the kind-97 count of its id is S. **S must be
        above 0 and below E**; if S differs from the derivation (k), the header explains
        it or the fixture is wrong. S, unlike E, is read from the red run and written
        into the test (the existing live test pins 500 the same way, `:201-203`): the
        kind-97 join is by the slow call's own id and exists in the red build.
    - **The method's assertions**, in this order, with no `subTest` (one method, one
      failure entry):
-     1. `--site "getprop.data x=400:S..S"` passes (status 0);
+     1. `--site "getprop.data censusSlowX=400:S..S"` passes (status 0);
      2. the same rule with `401` fails, and so does the same rule with `S + 1..S + 1`.
         Together with 1 this shows, live, that the block join and the kind-97 count are
         read;
@@ -552,7 +558,7 @@ so the stub is not dead code and needs no attribute.)
         `rule 4: no site has record js.rt.no.such.record` and no "without a block" line.
    - **Red and green of these assertions.** In red the method fails at assertion 1, and
      **the red record must show the checker's missing-block diagnostic** for the
-     `getprop.data x` slow-call line (T1 case 3, "with a `--slow` or `--site` rule, a
+     `getprop.data censusSlowX` slow-call line (T1 case 3, "with a `--slow` or `--site` rule, a
      slow-call line without a block") as the reason: a red that fails with "no site has
      record", or with a count mismatch, is the wrong reason and the fixture or the test
      is rewritten. Assertions 2 and 3 are **green-only**: on the red build each would
@@ -562,11 +568,11 @@ so the stub is not dead code and needs no attribute.)
      the joined counts (400 and S) are verified there, and assertion 3's single line.
 
    **Fallback for "no executing site".** If the red run's census has no slow-call line
-   with the record `getprop.data x` (the read was lowered another way), or the kind-97
+   with the record `getprop.data censusSlowX` (the read was lowered another way), or the kind-97
    count of its id is 0, or the cross-check of E fails and the fixture's form is the cause,
    change the fixture, not the rule, in this order, each with the same derivation, the
    same cross-check and the same two failing variants: a by-name store on the k shapes
-   (`setprop.data x`, `props.rs:224`: a miss of the way and of the transition replay),
+   (`setprop.data censusSlowX`, `props.rs:224`: a miss of the way and of the transition replay),
    then an indexed read `o[i]` on a receiver that is not a dense array (`getelem.data`,
    `inst_access.rs:143`).
    At most one hour for the three forms. If none gives an executing site with a count
@@ -1651,7 +1657,7 @@ runs after it was read at those two places and not traced further.
 **Red test first.** One new case in `tests/runtime/layout_table_test.cpp` (the program is
 engine-free and includes runtime headers directly, `:22`), written against constants that
 exist today so that it needs no stub: the builtin cells start at 72, a multiple of 8;
-every named word of the block before them ends at or before 64; `NightTaClassBase(0)` is
+every pre-existing named word of the block before them ends at or before 64; `NightTaClassBase(0)` is
 `72 + 8 * 30`. `scripts/test-layout-table.py:14`: `EXPECTED` 106 to **107**.
 Red: the program prints `layout-table tests: 106 passed, 1 failed`, the script
 `layout-table: FAILED (exit 1)`. Right reason: the cells are at 64 and nothing is
@@ -1726,7 +1732,7 @@ published.
 | key compare dropped | `private-check-key.js`: no `TypeError` on `new A(o2)` |
 | shape compare dropped | `private-check-shape.js`: no `TypeError`, `#x` reset to 0 |
 | hook rule dropped | `private-check-hook.js`: the refusing hook is skipped (phase 2's results) |
-| the runtime publishes another word's address (the generation word's) as the hook word | `private-check-hook.js` in A and B, by its census bound only (results stay correct: every check goes to the helper). Derived per phase, not run: the arm compares the generation's value with the default in every phase, so no check hits: W, R, W, M. The count reads `2W+R+M` (every execution slow) against the expected `1+R+M` |
+| the runtime publishes another word's address (the generation word's) as the hook word | `private-check-hook.js` in A and B, by its census bound only (results stay correct: every check goes to the helper). Derived per phase, not run: the arm compares the generation's value with the default in every phase, so no check hits: W, R, W, M. The count reads `2W+R+M` (every execution slow) against the expected `1+R+M`. The two values (the generation's and the default callback's) are recorded with this mutant's run: both are small integers in the wasm32 build, and were they equal the checks would hit and the bound would not kill |
 | the runtime publishes 0 as the default | **its own witness**, `private-check-hook.js` in A and B, by the census bound only. Derived per phase, not run: (1) the live word is the engine's default, not 0: all W slow (expected 1); (2) the refusing hook is not 0: R slow, results correct; (3) the default again: all D = W slow (expected 0); (4) the null hook's word **is** 0 and equals the published 0, so the arm answers from the warmed row over fresh receivers: 0 slow (expected M). The count reads **`2W+R`** against the expected **`1+R+M`**. The results do not differ (with a null hook the engine calls nothing, so an inline `false` is what the helper would return), so the bound is the only killer, and **it kills only if `2W != 1+M`: W = 2 with M = 3 would pass.** The fixture's W is therefore fixed above `(1+M)/2` (any W of 3 or more with M = 3), and the header says why |
 | the runtime publishes the two words exchanged (+64 the default callback, +68 the hook word's address) | `private-check-hook.js` in A and B; **the failure mode is recorded from the run, not claimed here.** The arm's first load then takes the callback's value as a linear-memory address and reads through it. Predicted, not run: in the wasm32 build a function's value is a table index, a small number inside linear memory, so the read does not trap but returns unrelated bytes, which are compared with the hook word's address and differ: every check is slow, `2W+R+M`, results correct. A trap, a wrong result or another count is equally a kill and is reported as observed; a pass is reported as a survivor with what the load returned |
 | the arm loads the two words from each other's offsets | the Rust test; and the same fixture |
@@ -1782,9 +1788,9 @@ Verification: the nine lines of PR 2's Task 7, with these differences:
     the two builds. Today exactly one token is such an address: the method cell of
     `method.load` (`method_cells_base`, derived behind the block,
     `compiler/src/wasm/mod.rs:1667`, `:1687`). **The inherited mask cannot be used as it
-    is**: its `sed` (`/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh:83`) replaces any
+    is**: its `sed` (`/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh:84`) replaces any
     decimal address with `CELL` and the script then counts replacements on the new side
-    only (`:84`), so a cell that moved by 16 bytes, or by 0, passes. The copy for this
+    only (`:85`), so a cell that moved by 16 bytes, or by 0, passes. The copy for this
     PR does this instead, per program, **before** masking:
     1. extract the address token of every `method.load` line of the old and of the new
        MIR text, in line order, with the same anchored pattern (the indent, the
@@ -1804,14 +1810,18 @@ Verification: the nine lines of PR 2's Task 7, with these differences:
     empty after that one mask, **with every masked pair shown to have moved by exactly
     8**. A displacement that is uniform but not 8 means the block's own base moved
     between the two builds: a finding to explain in the PR, not a new `EXPECT_SHIFT`
-    chosen to make the run pass. If the diff shows another address token, it is **not**
+    chosen to make the run pass. The worker then stops and reports to the coordinating
+    session the pairs, plus one address that does not depend on the block layout, read
+    from both builds, so that the base's own move can be separated from the layout's 8
+    (the displacement control below would then read `d + 8` for that displacement `d`,
+    not 16). If the diff shows another address token, it is **not**
     masked ad hoc: name the instruction, add the same pair check and mask anchored on
     that instruction's line, print the pairs for the PR, and report the new mask in the
     description. A difference that is not an address shifted by exactly 8 is a finding,
     not a mask.
   - Negative controls for this run, each of which must fail and is recorded:
     - the script's `NOCHANGE_DOCTOR` (`<prog>|out|<sed script>`; it edits the new side's
-      log before the pair check and the mask, the 1b script's lines 64-74) on one MIR
+      log before the pair check and the mask, the 1b script's lines 63-75) on one MIR
       line of one of PR 2's fixtures (it shows the new manifest entries are compared);
     - **the displacement control**: `NOCHANGE_DOCTOR` on one program that has a
       `method.load` line, with a `sed` script that rewrites that one line's address from
@@ -2169,7 +2179,7 @@ the code or the file it names before it was acted on.
 | Codex 1, Astra (minor): T1's red commit edits two expectations of the existing `test_usage`, which then fail too; the gate counts failed subtests one by one, so the stated "5 failed" is wrong | **Resolved**, T1: confirmed (`scripts/tests/test_census_check.py:164-173`: two cases pin argparse's "required" messages, inside `subTest`; `tools/census-check.py:124-125`: two required options; `scripts/test-build-level.py:29-35`: `len(result.failures)` and `testsRun`). The two expectation changes move to the checker's implementation commit; `EXPECTED = 23` stays in the red commit; the red total is stated in cases: 20 failure entries in the 5 new methods (4, 6, 5, 1, 4), with the rule for a split or merged case |
 | Codex 2, Astra (minor): T2's live fixture reads E from the red output and asks whether the record's block ran, but the red slow-call record has no block | **Resolved**, T2: confirmed (`compiler/src/wasm/mir/lower/props.rs:148-170`: id, script, mnemonic and name only; `lower/flow.rs:67-85`: the block records have ids of their own). E is 400 by construction, cross-checked through the unchanged block census (the unique `getprop.data` block of the record's script); the fixture is selected by a positive kind-97 count of the one `getprop.data x` slow call; red must show the missing-block diagnostic; the joined counts are verified in green; the `E + 1` and `S + 1` variants and the exact one-line missing-record assertion are green-only. Astra's form was taken, not Codex's one-off build that prints block ids: it needs no build outside the two commits |
 | Codex 3: the zero-default publication mutant has another witness than the wrong-address mutant; exchanged words dereference a callback value | **Resolved**, PR 3 Task 3: re-derived per phase. Zero default: W, R, W, 0, that is `2W+R` against `1+R+M`, killed by the bound only and only if `2W != 1+M`, so the fixture's W is at least 3 (stated in Task 1's row). Exchanged words: a row of its own; the failure mode is recorded from the run, with the prediction and its basis. **Also corrected while re-deriving** (not in either review): the wrong-address mutant's row said `1+R+W+M`; phase 1 is all slow as well, so it reads `2W+R+M` |
-| Astra (important): PR 3 Task 4's inherited mask replaces any address, so a 16-byte move passes the gate | **Resolved**, PR 3 Task 4: confirmed (`/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh:83`: any decimal token becomes `CELL`; `:84` counts the new side only). The copy keeps every old/new pair, requires `new - old == 8` before masking, then masks and compares; a `NOCHANGE_DOCTOR` control moves one address by another 8 and must fail with `moved by 16, expected 8`. PR 2's run keeps the inherited mask |
+| Astra (important): PR 3 Task 4's inherited mask replaces any address, so a 16-byte move passes the gate | **Resolved**, PR 3 Task 4: confirmed (`/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh:84`: any decimal token becomes `CELL`; `:85` counts the new side only). The copy keeps every old/new pair, requires `new - old == 8` before masking, then masks and compares; a `NOCHANGE_DOCTOR` control moves one address by another 8 and must fail with `moved by 16, expected 8`. PR 2's run keeps the inherited mask |
 | Astra (minor): option (b) for `BASE` leaves room for one PR build, while PR 3 Task 4 needs two | **Moot, and a check added**: the user authorized the deletion and the coordinating session remade `BASE` in place on 2026-12-16 from `slice-2` at `40dd55c` (code identical to `3a3e6b6`; record `/home/user/nm-logs/slice2/base-rebuild/provenance.txt`, `js-inproc` `19972d9d...2c26`). Option (a) is recorded as done, option (b) and its tighter limit are dropped, the re-check before first use in each part stays. PR 3 Task 4 still gets an explicit free-space check before the two-build comparison |
 | Codex nit: spec 6.2 lists the derived block bases under assertions on both sides; the plan removed the assertion that restated `NightTaClassBase` | **Resolved** in the spec, 6.2: three separate items, the offset assertions (both sides), the derived arithmetic (no assertion; `runtime/NightRegionShape.h:246-255`, `compiler/src/wasm/mod.rs:1229-1241`) and the independent layout test |
 | Both: D10 and D13 remain with the user | **Recorded as coordinator defaults, not as user decisions**: the user was asked twice and did not pick; the coordinating session told the user that it proceeds with the recommended defaults unless they object (D10: publication shown one task later by the hook fixture, no new accessor; D13: evidence scripts outside the repository, hash recorded, text posted in the PR). Reported to the user 2026-12-16, no objection received; the user's Gate 2 approval of this plan covers both. D10 is spec 12 item 14, and spec 9 (PR 3 task 2) is edited to match |
@@ -2181,3 +2191,5 @@ and `slow.js` are still described, not written.
 **Consequences for size.** Task counts unchanged: 2, 7, 4. No production estimate changes.
 T1 moves two edited test lines from its red commit to its green commit. PR 3's copy of the
 no-change script gains the pair check (about 15 lines, evidence, outside the repository).
+
+### Round 3, at `364cfb0`: Claude, Codex and Astra all APPROVED; nits applied in this commit
