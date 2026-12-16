@@ -102,8 +102,16 @@ impl<'s, 'a> Run<'s, 'a> {
                 let k = self.pop();
                 let o = self.top();
                 let r = self.ranges_duty(pc, v);
+                // A private field's define on the object under
+                // construction: which entry of its row it adds, for the
+                // lowering's second word case (which checks it).
+                let hint = (op == InitHiddenElem)
+                    .then(|| self.ctor_private_entry(pc, o))
+                    .flatten()
+                    .filter(|&(key, ..)| crate::wasm::mir::stamp::early_key(key).is_some())
+                    .map(|(key, _, _, i)| (crate::ids::LayoutKey::new(key), i));
                 let (x, y, z) = (self.boxed(o), self.boxed(k), self.boxed(v));
-                self.js_void(Opcode::JsRt(RtOp::InitElem(attrs, r, None)), vec![x, y, z]);
+                self.js_void(Opcode::JsRt(RtOp::InitElem(attrs, r, hint)), vec![x, y, z]);
                 if op == InitHiddenElem {
                     self.ctor_note_private_add(pc);
                 }

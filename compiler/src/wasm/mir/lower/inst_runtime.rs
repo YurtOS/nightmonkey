@@ -53,7 +53,7 @@ impl<'a> Lower<'a> {
                         let (at, av, sv) = (self.atom(name), self.i32c(attrs), self.i32c(site));
                         (h.init_prop, vec![a[0], at, a[1], av, sv])
                     }
-                    RtOp::InitElem(attrs, duty, _) => {
+                    RtOp::InitElem(attrs, duty, hint) => {
                         let key = self.f.insts[inst].args[1];
                         let index = match self.f.values[key].def {
                             mir::func::ValueDef::Result(i, _) => match self.f.insts[i].op {
@@ -74,7 +74,7 @@ impl<'a> Lower<'a> {
                         // A hidden define: its site's row inline, then the
                         // helper with the site.
                         let site = if attrs == crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
-                            let site = self.private_define_inline(inst, a[0], a[1], a[2])?;
+                            let site = self.private_define_inline(inst, a[0], a[1], a[2], hint)?;
                             self.slow_census(inst);
                             site
                         } else {

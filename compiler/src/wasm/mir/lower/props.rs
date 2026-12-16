@@ -780,21 +780,58 @@ impl<'a> Lower<'a> {
     /// The inline arm of a hidden define `obj[key] = val` (a private
     /// field's): replay the site's private-define row, which the helper
     /// fills, where the receiver is an object with the row's old shape,
-    /// the key is the row's symbol and the class word holds none of SLOTS,
-    /// CLOSED and RANGES (the helper path would leave such a word as it
-    /// is: the engine's add check does nothing without SLOTS, and the
-    /// vouched store clears RANGES alone). Then store the value in the
-    /// row's fixed slot and swap in the new shape, taking `ok_clean`.
-    /// Nothing is stored before the last compare, so a miss leaves the
-    /// object as the helper expects it. Returns the site's index, with
-    /// `cur` on the miss.
+    /// the key is the row's symbol and the class word is one of two cases.
+    /// Then store the value in the row's fixed slot and swap in the new
+    /// shape, taking `ok_clean`. Nothing is stored before the last
+    /// compare, so a miss leaves the object as the helper expects it.
+    /// Returns the site's index, with `cur` on the miss.
+    ///
+    /// The class-word rule restates, for this one transition, what the
+    /// helper path's two owners do; a change to either must be made here
+    /// too (the word fixtures, `private-define-word-*.js`, compare the
+    /// two): `NightAddPropCheck`'s rule for a private name at an opaque
+    /// entry (D6: SLOTS kept, the entry's bit set) and `AutoVouchedStore`'s
+    /// mask (RANGES cleared, nothing else), both in
+    /// runtime/NightRuntime.cpp.
+    /// 1. The word holds none of SLOTS, CLOSED and RANGES: it stays as it
+    ///    is (the add check does nothing without SLOTS, and the vouched
+    ///    store has no RANGES to clear).
+    /// 2. With a hint `(K, i)`: the word is under construction for `K`,
+    ///    with SLOTS, and the row's slot is entry `i`'s: RANGES cleared
+    ///    and bit `i` set, the word `init_field` writes. The hint's fact
+    ///    about the module (K has an early key and holds entry `i` opaque,
+    ///    within the word's field bits) is checked here: no compare at run
+    ///    time can tell an opaque entry from a named one, for which the
+    ///    add check would clear SLOTS.
     pub(super) fn private_define_inline(
         &mut self,
         inst: mir::Inst,
         objv: Value,
         keyv: Value,
         val: Value,
+        hint: Option<(crate::ids::LayoutKey, u32)>,
     ) -> R<u32> {
+        let case2 = match hint {
+            None => None,
+            Some((k, i)) => {
+                let bug = |why: String| format!("BUG: js.rt.initelem's hint: {why}");
+                let l = (self.mm.layouts.get(&k))
+                    .ok_or_else(|| bug(format!("L{k} names no layout")))?;
+                let key =
+                    early_key(k.get()).ok_or_else(|| bug(format!("L{k} has no early key")))?;
+                if i >= mir::types::FieldSet::WORD_BITS {
+                    return Err(bug(format!(
+                        "entry {i} is past the class word's field bits"
+                    )));
+                }
+                if !l.is_opaque(i as usize) {
+                    return Err(bug(format!(
+                        "entry {i} of L{k} is not a private name's slot"
+                    )));
+                }
+                Some((key, i))
+            }
+        };
         let num = matches!(
             self.ty(self.f.insts[inst].args[2]),
             MType::Val(s) if s.tags.subset_of(TagSet::NUMBER)
@@ -823,7 +860,45 @@ impl<'a> Lower<'a> {
         let held = self.bin(Operator::I32And, w, mask, Type::I32);
         let zero = self.i32c(0);
         let none = self.bin(Operator::I32Eq, held, zero, Type::I32);
-        self.check(none, miss);
+        let Some((k, i)) = case2 else {
+            self.check(none, miss);
+            self.private_define_store(inst, obj, row, val, num, None)?;
+            self.cur = miss;
+            return Ok(cache);
+        };
+        // Every compare of both cases comes before either case's stores.
+        let (first, second) = (self.body.add_block(), self.body.add_block());
+        self.cond_br(none, Self::to(first), Self::to(second));
+        self.cur = second;
+        let live = CLASS_WORD_SENTINEL | CLASS_WORD_SLOTS;
+        let m = self.i32c(live | (EARLY_KEY_MAX << EARLY_KEY_SHIFT));
+        let wm = self.bin(Operator::I32And, w, m, Type::I32);
+        let want = self.i32c(live | (k << EARLY_KEY_SHIFT));
+        let keyed = self.bin(Operator::I32Eq, wm, want, Type::I32);
+        self.check(keyed, miss);
+        let slot_off = self.load_i32(row, IC_TRANS_SLOTOFF);
+        let entry = self.i32c(FIXED_SLOTS_BASE + 8 * i);
+        let at_slot = self.bin(Operator::I32Eq, slot_off, entry, Type::I32);
+        self.check(at_slot, miss);
+        self.private_define_store(inst, obj, row, val, num, Some((w, i)))?;
+        self.cur = first;
+        self.private_define_store(inst, obj, row, val, num, None)?;
+        self.cur = miss;
+        Ok(cache)
+    }
+
+    /// The stores of `private_define_inline`'s hit, and its `ok_clean`
+    /// edge: the value, the shape, the post barrier, and for the second
+    /// word case (`word`: the word read, the entry) the new word.
+    fn private_define_store(
+        &mut self,
+        inst: mir::Inst,
+        obj: Value,
+        row: Value,
+        val: Value,
+        num: bool,
+        word: Option<(Value, u32)>,
+    ) -> R<()> {
         let slot_off = self.load_i32(row, IC_TRANS_SLOTOFF);
         let addr = self.bin(Operator::I32Add, obj, slot_off, Type::I32);
         self.store_i64(addr, 0, val);
@@ -833,10 +908,16 @@ impl<'a> Lower<'a> {
             let abs = self.load_i32(row, IC_TRANS_ABSSLOT);
             self.post_barrier(self.h.post_write_barrier, obj, abs, val);
         }
+        if let Some((w, i)) = word {
+            let keep = self.i32c(!CLASS_WORD_RANGES);
+            let w = self.bin(Operator::I32And, w, keep, Type::I32);
+            let bit = self.i32c(1 << i);
+            let w = self.bin(Operator::I32Or, w, bit, Type::I32);
+            self.store_i32(obj, OBJ_CLASS_IDX_OFFSET, w);
+        }
         let t = self.edge(inst, 0, &[])?;
         self.terminate(Terminator::Br { target: t });
-        self.cur = miss;
-        Ok(cache)
+        Ok(())
     }
 }
 

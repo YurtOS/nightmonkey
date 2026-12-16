@@ -2364,6 +2364,10 @@ static bool NightStoreConforms(JSContext* cx, JSObject* obj, uint32_t atomId, JS
   return true;
 }
 
+// The compiled arm of a private define restates this mask (RANGES cleared,
+// nothing else) with NightAddPropCheck's rule for a private name at an
+// opaque entry (D6): private_define_inline, case 2
+// (compiler/src/wasm/mir/lower/props.rs). Change the three together.
 class MOZ_RAII AutoVouchedStore {
   bool on_;
 
@@ -7894,6 +7898,10 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
   // A private name is predicted only by an opaque entry of the receiver's
   // own row, at this slot (D6): occupancy, never identity. No name search
   // matches one (LayoutRowKey), so an extension never predicts it.
+  // The compiled arm of a private define restates this rule (SLOTS kept,
+  // the entry's bit set below) with AutoVouchedStore's mask, for a word
+  // under construction: private_define_inline, case 2
+  // (compiler/src/wasm/mir/lower/props.rs). Change the three together.
   if (id.isPrivateName() && slot < atoms.size() &&
       js::night::LayoutEntryIsOpaque(atoms[slot])) {
     pos = slot;

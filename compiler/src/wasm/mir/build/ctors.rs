@@ -241,36 +241,52 @@ impl<'s, 'a> Run<'s, 'a> {
         true
     }
 
-    /// After the generic define at an `InitHiddenElem` site: the single
-    /// owner of "a generic private define advanced the predicted state".
-    /// Where the receiver, re-read after the op's fence, is a boxed object
-    /// hinted as under construction for layout `K` with exactly the first
-    /// `i` fields, and the site's private id (`private_inits`) is entry `i`
-    /// of `K`'s row, an opaque slot, the hint gains field `i`. A prediction
-    /// only: the next use guards it (`guard.ctor`).
-    pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
+    /// The single owner of "the define at this `InitHiddenElem` site adds
+    /// entry `i` of layout `K`'s row to `recv`": `(K, n, types, i)` where
+    /// `recv` is an object under construction for `K` with exactly the
+    /// first `i` fields (`n`), typed so or a boxed object hinted so (the
+    /// two forms `ctor_set` takes), and the site's private id
+    /// (`private_inits`) is entry `i` of `K`'s row, an opaque slot. A
+    /// prediction only. Used for the op's hint, on the receiver before the
+    /// op, and for the advance after its fence (`ctor_note_private_add`).
+    pub(super) fn ctor_private_entry(
+        &mut self,
+        pc: Pc,
+        recv: Slot,
+    ) -> Option<(u32, mir::types::FieldSet, bool, u32)> {
         let ctx = self.s.ctx;
-        let Some(&name) = ctx.facts.private_inits.get(&self.site(pc)) else {
-            return;
+        let &name = ctx.facts.private_inits.get(&self.site(pc))?;
+        let (key, n, t) = match recv.ty {
+            Ty::Ctor(key, n, t) => (key, n, t),
+            Ty::Val(_) => *self.ctor_hint.get(&recv.v)?,
+            _ => return None,
         };
-        let recv = self.top();
-        let (Ty::Val(_), Some(&(key, n, t))) = (recv.ty, self.ctor_hint.get(&recv.v)) else {
-            return;
-        };
-        let Some(i) = n.as_prefix() else { return };
-        let Some(si) = stamp_in_of(ctx, key) else {
-            return;
-        };
+        let i = n.as_prefix()?;
+        let si = stamp_in_of(ctx, key)?;
         // The row as ids: `ctor_layout` holds atoms and cannot tell one
         // private id from another. The module's layout must also hold
         // entry `i` opaque. `ctor_layout` is called here, in every build:
         // a callee built for an object under construction (`Ty::Ctor`
         // `this`) gets its hint from a fence (`demote`), not after a
         // `ctor_layout` call, so its Run may not have described the row.
-        if si.fields.get(i as usize) == Some(&name)
+        (si.fields.get(i as usize) == Some(&name)
             && self.ctor_layout(key).is_some()
-            && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize)
-        {
+            && self.mm.layouts[&crate::ids::LayoutKey::new(key)].is_opaque(i as usize))
+        .then_some((key, n, t, i))
+    }
+
+    /// After the generic define at an `InitHiddenElem` site: the single
+    /// owner of "a generic private define advanced the predicted state".
+    /// Where the receiver, re-read after the op's fence, is a boxed object
+    /// hinted as under construction and the define added its next entry
+    /// (`ctor_private_entry`), the hint gains that field. A prediction
+    /// only: the next use guards it (`guard.ctor`).
+    pub(super) fn ctor_note_private_add(&mut self, pc: Pc) {
+        let recv = self.top();
+        if !matches!(recv.ty, Ty::Val(_)) {
+            return;
+        }
+        if let Some((key, n, t, i)) = self.ctor_private_entry(pc, recv) {
             self.ctor_hint.insert(recv.v, (key, n.with(i), t));
         }
     }
