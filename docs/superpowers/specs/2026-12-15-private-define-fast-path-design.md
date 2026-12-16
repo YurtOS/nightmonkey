@@ -1375,10 +1375,14 @@ PR 3, four tasks:
    the test-only shell functions for the hook.
 2. **The hook rule**: the two host-block words at +64 and +68, the builtin cells moved to
    +72, their constants and asserts on both sides, the ABI bump, the extern declaration
-   (6.2). Verified on its own by the offset asserts. That the published address reads the
-   default after install can be observed only where an environment is installed, the
-   compiled lane, and only through compiled code: it is shown by the hook fixture of 8.3
-   once the arm reads the words (task 3).
+   (6.2). Verified on its own by the offset asserts. **Pending the user's answer to the
+   plan's point D10 (not decided; not one of decisions 11 to 13):** revision 4 as approved
+   said here "and by a C++-level check that the published address reads the default after
+   install". The plan proposes instead that this is shown by the hook fixture of 8.3 once
+   the arm reads the words (task 3), because the published address can be observed only
+   where an environment is installed, the compiled lane, and only through compiled code;
+   the alternative that keeps a check in this task is priced in D10. Whichever the user
+   chooses is recorded as section 12 item 14 and this sentence edited to match.
 3. **Pairing and the check arm**; task 1 goes green.
 4. **Mutants, verification, measurement** against the 1.25 target.
 
@@ -1554,6 +1558,11 @@ coordinating session; items 11 to 13 were answered by the user directly to it.
    inside the fill, a one-shot switch in the helper, compiled only under the test-hooks
    build flag, may be used (8.2). **Replaced by item 13.**
 
+**Reported to the user, not a decision.**
+
+10. B2 is about 3.5x the smallest sound option B, over the 3x rule, because B cannot reach
+    the target at any size (section 9). No objection so far.
+
 **After review round 4 and the plan's review round 1 (2026-12-15 and 2026-12-16).**
 
 11. **The spec is approved at `6748e27`** (revision 4): Gate 1 again, after review.
@@ -1570,11 +1579,6 @@ coordinating session; items 11 to 13 were answered by the user directly to it.
     (probes `/home/user/nm-logs/slice2/plan-step0/gc3.js`, `gc4.js`, `gc5.js`), and the
     generation-comparison mutant as a survivor at the JavaScript level (8.2, section 11),
     covered by the unit test and by review. This replaces item 9.
-
-**Reported to the user, not a decision.**
-
-10. B2 is about 3.5x the smallest sound option B, over the 3x rule, because B cannot reach
-    the target at any size (section 9). No objection so far.
 
 **Proposed here and not yet put to the user.** None needs a decision before planning. One
 alternative is reported for the user to see: keeping the hint and also letting the populate
@@ -1833,7 +1837,7 @@ had raised against this document, and the user decided both (section 12).
 
 | Point | Edit |
 |---|---|
-| The hook words' home (plan D1): revision 4's "context state that compiled code already reaches" does not exist | 6.2 mechanism rewritten for the host-constant block, with the offsets (+64, +68; builtin cells to +72), the assertions and the lane; sections 3 (V1), 5.6 and 9 (PR 3 task 2 and its line of the size table) follow |
+| The hook words' home (plan D1): revision 4's "context state that compiled code already reaches" does not exist | 6.2 mechanism rewritten for the host-constant block, with the offsets (+64, +68; builtin cells to +72), the assertions and the lane; sections 3 (V1), 5.6 and 9 (PR 3 task 2 and its line of the size table) follow. **Corrected 2026-12-16 (the plan's review round 2, M3):** one part of the section 9 edit does not follow from decision 12, namely where "the published address reads the default" is verified; it is now marked there as pending the user's answer to plan D10 |
 | The test-only switch (plan D3): the flag does not reach the runtime, and the JavaScript route does not exist | 8.2 row "A collection inside the fill" replaced by the record of the probes and the survivor; sections 3 (T2), 11 and 12 item 9 follow |
 
 Nothing else in the design changed. Sizes and task counts are unchanged: 2, 7, 4.

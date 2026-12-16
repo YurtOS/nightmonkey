@@ -4,7 +4,9 @@
 > Read `AGENTS.md` and `/home/user/yurtos-rules/org.md` first (`docs/agents/org.md` in this
 > repository is a stale copy, #101). Each part below is one PR, in its own worktree and branch.
 
-Revision 2 (2026-12-16), after review round 1 on `2368623` (Claude, Codex, Astra: all
+Revision 3 (2026-12-16), after review round 2 on `6234af6` (Claude alone so far: "changes
+required", three minor findings and nits, no design finding; Codex and Astra could not run,
+see the Review log). Revision 2 followed round 1 on `2368623` (Claude, Codex, Astra: all
 "changes required", none with a design objection). The "Review log" at the end lists every
 finding and what was done with it.
 
@@ -38,9 +40,12 @@ Recheck every anchor if `yurt` has moved when a part starts.
 ## What was read and what was run for this plan
 
 Nothing was built and no cargo command was run. Statements are **read** (in the tree above)
-unless marked **run** (2026-12-15, on `/home/user/nm-engine/build-p1b`, a build of
-`3a3e6b6`; scripts kept in `/home/user/nm-logs/slice2/plan-step0/`), **from the spec**, or
-**predicted**.
+unless marked **run** (2026-12-15, on `/home/user/nm-engine/build-p1b`, then taken for a
+build of `3a3e6b6`; scripts kept in `/home/user/nm-logs/slice2/plan-step0/`), **from the
+spec**, or **predicted**. That directory's provenance does not hold (Global constraints,
+"Engine builds and their provenance"), so the **run** results below served planning only:
+none is evidence, and each one a task relies on is re-observed on a remade build where
+the task says so (0.2 for the collector functions).
 
 | Question | Result |
 |---|---|
@@ -61,8 +66,9 @@ Points against the spec or the repository's rules, all in "Deviations and open p
   the fill" fixture.
 - **D4.** `"Prepare"` is not reachable with `startgc`; two fixtures name it.
 - **D5.** `AGENTS.md` links no gates document.
-- **D10 to D14.** New in this revision: where "the published address reads the default" is
-  shown, the ABI bump's task, the two red steps of Task 5, the evidence scripts outside the
+- **D10 to D14.** New in revision 2: where "the published address reads the default" is
+  shown (**for the user, not answered yet**), the ABI bump's task, the two red steps of
+  Task 5 and the seven-task limit (**for the user**), the evidence scripts outside the
   repository, the allocator's two tests.
 
 ## Global constraints
@@ -130,14 +136,61 @@ Points against the spec or the repository's rules, all in "Deviations and open p
   `export CARGO_TARGET_DIR=/home/user/nightmonkey/target`.
 - **Engine builds and their provenance.** No `CMakeCache.txt` is edited by hand, and a
   build directory serves one source tree for its whole life.
-  - `BASE=/home/user/nm-engine/build-p1b`. Its cache binds it to the worktree `slice-2`
-    (`CMakeCache.txt:272`, `:359`), whose code is the base's. It is the base build for
-    base totals, the no-change gates and timing. Before its first use in a part:
-    `git -C /home/user/nightmonkey/.worktrees/slice-2 diff --quiet 3a3e6b6 HEAD -- . ':(exclude)docs'`
-    (status 1 means code differs: `BASE` is then not a base build), then
-    `cmake --build "$BASE"` and a provenance record. If the check fails, or that worktree
-    is gone, or `yurt` has moved, the base build is a fresh directory made as below from a
-    detached worktree at the part's base commit.
+  - `BASE` is the base build for base totals, the old side of the no-change gates and
+    timing. **The directory that exists today, `/home/user/nm-engine/build-p1b`, breaks
+    the rule above and is not used as it is.** Its history (read 2026-12-16): it was
+    configured for the worktree `pr-1b`, which no longer exists, and repointed to
+    `slice-2` by a hand edit of its cache
+    (`diff /home/user/nm-logs/slice2/CMakeCache.orig.txt /home/user/nm-engine/build-p1b/CMakeCache.txt`
+    differs at lines 272 and 359 only); it then built the prototype's patched
+    `runtime/NightRuntime.cpp` (`/home/user/nm-logs/slice2/buildv.sh` runs `sed -i` on
+    that file in `slice-2` and builds `js-inproc` there). A provenance record cannot see
+    either: the edited cache passes its `CMAKE_HOME_DIRECTORY` check. So **`BASE` is
+    remade once, before its first use** (Part T's first step), from the clean base tree
+    `BT=/home/user/nightmonkey/.worktrees/slice-2`:
+
+    ```sh
+    BT=/home/user/nightmonkey/.worktrees/slice-2
+    git -C "$BT" diff --quiet 3a3e6b6 HEAD -- . ':(exclude)docs'   # status 1: code differs, BT is not a base tree
+    test -z "$(git -C "$BT" status --porcelain)"                  # status 1: uncommitted changes (a left-over prototype patch)
+    df -h /home/user
+    # (a) in place, after the deletion is authorized (see below):
+    BASE=/home/user/nm-engine/build-p1b
+    rm -rf "$BASE"
+    # (b) or, with no deletion, a fresh sibling:
+    # BASE=/home/user/nm-engine/build-base-3a3e6b6
+    cmake -S "$BT" -B "$BASE" -DNIGHT_TEST_HOOKS=ON \
+      -DSPIDERMONKEY_DIST=/home/user/nm-engine/rel161-5/spidermonkey \
+      -DNIGHT_TOOLCHAIN_ROOT=/home/user/nm-engine/rel161-5/toolchain/clang \
+      -DNIGHT_SYSROOT=/home/user/nm-engine/rel161-5/toolchain/sysroot-wasm32-wasi
+    cmake --build "$BASE"
+    diff <(grep -E '^(NIGHT_|SPIDERMONKEY_DIST)' /home/user/nm-logs/slice2/CMakeCache.orig.txt) <(grep -E '^(NIGHT_|SPIDERMONKEY_DIST)' "$BASE/CMakeCache.txt")
+    ```
+
+    The last `diff` must print nothing (the old directory's settings are the reference:
+    `NIGHT_SYSROOT`, `NIGHT_TEST_HOOKS`, `NIGHT_TOOLCHAIN_ROOT` and `SPIDERMONKEY_DIST`
+    at its lines 246, 250, 254 and 263, every other `NIGHT_` entry at its default). Then
+    a provenance record for `BASE`, with `WT` = `BT`.
+    - **(a) needs a go-ahead that a worker does not have.** An `rm` guard is first on
+      `PATH` in this environment and refuses the command. The step is: **ask the
+      coordinating session or the user to authorize deleting
+      `/home/user/nm-engine/build-p1b`**, and wait for the answer. Do not work around the
+      guard (no other deletion command, no `mv` to a "trash" directory, no reuse of the
+      directory by reconfiguring it in place: that is the hand-moved directory again).
+      (a) replaces the directory by itself, so the disk budget below is unchanged.
+    - **(b) needs no deletion but costs 1.9 GB** while `build-p1b` stays: 7.5 GB free
+      becomes 5.6 GB, so only **one** PR build directory fits beside it under the 3 GB
+      rule (3.7 GB left; a second would leave 1.8 GB). Use (b) only if (a) is refused or
+      not answered, tell the coordinating session that `build-p1b` is then dead weight,
+      and follow the tighter limit in "Disk".
+    - Whichever is used, the old directory is never an evidence build again, and the
+      `BASE` path chosen is written into the part's log directory and used unchanged by
+      all three parts.
+
+    Before `BASE`'s first use in each later part: the two `git` checks above again, then
+    `cmake --build "$BASE"` and a new provenance record. If a check fails, or that
+    worktree is gone, or `yurt` has moved, the base build is a fresh directory made as
+    above from a detached worktree at the part's base commit.
   - `BD=/home/user/nm-engine/build-<branch>`, one per PR worktree `WT`, made fresh:
 
     ```sh
@@ -149,9 +202,8 @@ Points against the spec or the repository's rules, all in "Deviations and open p
     diff <(grep -E '^(NIGHT_|SPIDERMONKEY_DIST)' "$BASE/CMakeCache.txt") <(grep -E '^(NIGHT_|SPIDERMONKEY_DIST)' "$BD/CMakeCache.txt")
     ```
 
-    The `diff` must print nothing (the four values are `BASE`'s, `CMakeCache.txt:246`,
-    `:250`, `:254`, `:263`; a difference in any other `NIGHT_` entry is added as a `-D`
-    and the directory remade). Confirm `"$BD/bin/inproc-shell.sh"` exists (`AGENTS.md`
+    The `diff` must print nothing (the four values are the remade `BASE`'s; a difference
+    in any other `NIGHT_` entry is added as a `-D` and the directory remade). Confirm `"$BD/bin/inproc-shell.sh"` exists (`AGENTS.md`
     "Verification"). Engine test sources: `R=/home/user/nm-engine/rel161-5/testsrc`.
   - **A provenance record** is a file in the part's log directory with: the date; `WT`;
     `git -C "$WT" rev-parse HEAD`; `git -C "$WT" status --porcelain` (must be empty); the
@@ -164,7 +216,8 @@ Points against the spec or the repository's rules, all in "Deviations and open p
     patch is reversed the directory is rebuilt and the five hashes must equal the last
     record's; only then may evidence be taken again. If they differ, the directory is
     removed and remade (`rm -rf "$BD"`, the commands above, a new record) before any
-    evidence run. A task's evidence runs are never interleaved with its mutants. That a
+    evidence run; if the `rm` guard refuses that too, ask as for `BASE` or use a fresh
+    directory name, disk permitting. A task's evidence runs are never interleaved with its mutants. That a
     restored rebuild reproduces the hashes has a precedent (spec A.1: "same three
     hashes") and is checked once in each part's first step: record, touch one C++ and one
     Rust source file, rebuild, compare. If the hashes do not reproduce on this machine,
@@ -173,10 +226,18 @@ Points against the spec or the repository's rules, all in "Deviations and open p
 - **Disk.** 7.5 GB free when this revision was written; a build directory is about
   1.9 GB (measured, table above). `df -h /home/user` before each configure and build;
   keep 3 GB free. So at most two PR build directories exist beside `BASE` at a time
-  (3.8 GB): the directory of `census-tooling` is removed before the one of
-  `private-check-row` is made, and remade if PR T needs it again. Delete only this
-  work's own build directories; `/home/user/nightmonkey/target` (6.1 GB, the shared host
-  cargo directory) is not this work's to delete. A shared `-DNIGHT_CARGO_TARGET_DIR` would
+  (3.8 GB) when `BASE` was remade in place, and at most one when it is a sibling of the
+  old `build-p1b` ("Engine builds", (b)): the directory of `census-tooling` is removed
+  before the one of `private-check-row` is made, and remade if PR T needs it again
+  (removing a directory may need the same go-ahead as `BASE`'s). **Not in that budget:
+  the shared host cargo directory `/home/user/nightmonkey/target` (6.1 GB) grows with
+  each new worktree**, because the workspace crates are rebuilt per source path. Its
+  growth was not measured: record `du -sh /home/user/nightmonkey/target` before and
+  after the first `cargo test --workspace` in each part's worktree, subtract it from
+  what the build directories may use, and if a part cannot keep 3 GB free with one PR
+  build directory beside `BASE`, stop and tell the coordinating session. Delete only
+  this work's own build directories; `/home/user/nightmonkey/target` is not this work's
+  to delete. A shared `-DNIGHT_CARGO_TARGET_DIR` would
   cut a directory to about 0.1 GB and is **not** used: two source trees would then write
   the same artifact paths (`CMakeLists.txt:292-296`, `:307`, `:317`, `:335`), which is
   the contamination the provenance rule exists to exclude.
@@ -195,8 +256,9 @@ Points against the spec or the repository's rules, all in "Deviations and open p
 - **Proportion** (org.md): spec 9 sizes the work at about 10 + 170 lines (PR T), 240 to 320
   production lines (PR 2) and 70 to 100 (PR 3), in 2, 7 and 4 tasks. "Estimates" below has
   this plan's figures. A diff past about 2x its figure stops and goes to the user with
-  planned against actual. PR 2 is at org.md's seven-task limit: nothing in this revision
-  adds a task, and a task that turns out to need splitting goes to the user first.
+  planned against actual. PR 2 is at org.md's seven-task limit, and its Task 5 has two
+  red steps: both are reported **to the user** (D12). Nothing in this revision adds a
+  task, and a task that turns out to need splitting goes to the user first.
 - **Issue wording.** PR descriptions say "Part of #53" and "Refs #102", "Refs #103". No
   closing keyword stands next to an issue number anywhere.
 
@@ -210,6 +272,7 @@ Points against the spec or the repository's rules, all in "Deviations and open p
 | Which site index a hidden define has | `private_define_row`, on `next_prop_cache()` (`compiler/src/wasm/translate.rs:910-912`) | 2 |
 | When an inline define may replace the helper | one lowering function, called from `compiler/src/wasm/mir/lower/inst_runtime.rs:56-76` | 2 |
 | What a private-define row may hold and when it is written (the predicate's call and the publication) | `NightPopulatePrivateDefine`, called only from `night_runtime_init_elem` | 2 |
+| Whether a define is offered to the populate at all: a site index, and a **vouched** store | `night_runtime_init_elem` (the `cacheIdx != UINT32_MAX && vouched` gate, Task 4). A caller-specific input, not a part of the fill rule: the populate never sees an unvouched define | 2 |
 | Whether the environment has a generation word, and where it is | the environment's owner, `runtime/NightRuntime.cpp` (`RtEnv`, `InlineGen`, `:176`, `:808-810`), through one new accessor | 2 |
 | The fill predicate | one pure function in an engine-free header | 2 |
 | Emptying the site rows, moving the generation | `NightInvalidateSiteRows` (split out of `NightPurgeMovableCaches`, `runtime/NightRuntime.cpp:3825-3836`) | 2 |
@@ -225,8 +288,10 @@ Points against the spec or the repository's rules, all in "Deviations and open p
 
 **Preconditions.** Worktree `census-tooling` from `origin/yurt`; confirm the base is
 `3a3e6b6` or re-read the anchors. Search open and closed issues and PRs for `census-check`,
-`slowcall` and `night-test census` before starting and before opening the draft. Make
-`BD` and its provenance record first: T1's unit tests need no build, but T1's build-level
+`slowcall` and `night-test census` before starting and before opening the draft. **Remake
+`BASE` first** (Global constraints, "Engine builds and their provenance": ask for the
+deletion of `build-p1b`, or use the sibling directory), with its provenance record. Then
+make `BD` and its provenance record: T1's unit tests need no build, but T1's build-level
 check and T2's live test do (T2's red needs `BD` rebuilt from its red commit).
 
 **Out of scope for PR T.** Any call of `slow_census` from the hidden define or the check
@@ -367,7 +432,8 @@ carry `// |night-test| census=<arguments>` (spec 8.1 items 1, 4).
 The line becomes `night: mir slowcall {id} sid#{script} {block} {record}`. No lowering
 calls `slow_census` for these two ops until PR 2 and PR 3.
 
-**Red tests first.**
+**Red tests first.** (`slow_record` is called by `slow_census` from the red commit on,
+so the stub is not dead code and needs no attribute.)
 
 1. Rust, in `compiler/src/wasm/mir/lower/props.rs` (a test module, new; the file has
    none): `slow_record` of a hidden `InitElem` with and without the RANGES duty, of an
@@ -400,22 +466,50 @@ calls `slow_census` for these two ops until PR 2 and PR 3.
    Red: every new case fails with the runner's status 2 and
    `unknown night-test directive in ...: // |night-test| census=...`
    (`scripts/run-night-tests.sh:85`). Right reason: the directive is unknown.
-3. `LiveCensusTests` (needs `NIGHT_TEST_BUILD`), one new method on
-   `tests/fixtures/census/ctor.js`:
-   - **a positive rule on a record the program really has**: `--site REC=EXEC:MIN..MAX`
-     for one slow-call record of the constructor's script whose block ran, with EXEC and
-     the slow count read from the red run's own output and written into the test
-     (the existing live test pins 500 the same way, `:201-203`); the same rule with
-     EXEC + 1 must fail. This is what shows, live, that the block join and the kind-97
-     count are read; if no record of `ctor.js` has a slow count above 0, the test also
-     asserts a `--slow REC=0..0` pass and says in a comment that the nonzero count is
-     shown only by `SLOW`;
+3. `LiveCensusTests` (needs `NIGHT_TEST_BUILD`), one new method on **a third fixture,
+   `tests/fixtures/census/slow.js`** (new). Neither existing fixture can carry it:
+   `slow_census` is called only for `getprop.data`, `setprop.data`, the split primitive
+   ops, `getelem.data` and `setelem.data` (`compiler/src/wasm/mir/lower/props.rs:82`,
+   `:224`; `calls.rs:133`; `inst_access.rs:143`, `:225`), and the constructor of
+   `ctor.js` lowers to `guard.*`, `init_field`, `publish_layout` and `return` only
+   (`scripts/tests/test_census_check.py:24-46`), the one script of that program that
+   ran (`:6`). `exits.js` was not shown by reading to have such a site either (its read
+   `new P(i).x` need not lower to `getprop.data`), so it is not used.
+   - **The fixture**: one function compiled by the MIR pipeline whose body has one
+     by-name read, `function get(o) { return o.x; }`, called from a loop over receivers
+     of k different shapes (k = 4: object literals whose properties before `x` differ),
+     E times in all (E = 400, the shapes in turn), with the sum of the results asserted.
+     The read is to lower to `getprop.data x` (`compiler/src/wasm/mir/build/elems.rs:234-256`:
+     a by-name read whose name no known getter has), whose slow call runs when the
+     site's ways and the shared probe both miss (`props.rs:63-91`); the helper then
+     fills the ways, so the count is one per shape first seen, **predicted k, not run**.
+     The header comment states the sequence and that derivation.
+   - **a positive rule on that record**: `--site "getprop.data x=E:S..S"` for the read's
+     site in `get`'s script, with E and S read from the red run's own output and written
+     into the test (the existing live test pins 500 the same way, `:201-203`). **S must
+     be above 0 and E above S**; if S differs from the derivation, the header explains
+     it or the fixture is wrong. The same rule with `E + 1` must fail, and so must the
+     same rule with `S + 1..S + 1`. This is what shows, live, that the block join and the
+     kind-97 count are read;
    - `--slow js.rt.no.such.record=0..0` fails with exactly the one line
      `rule 4: no site has record js.rt.no.such.record` and no "without a block" line.
 
+   **Fallback for "no executing site".** If the red run's census has no `getprop.data x`
+   slow-call line whose block ran (the read was lowered another way), or its count is 0,
+   change the fixture, not the rule, in this order, each with the same derivation and the
+   same two failing variants: a by-name store on the k shapes (`setprop.data x`,
+   `props.rs:224`: a miss of the way and of the transition replay), then an indexed read
+   `o[i]` on a receiver that is not a dense array (`getelem.data`, `inst_access.rs:143`).
+   At most one hour for the three forms. If none gives an executing site with a count
+   above 0, **stop and report to the coordinating session** with the three census
+   outputs: the live positive rule is then not shown, and it is not replaced by a
+   `--slow REC=0..0` pass on a record that never ran (that shows only that the static
+   line parses, which `SLOW` already shows).
+
    `scripts/test-build-level.py`: `EXPECTED` 23 to **24**, in this red commit.
    Red (on `BD` rebuilt from the red commit): the checker reports every slow-call line as
-   lacking its block (run: that census has 124 slow-call lines), so both parts fail;
+   lacking its block (run on `ctor.js`: that census has 124 slow-call lines; `slow.js`
+   has at least the read's), so both parts fail;
    `test-build-level.py` prints `FAILED: ran 24 of 24, 0 skipped, 1 failed`.
 
 **The change.** `slow_record` and the block in the line (about 10 compiler lines). In the
@@ -479,8 +573,9 @@ session, on `BASE` under its provenance record; head totals on `BD` under its ow
 PR description: "Stack: 1/3. Part of #53." Production lines (about 10, compiler),
 maintained tooling (the checker's and the runner's logic, about 110) and test lines (about
 160) reported apart, against the spec's "about 10 + 170" (D7); the rule list of the
-checker; the recorded limit of `--site`; the new `EXPECTED`; D2 and D6 as decided at
-review; what was not run.
+checker; the recorded limit of `--site`; the new `EXPECTED`; the new fixture `slow.js`
+with its derivation and the count its red run gave; D2 and D6 as decided at review; what
+was not run.
 
 ---
 
@@ -660,7 +755,14 @@ map from the lowered instruction to its site index over a `next` source:
   different instructions get does depend on who asks first, since the indices are
   sequential; nothing asserts otherwise.)
 
-The red commit adds `PrivateRows` as a stub whose `row` calls `next` every time.
+The red commit adds `PrivateRows` as a stub whose `row` calls `next` every time. Nothing
+but the test uses the type until Task 3, so **in the red commit the stub is under
+`#[cfg(test)]`** (inside the test module, or with the attribute on the item): otherwise
+`cargo clippy --workspace --all-targets --locked -- -D warnings` fails the commit on
+dead code. Task 3 removes the attribute when it gives `Lower` the field. The same holds
+for any other red-commit stub that only its test calls: `#[cfg(test)]`, or a scoped
+`#[allow(dead_code)]` with a comment naming the task that removes it; never a
+crate-wide allow.
 The lowering-level test of spec 5.1 (four distinct indices, with an inlined copy) cannot
 be written before the helper has a site argument to read them from; it is Task 3's red
 test (D14).
@@ -776,7 +878,8 @@ run; the two commits are never shipped apart (the PR is squashed).
 
 **Files.**
 
-- `compiler/src/wasm/mir/lower.rs:360` (`struct Lower`): a `PrivateRows` field, and
+- `compiler/src/wasm/mir/lower.rs:360` (`struct Lower`): a `PrivateRows` field (the
+  type loses the `#[cfg(test)]` of Task 1's red commit), and
   `private_define_row(define_inst) -> u32`, which asks it with
   `self.atoms.next_prop_cache()` (the allocator `init_field` uses,
   `compiler/src/wasm/mir/lower/props.rs:676`). It is the only source of an index for a
@@ -886,8 +989,13 @@ in `runtime/NightInlineCaches.cpp`, which cannot see any of them. So:
 
   The caller supplies addresses and the before-samples; **the populate alone** reads the
   after-samples (`*genWord`, `JS::IsIncrementalGCInProgress(cx)`), calls the predicate and
-  writes the row. The decision to publish has one owner and no part of it is in the
-  helper.
+  writes the row. The fill rule (the predicate and the exact append) has that one owner.
+  **One gate is the helper's, and is named in "Owners": whether the define is offered to
+  the populate at all**, `cacheIdx != UINT32_MAX && vouched` below. `vouched` is the
+  helper's own knowledge of its store (it is not derivable from the object afterwards),
+  so it stays where it is computed and is not passed down; the `-nonextensible` mutant
+  ("the fill without the vouch test") is a patch of that line of the helper, not of the
+  populate.
 - `runtime/NightRuntime.cpp:4725-4741` (the end of `night_runtime_init_elem`):
 
   ```cpp
@@ -972,7 +1080,7 @@ lacks the collector rule and writes no row.
 |---|---|
 | each of the three predicate conditions dropped alone (idle before; generation equal; idle after) | the unit case (rows of the table) |
 | the populate without the fixed-slot test (admits a dynamic slot) | `-fixed-full`: slow calls drop to 1 |
-| the fill without the vouch test | `-nonextensible`: slow calls drop to 1 |
+| the fill without the vouch test (`&& vouched` dropped from the helper's gate) | `-nonextensible`: slow calls drop to 1 |
 | the row not purged by a major collection (`NightInvalidateSiteRows` zeroes nothing and the slice callback's purge skips the site region) | `-gc-major`: below `1 + k` |
 | both in-progress tests dropped | `-gc-inprogress`: the sum drops to 3 |
 | key not written to the row (the key word left zero) | `-key`: every define slow |
@@ -1188,7 +1296,8 @@ Step 0.1's, on `BASE`.
    `/home/user/nm-logs/1b-plan/r5/nochange-1b-r5.sh`; D13). The 1b script cannot be used
    as it is: it fails when the old build writes `private_inits` (its line 87; the base
    writes them now), strips those lines before comparing (line 77), and requires the MIR
-   text byte-equal (line 96), which PR 2 changes on purpose. The copy differs in exactly
+   text byte-equal (lines 97-98; line 96 is the comparison of the program output, which
+   stays), which PR 2 changes on purpose. The copy differs in exactly
    this:
    - *facts*: per program, `python3 tools/diff-facts.py --fail-on-diff OLD.facts
      NEW.facts` on the unstripped dumps (the tool takes two dump paths,
@@ -1208,6 +1317,16 @@ Step 0.1's, on `BASE`.
    `NOCHANGE_DOCTOR` on one facts line and on one MIR line; and a run with the hint mask
    switched off, which must fail on the hinted programs with "MIR differs" (it shows the
    gate sees the hint).
+
+**The evidence scripts are part of the evidence** (D13). `nochange-s2.sh`,
+`stamp-blocks.py` and the extended `analyzeS.py` (and `timeS.sh`, unchanged) are not in
+the repository, so: every evidence log that one of them produced starts with
+`sha256sum <script>` as run, the provenance record of the run lists the same hashes, and
+**the full text of each script is posted with the PR** (a comment or a collapsed block
+of the description, with its sha256), so that reviewers can read the checks behind the
+two stop conditions and the no-change gate. A script edited after a run it is quoted for
+invalidates that run: the hash in the log no longer matches the posted text, and the run
+is repeated.
 
 ### The census of the timed programs (spec 8.4; evidence, run by hand)
 
@@ -1298,7 +1417,8 @@ identities, and the census above.
 - the files of Task 6, in their three groups;
 - verification totals per line; the call-form program and its output;
 - under a heading "Measurement": census counts per program, the stamp-block check with
-  its controls, Priv/Pub against 1.50, and that 1.25 is PR 3's target.
+  its controls, Priv/Pub against 1.50, and that 1.25 is PR 3's target;
+- the text and sha256 of each evidence script (D13).
 
 ---
 
@@ -1419,13 +1539,23 @@ Nothing behind the cells has a literal of its own: C++ derives the three bases f
   `static_assert`s beside the existing ones (`:210-242`): each new offset is a multiple
   of 4; `hostPrivHookAddrOff >= hostArrayClassOff + 4`; `hostPrivHookDefaultOff ==
   hostPrivHookAddrOff + 4`; `hostPrivHookDefaultOff + 4 <= hostBuiltinCellsOff`;
-  `hostBuiltinCellsOff % 8 == 0`; `NightTaClassBase(0) == hostBuiltinCellsOff +
-  builtinCellBytes * builtinCellCount`.
-- `compiler/src/wasm/mod.rs`, beside `:1211`: the same relations as `const` assertions on
-  the generated `shape::` constants; the comments at `:1208` and `:1239` (they spell 64).
-- The compiler's tests address the block with literals: `64 + 8 * BC_COUNT` in the test
-  helpers (`compiler/src/wasm/translate.rs:4047-4062`, `:4222-4226`). They become the
-  constant in this commit (test lines).
+  `hostBuiltinCellsOff % 8 == 0`. **No assertion on `NightTaClassBase(0)`**: revision 2
+  had one that restated the function's own body (`runtime/NightRegionShape.h:246-249`)
+  and could not fail; the derived base is checked against a literal by the unit case
+  below (`72 + 8 * 30`).
+- `compiler/src/wasm/mod.rs`, beside `:1211`: the same **offset** relations as `const`
+  assertions on the generated `shape::` constants. The bases there are locals computed
+  from a run-time `prop_ic_gen_base` (`:1229-1241`), so they cannot be `const`
+  assertions and none is added for them; the comments at `:1208` and `:1239` (they spell
+  64).
+- The compiler's tests address the block with literals in the test helpers
+  (`compiler/src/wasm/translate.rs:4047-4062`, `:4222-4226`): the pattern
+  `64 + 8 * BC_COUNT` on **ten** lines (`:4047`, `:4049`, `:4053`, `:4055`, `:4057`,
+  `:4061`, `:4062`, `:4222`, `:4223`, `:4226`), **and the bare `builtin_cells_base: 64`
+  at `:4224`**, which is not of that form: left alone it would put the test helpers'
+  cells on top of the two new words. All eleven become the constant
+  (`HOST_BUILTIN_CELLS_OFF`, and sums from it) in this commit (test lines); grep the
+  test module for a remaining `64` that addresses the block before the commit.
 - `runtime/NightRuntime.cpp`, with the block's other words (`:1797-1804`): the `extern`
   declaration, and the two writes. Written unconditionally at install, before any
   compiled code runs.
@@ -1469,6 +1599,8 @@ found them at their new places (a wrong derived base fails the tests of typed ar
 |---|---|
 | the cells left at 64 with the two entries present (overlap) | the C++ `static_assert`: the runtime does not build; with that assertion removed, the Rust `const` assertion: the compiler does not build; each shown once |
 | the cells moved to 68 (misaligned) | both assertions, and the unit case |
+| `NightTaClassBase` derived from another constant (for example the old 64 as a literal) | the unit case's `72 + 8 * 30` |
+| `builtin_cells_base: 64` left in the test helpers | no build failure; a lowered-body test that reads a builtin cell's address, if one does; else review, and the grep above. Stated, not claimed as a kill |
 | one side's literal changed alone | not constructible: both sides read one header (`compiler/build.rs:145-210`); stated, not shown |
 
 **Commits.** `test: the host block reserves two words before the builtin cells` (red),
@@ -1553,6 +1685,23 @@ Verification: the nine lines of PR 2's Task 7, with these differences:
 - the no-change gate reads **empty** for both facts and MIR text (spec 8.5): the adapted
   script with its hint mask off, `OLD_BUILD` PR 2's head (a build of it: `BD` of
   `private-define-inline`, re-recorded) and `NEW_BUILD` this head.
+  - **Manifest: the list at PR 2's head**, not the `3a3e6b6` list of PR 2's Task 7:
+    `git ls-tree -r --name-only <PR 2's head> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort`
+    (N2 lines; the script must print that count and it must equal PR 2's N). With the
+    inherited list, PR 2's 15 to 18 new fixtures, the ones that exercise the define
+    this PR pairs with, would not be compared.
+  - **Addresses in the MIR text.** This PR moves every region behind the host block by
+    8 bytes (Task 2), so any run-time address printed in the MIR text differs between
+    the two builds. Today exactly one token is such an address and is masked: the method
+    cell of `method.load` (the 1b script's lines 83-84, kept in the copy, with its
+    count). "Empty" therefore means: empty after that one counted mask. If the diff shows
+    another address token, it is **not** masked ad hoc: name the instruction, add a mask
+    anchored on that instruction's line as the `method.load` one is, count the masked
+    lines on both sides (equal counts required) and print them for the PR, and report
+    the new mask in the description. A difference that is not an address shifted by
+    exactly 8 is a finding, not a mask.
+  - Negative control for this run: the script's `NOCHANGE_DOCTOR` on one MIR line of one
+    of PR 2's fixtures must fail (it shows the new manifest entries are compared).
 
 Census of the timed programs: PR 2's rules and stamp-block expectations, plus for every
 program each check site as
@@ -1595,7 +1744,7 @@ figure of this plan's first revision.
 | 2 | 6 mutants, fixtures | 0 | about 90 in existing files | 60 |
 | 2 | 7 verification | 0 | evidence only (three scripts outside the repository, about 30 lines each changed or new) | evidence only |
 | 3 | 1 red | 0 | 5 night files, about 220; `private-semantics.js` 15; shell function 30; Rust 60 | 200; 30; 45 |
-| 3 | 2 hook words | 25 to 35 | C++ case 15; 9 test literals | 25 to 35 |
+| 3 | 2 hook words | 25 to 35 | C++ case 15; 11 test literals | 25 to 35 |
 | 3 | 3 pairing, arm | 45 to 60 | Rust 15 | 45 to 60; 0 |
 | 3 | 4 verification | 0 | evidence only | evidence only |
 
@@ -1661,7 +1810,10 @@ user** are in the report of this revision.
   runtime; and the interpreter lane has no block. Task 2 is verified by the offset
   assertions on both sides and a unit case of the layout values; publication is shown in
   the compiled lane by `private-check-hook.js`'s bound once the arm reads the words. Spec
-  9 was edited to say so. **If the user wants Task 2 verified by behaviour on its own**,
+  9 (PR 3 task 2) carries that wording **marked as pending this answer**: revision 2
+  edited it as if it followed from decision 12, which it does not (review round 2, M3).
+  **Not decided.** Until the user answers, PR 3 Task 2 is planned as written here, and
+  the answer is recorded as spec 12 item 14 with spec 9 edited to match. **If the user wants Task 2 verified by behaviour on its own**,
   the cost is one always-compiled runtime accessor (about 6 lines and a declaration) and
   a `"state"` mode in the shell function (about 10 lines, AOT lane only): a small new
   mechanism that this revision was told not to add by itself.
@@ -1671,15 +1823,25 @@ user** are in the report of this revision.
   version. Everything the version covers is now one commit. The task count is unchanged;
   about 8 production lines move from Task 3 to Task 2. The spec's task list was not
   edited (it is not one of the user's decisions).
-- **D12. Task 5 has two red steps**, and the hint's `mir-has` directive is added there,
-  not in Task 1. Spec 9 says "first the round-trip and negative tests, failing; then the
-  rest". The negative and structural tests cannot fail for their own reason before the
-  syntax exists, so the syntax goes in first.
+- **D12 (for the user). Task 5 has two red steps**, and the hint's `mir-has` directive is
+  added there, not in Task 1. Spec 9 says "first the round-trip and negative tests,
+  failing; then the rest". The negative and structural tests cannot fail for their own
+  reason before the syntax exists, so the syntax goes in first. **With it, PR 2 is at
+  org.md's limit of seven tasks while one of them holds four commits**, and its Step 0
+  still has two items with real work (0.5, 0.6). org.md ("Proportion") makes a plan past
+  about seven independently verifiable steps a point to tell the user before review
+  ends: this is that notice. The plan keeps seven tasks (the spec's count) and does not
+  split PR 2; the alternative is to move the hint's syntax (Task 5's first two commits,
+  about 25 production lines, no behaviour) into a mechanical PR of its own ahead of
+  PR 2.
 - **D13. Three evidence scripts live outside the repository**, beside the existing
   `timeS.sh` and `analyzeS.py` in `/home/user/nm-logs/slice2/`: `stamp-blocks.py` (per
   block stamp counts and absence), `nochange-s2.sh` (the 1b gate adapted) and the
   extension of `analyzeS.py`. None is written yet; each has red controls named in Task 7.
-  They are not committed, like the timed programs themselves (spec 8.4). If the reviewers
+  They are not committed, like the timed programs themselves (spec 8.4). Because they
+  decide two stop conditions and one gate, **each script's sha256 is recorded in every
+  evidence log and provenance record of a run that used it, and its full text is posted
+  with the PR** (Task 7, "The evidence scripts are part of the evidence"). If the reviewers
   want the per-block rule in `tools/census-check.py`, it is a third task for PR T and goes
   to the user.
 - **D14. The allocator has two tests in two tasks.** Spec 9 task 1 says "the allocator's
@@ -1689,9 +1851,10 @@ user** are in the report of this revision.
   spec fixes only that it is printed and parsed.
 - **Open: spec and plan commits.** They are on `slice-2`; which PR carries them is the
   coordinating session's call. `BASE` depends on that worktree staying at base code.
-- **Open (noted by review): PR 2 is at the seven-task limit**, and its Step 0 still holds
-  two items with real work (0.5, 0.6). Nothing was added to it in this revision; 0.3 and
-  0.4 are gone.
+- **Open: deleting `/home/user/nm-engine/build-p1b`** needs the coordinating session's or
+  the user's go-ahead (an `rm` guard); without it `BASE` is a sibling directory and one
+  PR build directory fewer fits ("Engine builds", "Disk").
+- **The seven-task limit of PR 2** is D12, for the user.
 
 ## Not verified by this plan
 
@@ -1724,6 +1887,12 @@ user** are in the report of this revision.
   result, not repeated; PR 3 Task 1 is where it is first linked.
 - The evidence scripts (`stamp-blocks.py`, `nochange-s2.sh`, the `analyzeS.py` extension)
   are described, not written.
+- `tests/fixtures/census/slow.js` is described, not written or run: that its read lowers
+  to `getprop.data`, and its slow count, are predictions (T2 has the fallback).
+- That a remade `BASE` gives the same test totals as the hand-moved `build-p1b` did; no
+  number from the old directory is evidence (the table at the top records what was run
+  on it for planning only).
+- How much the shared host cargo directory grows per worktree.
 - Lines of `runtime/NightRuntime.cpp` cited from the spec only (the named rows' fills of
   #102, the nursery flag) were not opened beyond `:4004-4012`.
 
@@ -1808,3 +1977,36 @@ from about 230 to about 270 lines (the usage, argv, stress-zero and live cases).
 production estimate moves from 282 to 327 to 287 to 334 (the accessor, less the test-only
 switch that is no longer possible); 8 lines move from Task 3 to Task 2. PR 3 is unchanged.
 One fixture fewer in PR 2 (`-gc-infill`); three evidence scripts outside the repository.
+
+### Round 2, at `6234af6`: Claude, "changes required"; three minor findings and nits, no design finding
+
+**One reviewer so far.** Codex and Astra could not run in round 2: their service reported
+a usage limit until 2026-12-19. Their round-2 reviews are outstanding, and this revision
+is not covered by them; org.md's two-reviewer rule is not met for round 2 until they run
+(or the user waives them).
+
+The review (`plan2-r2.claude.final` in the session's scratchpad) confirmed the design,
+the host-block layout, the populate interface, both matrices and both pinned counts, and
+found round 1 otherwise resolved. Every point below was checked against the code or the
+files it names before it was acted on.
+
+| Finding | Disposition |
+|---|---|
+| M1: `BASE` (`build-p1b`) breaks the provenance rule the plan states: moved from `pr-1b` by a hand edit of its cache, then built prototype-patched sources (residue of Astra 9) | **Resolved**, Global constraints: confirmed (`diff` of `CMakeCache.orig.txt` against the cache: lines 272 and 359 only; `buildv.sh` runs `sed -i` on `slice-2`'s `NightRuntime.cpp` and builds in that directory; `pr-1b` is not in `git worktree list`). `BASE` is remade once before its first use, in place after an authorized deletion, or as a sibling directory with a tighter disk limit; the old directory is never evidence. **Not done here**: the deletion needs the coordinating session's or the user's go-ahead |
+| M2: T2 red test 3 names `ctor.js`, which has no executing slow-call site; the fallback did not cover that | **Resolved**, T2: confirmed (the five `slow_census` call sites; the constructor's recorded ops). A third fixture, `tests/fixtures/census/slow.js`, with a by-name read on k shapes, the count pinned from its red run and required to be above 0; a fallback of two other forms and then stop-and-report; no `0..0` substitute. `exits.js` is not used: reading did not show that it has such a site |
+| M3: the spec's section 9 (PR 3 task 2) was edited beyond the three decisions; D10 is still for the user | **Resolved by marking, not decided**: spec 9's sentence is marked pending the answer to D10, and D10 says so; the answer becomes spec 12 item 14 |
+| Nit: PR 3 Task 4's no-change gate names no manifest; the 8-byte shift and address tokens | **Resolved**, PR 3 Task 4: the list at PR 2's head; the one counted `method.load` mask (confirmed: the 1b script's lines 83-84), and the rule for another address token |
+| Nit: the `static_assert` on `NightTaClassBase(0)` cannot fail; Rust bases are locals | **Resolved**, PR 3 Task 2: removed (confirmed: `NightRegionShape.h:246-249`; `compiler/src/wasm/mod.rs:1229-1241`); the unit case's literal is the check; Rust asserts the offset relations only |
+| Nit: `builtin_cells_base: 64`; the pattern is on ten lines | **Resolved**, PR 3 Task 2: named (confirmed: `translate.rs:4224`; ten lines counted by grep); eleven literals in the estimate |
+| Nit: owner wording for the `vouched` gate | **Resolved**: an Owners row for the helper's gate, Task 4's text and the mutant's location. `vouched` is not passed to the populate |
+| Nit: red-commit stubs and clippy | **Resolved**, PR 2 Task 1: `#[cfg(test)]` on `PrivateRows` in the red commit, removed in Task 3; the general rule for test-only stubs. T2's `slow_record` stub is called by `slow_census` and needs none |
+| Nit: the MIR comparison is the 1b script's lines 97-98 | **Resolved**, Task 7 item 9 (confirmed: line 96 compares the program output) |
+| Nit: D12 and the seven-task limit are not marked for the user | **Resolved**: D12 is "for the user", with the notice org.md asks for and the alternative |
+| Nit: D13, the scripts' sha256 and text | **Resolved**, Task 7, D13 and PR 2's description |
+| Nit: spec section 12's item order | **Resolved** in the spec: 9, 10, 11, 12, 13 |
+| Nit: the cargo directory's growth is not in the disk budget | **Resolved**, "Disk": named, measured per part, with a stop |
+
+**Consequences for size.** Task counts unchanged: 2, 7, 4. PR T gains one fixture file
+(about 12 lines) and no test method beyond the one already counted (`EXPECTED` stays 24).
+PR 3 Task 2 loses one assertion and names two more test literals. No production estimate
+changes.
