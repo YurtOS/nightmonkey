@@ -1,5 +1,6 @@
 // |night-test| lane-marker=required
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
+// |night-test| mir-has=entry L
 // |night-test| census=--site js.rt.initelem:hidden=41:2..2
 //
 // The helper and the inline arm of a hidden define leave the same class

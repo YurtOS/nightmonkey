@@ -6473,6 +6473,198 @@ b9:
         );
     }
 
+    /// A hidden define with the immediates `imm` (its attrs, then its hint)
+    /// in a module with the layouts `layouts`.
+    fn hinted_define_mir(layouts: &str, imm: &str) -> crate::mir::Module {
+        crate::mir::parse(&format!(
+            "module {{
+{layouts}
+}}
+func @s1 (formals=3, locals=0, depths={{0:0}}) {{
+  root entry b0
+b0(v0: obj{{Function(s1)}}, v1: val, v2: val, v3: val, v4: val):
+  js.rt.initelem v1, v2, v4 {imm} -> ok_clean b1, ok_dirty b1, err b9
+b1:
+  return v1
+b9:
+  v5 = const.val dead
+  exit.throw pc=0 this=v5 args=[v5, v5, v5] locals=[] rval=v5 stack=[]
+}}
+"
+        ))
+        .expect("the MIR parses")
+    }
+
+    /// Spec 5.2: the hint's fact about the module is checked by the
+    /// lowering. A hint that names an entry of a row that is not a private
+    /// name's slot, a layout the module lacks, an entry the class word has
+    /// no bit for, or a layout with no early key is rejected, whatever made
+    /// the MIR.
+    #[test]
+    fn a_hint_the_module_does_not_bear_out_is_rejected() {
+        let (mut m, h) = module_with_helpers();
+        let rows = "  layout L3 = { a: val{int32}, priv, b: val{int32} }
+  layout L4095 = { priv, a: val{int32} }";
+        let mut failures = Vec::new();
+        for (imm, why) in [
+            ("1, entry L3, 0", "is not a private name's slot"),
+            ("1, entry L9, 1", "names no layout"),
+            ("1, entry L3, 16", "is past the class word's field bits"),
+            ("1, entry L4095, 0", "has no early key"),
+        ] {
+            let mm = hinted_define_mir(rows, imm);
+            match lower_mir_into(&mut m, h, &mm) {
+                Ok(_) => failures.push(format!("`{imm}` was lowered")),
+                Err(e) if !(e.contains("js.rt.initelem's hint") && e.contains(why)) => {
+                    failures.push(format!("`{imm}` was rejected with: {e}"))
+                }
+                Err(_) => {}
+            }
+        }
+        // The control: the same body with a hint the module bears out, and
+        // with none.
+        for imm in ["1, entry L3, 1", "1"] {
+            if let Err(e) = lower_mir_into(&mut m, h, &hinted_define_mir(rows, imm)) {
+                failures.push(format!("`{imm}` was rejected with: {e}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Where a body defines each value of the form `op(x, c)` with `x`
+    /// matching `inner` and `c` the constant `konst`: positions in the
+    /// body's value order, which is the order of emission.
+    fn positions_of(
+        body: &waffle::FunctionBody,
+        op: Operator,
+        inner: impl Fn(&waffle::ValueDef) -> bool,
+        konst: u32,
+    ) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (at, (_, def)) in body.values.entries().enumerate() {
+            let waffle::ValueDef::Operator(o, args, _) = def else {
+                continue;
+            };
+            let args = &body.arg_pool[*args];
+            if *o == op
+                && args.len() == 2
+                && inner(&body.values[body.resolve_alias(args[0])])
+                && i32_const(body, args[1]) == Some(konst)
+            {
+                out.push(at);
+            }
+        }
+        out
+    }
+
+    /// What the arm of a hidden define with the immediates `imm` holds, in
+    /// a module whose layout L3 is `[a, priv, b]`: the constants its word is
+    /// compared with under the second case's mask and under the first's;
+    /// where it computes `(w & !RANGES) | 1 << 1`; where it compares the
+    /// row's slot offset with entry 1's; where it forms the address of its
+    /// value store (the object plus the row's slot offset).
+    fn define_arm_shape(imm: &str) -> (Vec<u32>, Vec<u32>, [Vec<usize>; 3]) {
+        use crate::wasm::mir::abi::{
+            CLASS_WORD_CLOSED, CLASS_WORD_RANGES, CLASS_WORD_SENTINEL, CLASS_WORD_SLOTS,
+            FIXED_SLOTS_BASE, IC_TRANS_SLOTOFF,
+        };
+        let (mut m, h) = module_with_helpers();
+        let rows = "  layout L3 = { a: val{int32}, priv, b: val{int32} }";
+        let body =
+            lower_mir_into(&mut m, h, &hinted_define_mir(rows, imm)).expect("the body lowers");
+        let slot_load = |d: &waffle::ValueDef| {
+            matches!(
+                d,
+                waffle::ValueDef::Operator(Operator::I32Load { memory }, ..)
+                    if memory.offset == IC_TRANS_SLOTOFF
+            )
+        };
+        let and_keep = |d: &waffle::ValueDef| {
+            let waffle::ValueDef::Operator(Operator::I32And, args, _) = d else {
+                return false;
+            };
+            i32_const(&body, body.arg_pool[*args][1]) == Some(!CLASS_WORD_RANGES)
+        };
+        let mut stores = Vec::new();
+        for (at, (_, def)) in body.values.entries().enumerate() {
+            if let waffle::ValueDef::Operator(Operator::I32Add, args, _) = def {
+                if slot_load(&body.values[body.resolve_alias(body.arg_pool[*args][1])]) {
+                    stores.push(at);
+                }
+            }
+        }
+        (
+            masked_eq_consts(&body, CLASS_WORD_SENTINEL | KEY_FIELD | CLASS_WORD_SLOTS),
+            masked_eq_consts(
+                &body,
+                CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES,
+            ),
+            [
+                positions_of(&body, Operator::I32Or, and_keep, 1 << 1),
+                positions_of(&body, Operator::I32Eq, slot_load, FIXED_SLOTS_BASE + 8),
+                stores,
+            ],
+        )
+    }
+
+    /// Spec 5.4, on a field that is not last (JavaScript cannot read the
+    /// word between two inlined fields): a define hinted `(K, 1)` of a
+    /// three-entry row has the second case of the class-word rule, with
+    /// K's own key under the mask `SENTINEL | KEY_FIELD | SLOTS` and the
+    /// update `(w & !RANGES) | 1 << 1`; a define without the hint has the
+    /// first case only. Emitted constants, not behaviour.
+    #[test]
+    fn a_hinted_define_lowers_the_second_word_case() {
+        use crate::wasm::mir::abi::{CLASS_WORD_SENTINEL, CLASS_WORD_SLOTS, EARLY_KEY_SHIFT};
+        let key = crate::wasm::mir::stamp::early_key(3).unwrap();
+        let (keyed, first, [update, _, stores]) = define_arm_shape("1, entry L3, 1");
+        assert_eq!(
+            hex_list(&keyed),
+            hex_list(&[CLASS_WORD_SENTINEL | (key << EARLY_KEY_SHIFT) | CLASS_WORD_SLOTS]),
+            "the second case compares the word with K's key and SLOTS"
+        );
+        assert_eq!(update.len(), 1, "one update `(w & !RANGES) | 1 << 1`");
+        assert_eq!(first, [0], "the first case is still there");
+        assert_eq!(stores.len(), 2, "a value store for each case");
+        let (keyed, first, [update, _, stores]) = define_arm_shape("1");
+        assert_eq!((keyed.len(), update.len()), (0, 0), "no hint, no case");
+        assert_eq!((first, stores.len()), (vec![0], 1));
+    }
+
+    /// Spec 5.4: the second case needs the slot. The hinted define compares
+    /// the row's slot offset with entry 1's (`FIXED_SLOTS_BASE + 8 * 1`)
+    /// before the arm's first store. (No JavaScript reaches a slot that
+    /// disagrees with a hint that was kept.)
+    #[test]
+    fn a_hinted_define_compares_the_rows_slot_before_any_store() {
+        let (_, _, [_, slot, stores]) = define_arm_shape("1, entry L3, 1");
+        assert_eq!(slot.len(), 1, "one compare of the row's slot");
+        assert!(
+            stores.iter().all(|&s| slot[0] < s),
+            "the compare at {slot:?} comes before the stores at {stores:?}"
+        );
+        let (_, _, [_, slot, _]) = define_arm_shape("1");
+        assert_eq!(slot.len(), 0, "a define without the hint has none");
+    }
+
+    /// Evidence for `tests/jit-test/night/private-define-word-range.js`,
+    /// not a red test (it passes before the arm's second case exists): the
+    /// word a `new` allocates for a `[P, a]` layout with a range claim on
+    /// `a` has RANGES, which is what the private define's helper path
+    /// clears and the arm must clear too; without the claim it has not.
+    #[test]
+    fn alloc_word_of_a_ranged_row_has_ranges() {
+        use crate::wasm::mir::abi::{CLASS_WORD_RANGES, CLASS_WORD_SENTINEL, CLASS_WORD_SLOTS};
+        let (_, helpers) = module_with_helpers();
+        let claim = Some(crate::opsem::ValueRange::new(0, 7));
+        let ranged = alloc_word_with(helpers, 3, vec![None, claim]);
+        let plain = alloc_word_with(helpers, 3, vec![None, None]);
+        assert_eq!(ranged, plain | CLASS_WORD_RANGES, "{ranged:x} {plain:x}");
+        assert_eq!(plain & CLASS_WORD_RANGES, 0, "{plain:x}");
+        let live = CLASS_WORD_SENTINEL | CLASS_WORD_SLOTS;
+        assert_eq!(ranged & live, live, "{ranged:x}");
+    }
+
     /// One MIR function whose body is `op` on `this`.
     fn one_op_mir(op: &str) -> crate::mir::Module {
         crate::mir::parse(&format!(
@@ -6520,6 +6712,15 @@ b0(v0: obj{{Function(s1)}}, v1: val):
     /// The allocation word of a `new` whose callee is the constructor of
     /// the layout with early key `k`.
     fn alloc_word_of(helpers: Helpers, k: u32) -> u32 {
+        alloc_word_with(helpers, k, vec![None])
+    }
+
+    /// The same, for a row with these range claims.
+    fn alloc_word_with(
+        helpers: Helpers,
+        k: u32,
+        ranges: Vec<Option<crate::opsem::ValueRange>>,
+    ) -> u32 {
         let source = Source {
             objects: Vec::new(),
             global_object: None,
@@ -6536,7 +6737,7 @@ b0(v0: obj{{Function(s1)}}, v1: val):
                 layout_id: k - 1,
                 fields: Vec::new(),
                 masks: vec![Claim::NONE],
-                ranges: vec![None],
+                ranges,
                 prefix_keys: Vec::new(),
                 ext_bound: 0,
                 closable: false,

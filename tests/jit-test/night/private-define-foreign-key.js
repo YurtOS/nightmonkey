@@ -1,5 +1,6 @@
 // |night-test| lane-marker=required
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
+// |night-test| mir-has=entry L
 // |night-test| census=--site js.rt.initelem:hidden=23:4..4 --site js.rt.initelem:hidden=23:4..4 --site js.rt.initelem:hidden=20:1..1 --allow-exit 50:73
 //
 // The second case of the arm's class-word rule needs the word's key (spec
