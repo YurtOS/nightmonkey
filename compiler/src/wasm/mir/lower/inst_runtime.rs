@@ -71,6 +71,14 @@ impl<'a> Lower<'a> {
                             }
                             _ => {}
                         }
+                        // Only a hidden define has the arm that checks
+                        // and uses a hint (the builder gives one to no
+                        // other define).
+                        if hint.is_some() && attrs != crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
+                            return Err(format!(
+                                "BUG: js.rt.initelem's hint: attrs {attrs} is not a hidden define"
+                            ));
+                        }
                         // A hidden define: its site's row inline, then the
                         // helper with the site.
                         let site = if attrs == crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
