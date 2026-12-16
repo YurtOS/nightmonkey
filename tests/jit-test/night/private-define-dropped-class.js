@@ -4,28 +4,41 @@
 // and claims no mutant: it could show a stale key in a row only if an
 // address were reused.
 //
-// Sequence, R = 4 times: evaluate the class expression, W = 20
-// constructions over fresh `{}`, check the field through that class and
-// that no earlier receiver has it, drop the class, gc().
+// Nothing outlives a round that holds the round's private name: the class
+// and every receiver that gets its field are locals of `round`, which
+// returns before the gc(). The weak references show that the class and its
+// last receiver were collected (they do not show the symbol's address was
+// freed or reused). `ref` is the reference receiver for the negative brand
+// check; no class ever defines its field on it.
+//
+// Sequence, R = 4 times: evaluate the class expression, check that `ref`
+// lacks the field, W = 20 constructions over fresh `{}` each checked through
+// that class, return, gc().
 const W = 20, R = 4;
 class Base { constructor(o) { return o; } }
 function make(base, v) { return class extends base { #x = v; static has(o) { return #x in o; } static get(o) { return o.#x; } }; }
-var old = {};
-(function () { const K0 = make(Base, -1); new K0(old); assertEq(K0.get(old), -1); })();
-gc();
-var sum = 0;
-for (var r = 0; r < R; r++) {
-  var K = make(Base, r);
-  assertEq(K.has(old), false);
-  for (var i = 0; i < W; i++) {
-    var o = {};
+const ref = {};
+const weak = [];
+function round(r) {
+  const K = make(Base, r);
+  assertEq(K.has(ref), false);
+  let s = 0, o;
+  for (let i = 0; i < W; i++) {
+    o = {};
     new K(o);
     assertEq(K.has(o), true);
-    sum += K.get(o);
+    s += K.get(o);
   }
-  new K(old);
-  assertEq(K.get(old), r);
-  K = null;
-  gc();
+  weak.push(new WeakRef(K), new WeakRef(o));
+  return s;
 }
+var sum = 0;
+for (var r = 0; r < R; r++) {
+  sum += round(r);
+  clearKeptObjects();
+  gc();
+  assertEq(weak.length, 2 * (r + 1));
+  for (const w of weak) assertEq(w.deref(), undefined);
+}
+assertEq(Object.getOwnPropertyNames(ref).length, 0);
 assertEq(sum, W * (0 + 1 + 2 + 3));
