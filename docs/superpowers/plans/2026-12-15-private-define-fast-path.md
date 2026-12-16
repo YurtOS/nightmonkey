@@ -288,6 +288,7 @@ Points against the spec or the repository's rules, all in "Deviations and open p
 | Whether a define is offered to the populate at all: a site index, and a **vouched** store | `night_runtime_init_elem` (the `cacheIdx != UINT32_MAX && vouched` gate, Task 4). A caller-specific input, not a part of the fill rule: the populate never sees an unvouched define | 2 |
 | Whether the environment has a generation word, and where it is | the environment's owner, `runtime/NightRuntime.cpp` (`RtEnv`, `InlineGen`, `:176`, `:808-810`), through one new accessor | 2 |
 | The fill predicate | one pure function in an engine-free header | 2 |
+| Whether a row already holds a define, so that nothing is offered to the populate (**added 2026-12-16, user decision; D15, Task 8**) | `NightPrivateDefineRowHolds`, a pure function in the same header, read off the row by `NightPrivateDefineRowHeld` beside the populate (`runtime/NightInlineCaches.cpp`); the helper only asks, before it samples | 2 |
 | Emptying the site rows, moving the generation | `NightInvalidateSiteRows` (split out of `NightPurgeMovableCaches`, `runtime/NightRuntime.cpp:3825-3836`) | 2 |
 | "This site's define is entry `i` of K" | the function split out of `ctor_note_private_add` (`compiler/src/wasm/mir/build/ctors.rs:251-276`) | 2 |
 | The class word after a private add | two engine-path owners plus the arm's case 2: the user's recorded exception (spec 7, spec 12 item 8) | 2 |
@@ -659,6 +660,9 @@ was not run.
 ---
 
 # Part 2: the inline private define (PR 2, 7 tasks)
+
+**Amended after approval (2026-12-16, user decision; D15):** PR 2 has an eighth task, added
+after Task 7's first measurement: "Task 8", after Task 7 below.
 
 **Preconditions.** PR T's head is reviewed (it need not be merged: this branch is stacked
 on it). Worktree `private-define-inline` from the head of `census-tooling`; `BD` and its
@@ -1340,7 +1344,8 @@ Step 0.1's, on `BASE`.
    allocator's unit test, the signature test, the lowered-rows test, the round trip and
    the three or four of Task 5's second step; report exact totals per `test result:` line,
    0 failed); `cargo clippy --workspace --all-targets --locked -- -D warnings`.
-2. `python3 scripts/test-layout-table.py "$BD"`: `layout-table: 106 passed`.
+2. `python3 scripts/test-layout-table.py "$BD"`: `layout-table: 106 passed`
+   (**107 after Task 8**, amended 2026-12-16).
 3. `python3 scripts/test-build-level.py "$BD"`: `ok: ran 24 of 24, 0 skipped, 0 failed`
    (this PR adds no method to its two modules). `python3 -m unittest discover -s
    scripts/tests`: the base's failures and no other.
@@ -1472,6 +1477,58 @@ on a synthetic log.
 
 Report: the 15 programs on both builds, Priv/Pub and PrivSum/PubSum with ranges, build
 identities, and the census above.
+
+## Task 8: the helper skips a populate that would store what the row holds
+
+**Added after approval (2026-12-16, user decision "Skip the refill"; spec 5.5 step 0, spec
+12 item 15; D15).** Task 7's census found P5priv's one define site all slow (14,100,000 of
+14,100,000) and the program about 38 to 44 ns slower than the base: its row fills at the
+first call and the arm declines every receiver by its class word, so each call sampled
+the collector and ran the populate for a row that already held the same shape and key
+(`/home/user/nm-logs/slice2/pr2/p5priv-investigation/`,
+`/home/user/nm-logs/slice2/pr2/task7/p5priv-probe/NOTES.txt`).
+
+**The change.** `night_runtime_init_elem`, before its samples: if the site's row already
+holds (the receiver's shape, the key), it takes no sample and does not call the populate.
+No new word case, no layout change; rule G1 and what a row may hold are unchanged.
+
+- `runtime/NightSiteRows.h`: `NightPrivateDefineRowHolds(rowOldShape, rowKey, shape,
+  key)`, true only when both pairs are equal (the arm's two compares).
+- `runtime/NightInlineCaches.cpp`, `.h`, beside the populate:
+  `NightPrivateDefineRowHeld(row, obj, id)` reads the row's old shape and its key word
+  (the region-shape constant) and calls the predicate.
+- `runtime/NightRuntime.cpp`, the helper: `genWord` is cleared when the row is held, with
+  the soundness argument in a comment (a skipped write changes no row; the same old shape
+  and key give the same add, spec 5.8).
+- `tests/runtime/layout_table_test.cpp`: one case, two defines against the nine rows of
+  (empty, this, other shape) x (zero, this, other key), one true of each nine;
+  `scripts/test-layout-table.py`: `EXPECTED` 106 to **107**.
+- `tests/jit-test/night/private-define-key.js`: the second key is defined twice (22
+  executions, 2 slow calls), so that the refill after a miss on the key is observed.
+
+**Red first.** The unit case with the predicate as a stub that returns `false` (today's
+behaviour): `layout-table tests: 106 passed, 1 failed`, `layout-table: FAILED (exit 1)`.
+No behaviour fixture can show the skip itself: a skipped and a repeated populate leave the
+same row, and the census counts slow calls, not populates. **"Never skip" is a timing-only
+survivor.** The opposite direction is shown instead: "always skip" must be killed by the
+existing fixtures.
+
+**Kills.**
+
+| Mutant | Killed by |
+|---|---|
+| the predicate always true (always skip: no row is ever filled) | the unit case; and the census of every fixture with a warmed define (tier A: 22 files fail) |
+| the predicate ignores the key | the unit case; `private-define-key.js` (3 slow calls for 2), with the second define of the second key added here |
+| the predicate ignores the shape | the unit case; `private-define-shape.js` (21 slow calls) |
+| the predicate always false (never skip) | **none: timing only**, recorded |
+
+**Verification.** Task 7's items again at the new head, the census and the timing again,
+and the investigation's three probes. P5priv's census line is expected all slow (spec
+8.4, amended): `--site js.rt.initelem:hidden=14100000:14100000..14100000`.
+
+**Commits.** `test: the private-define row's holds predicate's truth table` (red), `feat:
+the helper skips the populate when the row already holds the define`, `test: the key
+fixture defines its second key twice`, then the documents.
 
 ## PR 2: description
 
@@ -1658,7 +1715,9 @@ runs after it was read at those two places and not traced further.
 engine-free and includes runtime headers directly, `:22`), written against constants that
 exist today so that it needs no stub: the builtin cells start at 72, a multiple of 8;
 every pre-existing named word of the block before them ends at or before 64; `NightTaClassBase(0)` is
-`72 + 8 * 30`. `scripts/test-layout-table.py:14`: `EXPECTED` 106 to **107**.
+`72 + 8 * 30`. `scripts/test-layout-table.py:14`: `EXPECTED` 106 to **107**
+(**amended 2026-12-16, D15: PR 2's Task 8 added a case, so 107 to 108 here, the red line
+reads `107 passed, 1 failed` and the green line `108 passed`, also in Task 4 below**).
 Red: the program prints `layout-table tests: 106 passed, 1 failed`, the script
 `layout-table: FAILED (exit 1)`. Right reason: the cells are at 64 and nothing is
 reserved. This is a test of layout values, not of behaviour; the behaviour is Task 3's
@@ -1873,6 +1932,7 @@ figure of this plan's first revision.
 | 2 | 5 hint, case 2 | 85 to 100 | Rust 115; 4 to 5 directive lines | 85 to 100; 110 |
 | 2 | 6 mutants, fixtures | 0 | about 90 in existing files | 60 |
 | 2 | 7 verification | 0 | evidence only (three scripts outside the repository, about 30 lines each changed or new) | evidence only |
+| 2 | 8 the pre-check (**added 2026-12-16, D15**) | about 20 (as committed: 41 added lines in four runtime files, 23 of them comments) | C++ 32; one fixture, 12 lines added and 8 removed | none |
 | 3 | 1 red | 0 | 5 night files, about 220; `private-semantics.js` 15; shell function 30; Rust 60 | 200; 30; 45 |
 | 3 | 2 hook words | 25 to 35 | C++ case 15; 11 test literals | 25 to 35 |
 | 3 | 3 pairing, arm | 45 to 60 | Rust 15 | 45 to 60; 0 |
@@ -1986,6 +2046,35 @@ reported to the user by the coordinating session and are not user decisions.
 - **D14. The allocator has two tests in two tasks.** Spec 9 task 1 says "the allocator's
   Rust test of 5.1 failing". The unit test of the map is red in Task 1; the lowering-level
   test with four distinct indices needs the helper's site argument and is red in Task 3.
+- **D15 (user decision, 2026-12-16: "Skip the refill"). PR 2 gets an eighth task after
+  its first measurement: the helper's pre-check (Task 8; spec 5.5 step 0, 5.9, 8.4, spec
+  12 item 15).** Task 7 at `da1062e` passed its stop conditions for Priv/Pub (median
+  1.418) but found P5priv's define site all slow and the program slower than the base;
+  spec 8.4's "a site that can never fill ... none is expected" was false for it, and spec
+  5.9's guess for a populate (under 10 ns) was about four times too low. The user chose
+  the smallest change: no refill of a row that already holds the define. Consequences
+  recorded here: (a) **PR 2 is past org.md's seven-task limit by one task**; the user
+  added the task, and it is one predicate, one call and one unit case; (b) P5priv's census
+  line is **expected all slow** in PR 2 and is reported, not a stop; (c) "never skip" is a
+  timing-only mutant survivor; (d) the unit-case count is 107 at PR 2's head, so PR 3
+  Task 2 goes 107 to 108; (e) a define whose populate is *refused* (a dynamic slot) still
+  pays the samples and the populate's tests on every call, which this decision does not
+  change; (f) `private-define-key.js` was extended by one construction so that "the
+  predicate ignores the key" is killed by a fixture and not by the unit case alone.
+- **D16 (user decision, 2026-12-16: "Keep, record why"). The `Ty::Ctor` arm of
+  `ctor_private_entry` stays as a recorded mutant survivor** (spec 5.2, amended; spec 12
+  item 16). Mutant m7a of Task 5 survives every test and Task 6's seven fixture attempts
+  (`/home/user/nm-logs/slice2/pr2/task6/ctor-form/NOTES.txt`): a class constructor is
+  never inlined (`compiler/src/wasm/mir/build/calls/inline.rs:484-485`), so the check
+  before a row entry's define is a fence in a standalone body with no `Ty::Obj` slot
+  (`build/calls/emit.rs:162-169`) and demotes the receiver to the `Ty::Val` form
+  (`build/exits.rs:9-25`); the `Ty::Ctor` form reaches the function only in an inlined
+  initializer function, whose private is no row entry. No code change.
+- **Noted, not changed: a stale comment in `NightAddPropCheck`**
+  (`runtime/NightRuntime.cpp:7874` at PR 2's head: "A keyless sentinel never seeds
+  SLOTS"). The compiler does seed SLOTS on a keyless construct-time word
+  (`compiler/src/wasm/mir/stamp.rs:93-98`); P5priv's word `c0030000` is one. The function
+  is not touched by this PR; the comment is left for a follow-up issue.
 - **Open: where the hint's text goes in the op's line** (`, entry L<K>, <i>` here). The
   spec fixes only that it is printed and parsed.
 - **Open: spec and plan commits.** They are on `slice-2`; which PR carries them is the
@@ -2193,3 +2282,19 @@ T1 moves two edited test lines from its red commit to its green commit. PR 3's c
 no-change script gains the pair check (about 15 lines, evidence, outside the repository).
 
 ### Round 3, at `364cfb0`: Claude, Codex and Astra all APPROVED; nits applied in this commit
+
+### After the approval: Task 8 and the `Ty::Ctor` survivor (2026-12-16)
+
+No review round on this document; the amendments are reviewed with PR 2. They follow two
+decisions of the user, made after Task 7's first measurement at `da1062e` (spec 12 items
+15 and 16).
+
+| Point | Edit |
+|---|---|
+| "Skip the refill": P5priv's row fills and never hits, and every slow call repeated the populate | Task 8 added after Task 7; an Owners row; D15; the Estimates row; Task 7 item 2 and PR 3 Task 2 and Task 4 for the unit-case count (107, then 108) |
+| "Keep, record why": the `Ty::Ctor` arm of `ctor_private_entry` | D16; no task |
+| A stale comment found while reading (`NightAddPropCheck`) | noted under "Deviations and open points"; not changed |
+
+**Consequences for size.** PR 2: eight tasks, about 20 production lines more (39 added
+lines with comments), one unit case, one fixture extended. PR T and PR 3: unchanged, but
+for PR 3's unit-case count.
