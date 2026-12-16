@@ -489,10 +489,15 @@ row as it was.
 - *No add side effect.* No `addProperty` class hook; not watched for property adds
   (`ff:vm/Watchtower.h:66-70`). No condition is needed for the engine's
   dictionary-conversion heuristic: the two conditions above exclude it (5.8). The populate
-  asserts that in debug builds, in the engine's own null-safe form:
-  `!map || map->numPreviousMaps() < NumPrevMapsConsiderDictionary`, where `map` is the old
-  shape's property map, which is null for an object with no property yet
-  (`ff:vm/Shape.cpp:199-202`).
+  neither tests nor asserts it; a comment at the append test states the fixed-slot
+  argument (`runtime/NightInlineCaches.cpp:197-202`): a shared map holds one property per
+  slot of the span, plus at most the slotless custom data properties of an array or
+  arguments object, and the new slot is a fixed slot, so the span is below 16 and the map
+  is far short of the 32 previous maps (256 properties) at which the engine first
+  considers a conversion. (Amended in PR 2's code review, round 2: this item asked for a
+  debug assertion on the old map's previous-map count. Round 1 deleted the one that was
+  written: it named a member of the wrong class, and no build of this repository defines
+  `DEBUG`, so it was never compiled.)
 
 The shapes and the key are read from the rooted receiver and id after the define; the old
 shape's address is the one read in step 1, which the collector rule proves is still that
@@ -827,8 +832,15 @@ calls, or Priv/Pub is above 1.50, the work stops and returns to the user with th
   PR 2 (8.4). No new word case was added for it (the user's decision: skip the refill,
   nothing else). A populate that is *refused* (a dynamic slot, for example) writes
   nothing: the row stays as it was, empty or as a fixed-slot receiver of another shape
-  left it. It never holds the refused shape, so the pre-check does not apply and that
-  define still pays the samples and the populate's tests each time.
+  left it. After a dynamic-slot refusal it never holds the refused shape (no populate
+  accepts a transition from it: its next slot is dynamic whatever the key), so the pre-check does not apply and that
+  define still pays the samples and the populate's tests each time. That is a fact about
+  that refusal, not about every one: a refusal for the collector's state (5.7) can leave
+  a row that holds the refused define's old shape with another key (the row held
+  `(S, K1)` and the define `(S, K2)` was refused in the collector's prepare phase, before
+  marking empties the row). The general invariant is the one of 5.5: a refusal writes
+  nothing, and a permitted refill for a shape and key the row holds reproduces the held
+  transition.
 - **A program that is always collecting.** While a collection is in progress every private
   define takes the helper (5.7): head's speed plus the failed compares. To be measured.
 - **A site that never hits.** A computed-key method (`[k]() {}`) is also an
@@ -1997,3 +2009,12 @@ that PR 3's unit-case count starts one higher.
 |---|---|
 | Astra 5: the pre-check's soundness and "a refused populate leaves the row empty" overstate the refusal case | 5.5 and 5.9: a refusal writes nothing (a row warmed by another receiver stays), and any permitted refill for this shape and key would reproduce the held transition; the skipped populate may itself have been a refusal (a collection started during the define) |
 | Codex 5: "one fixture line" | the size line above: 12 lines added, 8 removed |
+
+### PR 2 code review, round 2, at `6ea7b55` (2026-12-16)
+
+Claude approved; Codex and Astra "changes required". No production finding.
+
+| Point | Edit |
+|---|---|
+| Codex (medium): 5.5 still required the debug assertion on the previous-map count that round 1 deleted (`ad50af7`) | 5.5, "No add side effect": the requirement is replaced by the fixed-slot argument the code states in a comment (`runtime/NightInlineCaches.cpp:197-202`), with a note of the amendment. The entry for Astra 4 in round 2 of this document's own review (above) is history and stays as written |
+| Codex (low): 5.9's "It never holds the refused shape" is true of a dynamic-slot refusal only (a row holding `(S, K1)` stays when a define `(S, K2)` is refused in the collector's prepare phase) | 5.9: the sentence is scoped to dynamic-slot refusals; the general invariant (a refusal writes nothing; a permitted refill reproduces the held transition) is restated beside it |

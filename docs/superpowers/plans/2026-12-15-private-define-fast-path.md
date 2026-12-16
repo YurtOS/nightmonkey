@@ -1129,8 +1129,14 @@ in `runtime/NightInlineCaches.cpp`, which cannot see any of them. So:
   constant equals the offset of `FillTransRow`'s first prototype word, `:922`, so the C++
   side is tied to the same constant as the compiler), the remaining words zero. The
   `static_assert` on
-  `!IsNurseryAllocable(AllocKind::SYMBOL) && !IsCompactingKind(AllocKind::SYMBOL)` and the
-  debug assertion on the previous-map count (spec 5.5) sit here.
+  `!IsNurseryAllocable(AllocKind::SYMBOL) && !IsCompactingKind(AllocKind::SYMBOL)` sits
+  here. The dictionary-conversion heuristic gets no test and no assertion: a comment at
+  the append test states why it cannot apply (spec 5.5;
+  `runtime/NightInlineCaches.cpp:197-202`: the new slot is a fixed slot, so the span is
+  below 16 and the map is far short of the 32 previous maps at which the engine first
+  considers a conversion). (Amended in code review round 2: this step asked for a debug
+  assertion on the previous-map count; round 1 deleted the one that was written, which
+  no build compiled.)
 
 There is no test-only code in the runtime (D3).
 
@@ -2112,7 +2118,8 @@ reported to the user by the coordinating session and are not user decisions.
     its shape never fills a row (`night_runtime_init_elem`): the arm's shape compare
     fails before the mask is read.
   So no receiver reaches case 1's mask test with RANGES and without SLOTS, and the mutant
-  is equivalent in results today. It stays a survivor; nothing was run for it.
+  is equivalent in results today. It stays a survivor; no additional fixture or mutant
+  run was made for it during round 1 (Task 6 ran the mutant itself).
 - **Open: where the hint's text goes in the op's line** (`, entry L<K>, <i>` here). The
   spec fixes only that it is printed and parsed.
 - **Open: spec and plan commits.** They are on `slice-2`; which PR carries them is the
@@ -2359,3 +2366,18 @@ stays true. No design finding; no production behaviour changed except the new re
 
 **Consequences for size.** One production line of logic and its message (the rejection);
 the rest is comments, tests, one fixture and documents. Task and PR counts unchanged.
+
+### PR 2 code review, round 2, at `6ea7b55`: Claude approved; Codex and Astra "changes required"
+
+Again a review of the code. No production finding and no production change: one Rust
+test, one fixture's header and documents.
+
+| Finding | Resolution |
+|---|---|
+| Astra (medium): the slot-guard test read the unequal edge's events off the set of blocks it reaches, so an edge that could also branch past the helper still read `["helper"]` | **Fixed** (test only): the test follows the one path from the unequal successor, through unconditional branches only, up to the call of `night_runtime_init_elem`; any other terminator on the way, or a block seen twice, is listed and fails the compare. A third production mutant (a second edge from the mismatch path to the define's continuation) passes the round-1 test and fails this one with `unequal: ["cond_br"]`; round 1's two mutants still fail it |
+| Codex (medium): spec 5.5 and Task 4 still required the debug assertion that round 1 deleted | **Fixed**: both state the fixed-slot argument of the code's comment instead and note the amendment; the earlier review entries stay |
+| Codex (low): spec 5.9, "It never holds the refused shape" | **Fixed**: scoped to dynamic-slot refusals; the general invariant stays |
+| Codex (nit): D17, "nothing was run for it" | **Fixed**: no additional fixture or mutant run was made during round 1; Task 6 ran the mutant |
+| Claude (low): the dropped-class fixture does not say why `round` must stay a real call | **Fixed**: its header names the two facts it rests on (the AOT value stack is traced from base to top without liveness; a callee with a loop is not inlined at a call that is in a loop) |
+| Claude (low): jit-tests and the three jstests directories were not repeated after round 1 changed `js-inproc` | **Done** at the round's head, both lanes, as in Task 7; totals in the PR description |
+| Astra (low): the PR draft's "+9 -2" for round 1 and "JavaScript cannot reach either word case" | **Fixed** in the draft (outside the repository) |
