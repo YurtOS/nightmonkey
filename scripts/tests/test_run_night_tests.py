@@ -358,7 +358,8 @@ class NightTestHarnessTests(unittest.TestCase):
                 self.assertEqual(ok.stdout.splitlines(), [
                     f"night tests: census-checked {checked} files, {checked} passed",
                     "night tests: 1 passed, 0 failed"])
-                self.assertEqual([l.split()[0] for l in self.log.read_text().splitlines()],
+                # One line per run; the logged options may hold a CR.
+                self.assertEqual([l.split()[0] for l in self.log.read_bytes().decode().split("\n")[:-1]],
                                  ["test", "census"][:1 + checked])
 
     def test_a_failed_census_run_fails_the_file(self):

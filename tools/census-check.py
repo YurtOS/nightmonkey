@@ -38,14 +38,14 @@ Fails closed. Rules:
      so this means something only together with rule 2.
   4. --slow RECORD=MIN..MAX: some site has RECORD, and the slow-call counts
      of all sites with it sum to MIN..MAX.
-  5. --site RECORD=EXEC:MIN..MAX (EXEC at least 1), once per executing site: some site has
-     RECORD, and its executing sites (those whose block ran at least once)
-     match the record's --site arguments one to one: as many sites as
-     arguments, each site's block ran its argument's EXEC times and its slow
-     calls are within MIN..MAX. Any such assignment passes, so the rule says
-     which site is which only where the arguments differ in EXEC or the
-     record has one executing site: two sites with equal EXEC and exchanged
-     slow counts pass.
+  5. --site RECORD=EXEC:MIN..MAX (EXEC at least 1), once per executing site:
+     some site has RECORD, and its executing sites (those whose block ran at
+     least once) match the record's --site arguments one to one: as many
+     sites as arguments, each site's block ran its argument's EXEC times and
+     its slow calls are within MIN..MAX. Any such assignment passes, so the
+     rule says which site is which only where the arguments differ in EXEC
+     or the record has one executing site: two sites with equal EXEC and
+     exchanged slow counts pass.
 Exit status: 0 pass, 1 a rule failed (one `census: FAIL rule <n>: ...` line
 each), 2 usage or an OUTPUT that cannot be read.
 """

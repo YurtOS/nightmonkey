@@ -53,13 +53,20 @@ if ! answer=$(NIGHT_INPROCESS_OFF=1 "$build/bin/inproc-shell.sh" -e "$hooks" 2>&
 fi
 # A census run (the census= directive) is made where the lane lowers through
 # MIR and a count can hold: not in the interpreter lane, under --pipeline
-# baseline, or under an active --mir-stress (0 is off). The compiler takes
-# the last value of an option given twice; the words are not globbed.
+# baseline, or under an active --mir-stress (0 is off; the compiler reads a
+# u32, so +0 is 0). The compiler takes the last value of an option given
+# twice and splits the words on any whitespace; the words are not globbed.
+# The scan takes every --pipeline or --mir-stress word for the flag: a lane
+# that passes one of those words as another option's value (--trace-cell
+# --mir-stress) can skip the census run. That errs toward skipping, and the
+# census-checked line shows it.
 census_lane=1
 pipeline=
 stress=0
 previous=
-read -r -d '' -a words <<< "${NIGHT_OPTIONS:-}" || true
+options=${NIGHT_OPTIONS:-}
+other_space=$'\r\v\f' # whitespace that read does not split on
+read -r -d '' -a words <<< "${options//[$other_space]/ }" || true
 for word in ${words[@]+"${words[@]}"}; do
   case $previous in
     --pipeline) pipeline=$word ;;
@@ -67,7 +74,7 @@ for word in ${words[@]+"${words[@]}"}; do
   esac
   previous=$word
 done
-if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ] || [ "$pipeline" = baseline ] || ! [[ $stress =~ ^0+$ ]]; then
+if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ] || [ "$pipeline" = baseline ] || ! [[ $stress =~ ^\+?0+$ ]]; then
   census_lane=0
 fi
 fail=0
@@ -91,12 +98,13 @@ while IFS= read -r -d '' t; do
   # census=ARGUMENTS: the file is run once more under the lane's own
   # NIGHT_OPTIONS with --mir-exit-census --block-census appended, and
   # tools/census-check.py, which owns the rules, gets ARGUMENTS (split on
-  # spaces; those of several census= lines together) and that run's output;
-  # either one failing fails the file. A record with a space in it
-  # (`getprop.data NAME`) can therefore not be named here, and an argument
-  # that asks for help (-h, --h...) fails the file: it checks nothing. Not
-  # every lane makes the run (census_lane above): the census-checked line
-  # says how many files did.
+  # spaces and tabs; those of several census= lines together) and that
+  # run's output; either one failing fails the file. A record with a space
+  # in it (`getprop.data NAME`) can therefore not be named here. The check
+  # passes only when the checker exits 0 and prints its `census: ok:`
+  # verdict: arguments that ask for help (-h, in any spelling argparse
+  # takes) exit 0 too and check nothing. Not every lane makes the run
+  # (census_lane above): the census-checked line says how many files did.
   marker=0
   args=()
   lacks=()
@@ -157,19 +165,20 @@ while IFS= read -r -d '' t; do
     if [ "${#census[@]}" -gt 0 ] && [ "$census_lane" = 1 ]; then
       census_files=$((census_files + 1))
       census_ok=1
-      # The checker gets the directives' arguments split on spaces, not globbed.
-      # shellcheck disable=SC2048,SC2086
-      if [[ " ${census[*]} " =~ \ (-h|--h[a-z]*)\  ]]; then
-        echo "FAIL ${t#$here/}: the census directive asks for help, not a check"
-        census_ok=0
-      elif ! NIGHT_OPTIONS="${NIGHT_OPTIONS:+$NIGHT_OPTIONS }--mir-exit-census --block-census" \
+      # The checker gets the directives' arguments split into words, not globbed.
+      read -r -d '' -a cwords <<< "${census[*]}" || true
+      if ! NIGHT_OPTIONS="${NIGHT_OPTIONS:+$NIGHT_OPTIONS }--mir-exit-census --block-census" \
           "$build/bin/inproc-shell.sh" ${args[@]+"${args[@]}"} "$t" > "$census_out" 2>&1; then
         echo "FAIL ${t#$here/}: the census run failed"
         cat "$census_out"
         census_ok=0
-      elif ! checked=$(set -f; python3 "$here/tools/census-check.py" ${census[*]} "$census_out" 2>&1); then
+      elif ! checked=$(python3 "$here/tools/census-check.py" ${cwords[@]+"${cwords[@]}"} "$census_out" 2>&1); then
         echo "FAIL ${t#$here/}: the census check failed"
         printf '%s\n' "$checked"
+        census_ok=0
+      elif ! grep -q '^census: ok: ' <<< "$checked"; then
+        # Status 0 without the verdict: the checker printed its help.
+        echo "FAIL ${t#$here/}: the census directive asks for help, not a check"
         census_ok=0
       fi
       if [ "$census_ok" = 1 ]; then census_passed=$((census_passed + 1)); else ok=0; fi
