@@ -762,6 +762,82 @@ impl<'a> Lower<'a> {
         self.cond_br(ok, t, f);
         Ok(())
     }
+
+    /// The site index of the hidden define `define` (a `js.rt.initelem`
+    /// with `INIT_ATTR_HIDDEN`): its own, taken from `next_prop_cache` when
+    /// the instruction is first asked for. The only source of an index for
+    /// a hidden define: the key word of its row holds a symbol where a
+    /// named row holds a prototype, so no other site may share the row.
+    pub(super) fn private_define_row(&mut self, define: mir::Inst) -> u32 {
+        let Self {
+            private_rows,
+            atoms,
+            ..
+        } = self;
+        private_rows.row(define, || atoms.next_prop_cache())
+    }
+
+    /// The inline arm of a hidden define `obj[key] = val` (a private
+    /// field's): replay the site's private-define row, which the helper
+    /// fills, where the receiver is an object with the row's old shape,
+    /// the key is the row's symbol and the class word holds none of SLOTS,
+    /// CLOSED and RANGES (the helper path would leave such a word as it
+    /// is: the engine's add check does nothing without SLOTS, and the
+    /// vouched store clears RANGES alone). Then store the value in the
+    /// row's fixed slot and swap in the new shape, taking `ok_clean`.
+    /// Nothing is stored before the last compare, so a miss leaves the
+    /// object as the helper expects it. Returns the site's index, with
+    /// `cur` on the miss.
+    pub(super) fn private_define_inline(
+        &mut self,
+        inst: mir::Inst,
+        objv: Value,
+        keyv: Value,
+        val: Value,
+    ) -> R<u32> {
+        let num = matches!(
+            self.ty(self.f.insts[inst].args[2]),
+            MType::Val(s) if s.tags.subset_of(TagSet::NUMBER)
+        );
+        let cache = self.private_define_row(inst);
+        let miss = self.body.add_block();
+        let ot = self.tag_of(objv);
+        let is_obj = self.tag_is(ot, TAG_OBJECT as u32);
+        self.check(is_obj, miss);
+        let kt = self.tag_of(keyv);
+        let is_sym = self.tag_is(kt, TAG_SYMBOL as u32);
+        self.check(is_sym, miss);
+        let obj = self.un(Operator::I32WrapI64, objv, Type::I32);
+        let key = self.un(Operator::I32WrapI64, keyv, Type::I32);
+        let way = self.ic_addr(cache * INLINE_IC_STRIDE);
+        let row = self.add_off(way, IC_TRANS_ROW_OFF);
+        let shape = self.load_i32(obj, SHAPE_OFFSET);
+        let old = self.load_i32(row, IC_TRANS_OLDSHAPE);
+        let m_old = self.bin(Operator::I32Eq, old, shape, Type::I32);
+        self.check(m_old, miss);
+        let row_key = self.load_i32(row, IC_TRANS_KEY);
+        let m_key = self.bin(Operator::I32Eq, row_key, key, Type::I32);
+        self.check(m_key, miss);
+        let w = self.load_i32(obj, OBJ_CLASS_IDX_OFFSET);
+        let mask = self.i32c(CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES);
+        let held = self.bin(Operator::I32And, w, mask, Type::I32);
+        let zero = self.i32c(0);
+        let none = self.bin(Operator::I32Eq, held, zero, Type::I32);
+        self.check(none, miss);
+        let slot_off = self.load_i32(row, IC_TRANS_SLOTOFF);
+        let addr = self.bin(Operator::I32Add, obj, slot_off, Type::I32);
+        self.store_i64(addr, 0, val);
+        let new_s = self.load_i32(row, IC_TRANS_NEWSHAPE);
+        self.store_i32(obj, SHAPE_OFFSET, new_s);
+        if !num {
+            let abs = self.load_i32(row, IC_TRANS_ABSSLOT);
+            self.post_barrier(self.h.post_write_barrier, obj, abs, val);
+        }
+        let t = self.edge(inst, 0, &[])?;
+        self.terminate(Terminator::Br { target: t });
+        self.cur = miss;
+        Ok(cache)
+    }
 }
 
 #[cfg(test)]

@@ -74,9 +74,9 @@ use crate::wasm::mir::abi::{
     ENV_CELL_CLASS_WORD, ENV_CELL_GEN, FAT_INLINE_MAX_LATIN1, FAT_INLINE_MAX_TWO_BYTE,
     FIXED_SLOTS_BASE, FLAGS_ALL, FUNCTION_FLAGS_CONSTRUCTOR, FUNC_ENV_SLOT_OFFSET,
     FUNC_FLAGS_SLOT_OFFSET, FUNC_SCRIPT_SLOT_OFFSET, IC_SET_ABSSLOT, IC_SET_RECVSHAPE,
-    IC_SET_SLOTENC, IC_TRANS_ABSSLOT, IC_TRANS_NEWSHAPE, IC_TRANS_OLDSHAPE, IC_TRANS_PROTO0,
-    IC_TRANS_PROTO_HOPS, IC_TRANS_PROTO_ROW_BYTES, IC_TRANS_ROW_OFF, IC_TRANS_SLOTOFF,
-    IC_WAY_ADDR_PLACEHOLDER, IC_WAY_HOLDERPTR, IC_WAY_MONO_OFF, IC_WAY_RECVSHAPE,
+    IC_SET_SLOTENC, IC_TRANS_ABSSLOT, IC_TRANS_KEY, IC_TRANS_NEWSHAPE, IC_TRANS_OLDSHAPE,
+    IC_TRANS_PROTO0, IC_TRANS_PROTO_HOPS, IC_TRANS_PROTO_ROW_BYTES, IC_TRANS_ROW_OFF,
+    IC_TRANS_SLOTOFF, IC_WAY_ADDR_PLACEHOLDER, IC_WAY_HOLDERPTR, IC_WAY_MONO_OFF, IC_WAY_RECVSHAPE,
     IOF_CELL_ADDR_PLACEHOLDER, IOF_CELL_GEN, IOF_CELL_SLOTENC, JSCLASSOPS_CALL_OFFSET,
     JSCLASS_COPS_OFFSET, JSCLASS_EMULATES_UNDEFINED, JSCLASS_FLAGS_OFFSET, JSCLASS_IS_PROXY,
     JSCONTEXT_REALM_OFFSET, JSCONTEXT_ZONE_OFFSET, LAMBDA_CELL_GEN, LAMBDA_CELL_TEMPLATE,
@@ -360,16 +360,17 @@ fn is_managed(t: &MType) -> bool {
 /// The site rows of the hidden defines (`js.rt.initelem` with
 /// `INIT_ATTR_HIDDEN`) of the function being lowered: the site index of
 /// each define instruction, taken from `next` when the instruction is
-/// first asked for. A stub that keeps no map yet; until the lowering has
-/// the field only the test below uses the type.
-#[cfg(test)]
+/// first asked for. Keyed by the instruction, so the index does not depend
+/// on who asks first or how often, and a copied define, another
+/// instruction, has a row of its own.
 #[derive(Default)]
-struct PrivateRows;
+struct PrivateRows {
+    rows: BTreeMap<mir::Inst, u32>,
+}
 
-#[cfg(test)]
 impl PrivateRows {
-    fn row(&mut self, _define: mir::Inst, next: impl FnOnce() -> u32) -> u32 {
-        next()
+    fn row(&mut self, define: mir::Inst, next: impl FnOnce() -> u32) -> u32 {
+        *self.rows.entry(define).or_insert_with(next)
     }
 }
 
@@ -502,6 +503,8 @@ struct Lower<'a> {
     atoms: &'a mut AtomTable,
     /// Adapter-offset placeholders (`Outcome::Compiled::body_off_patches`).
     body_off_patches: Vec<Value>,
+    /// The site rows of the function's hidden defines (`private_define_row`).
+    private_rows: PrivateRows,
     /// Property-IC way-address placeholders (`Outcome::Compiled::prop_ic_patches`).
     prop_ic_patches: Vec<(Value, u32)>,
     /// `instanceof` cell placeholders (`Outcome::Compiled::iof_cell_patches`).
@@ -731,6 +734,7 @@ pub fn lower<'a>(
         mm,
         atoms,
         body_off_patches: vec![],
+        private_rows: PrivateRows::default(),
         prop_ic_patches: vec![],
         iof_cell_patches: vec![],
         construct_cell_patches: vec![],
@@ -843,7 +847,7 @@ mod tests {
 
     #[test]
     fn private_rows_one_index_per_instruction() {
-        let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+        let (mut rows, mut src) = (PrivateRows::default(), Source { next: 7, calls: 0 });
         let first = rows.row(inst(3), || src.take());
         let again = rows.row(inst(3), || src.take());
         assert_eq!((first, again), (7, 7), "the same instruction twice");
@@ -852,7 +856,7 @@ mod tests {
 
     #[test]
     fn private_rows_distinct_instructions_distinct_indices() {
-        let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+        let (mut rows, mut src) = (PrivateRows::default(), Source { next: 7, calls: 0 });
         let d1 = rows.row(inst(3), || src.take());
         let d2 = rows.row(inst(4), || src.take());
         assert_ne!(d1, d2);
@@ -865,7 +869,7 @@ mod tests {
     #[test]
     fn private_rows_either_asker_first() {
         for order in [["check", "define"], ["define", "check"]] {
-            let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+            let (mut rows, mut src) = (PrivateRows::default(), Source { next: 7, calls: 0 });
             let got: Vec<u32> = order
                 .iter()
                 .map(|_asker| rows.row(inst(5), || src.take()))

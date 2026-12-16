@@ -1,6 +1,6 @@
 // |night-test| lane-marker=required
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
-// |night-test| census=--site js.rt.initelem:hidden=23:4..4 --site js.rt.initelem:hidden=23:4..4 --allow-exit 50:73
+// |night-test| census=--site js.rt.initelem:hidden=23:4..4 --site js.rt.initelem:hidden=23:4..4 --site js.rt.initelem:hidden=20:1..1 --allow-exit 50:73
 //
 // The second case of the arm's class-word rule needs the word's key (spec
 // 8.2, "Case 2 needs the word's key"): a hinted site reached by a receiver
@@ -24,7 +24,13 @@
 // `new K`, every one a slow call: the first on its shape or its word, the
 // others on the word's key at a row that holds their shape.
 //
-// Bound, per define: W + F = 23 executions, 1 + F = 4 slow calls.
+// Bound, per define of Q: W + F = 23 executions, 1 + F = 4 slow calls.
+// P's own define is a third executing site (read in the first run that
+// printed the record): W = 20 executions at `new K`, 1 slow call.
+//
+// The exit the directive allows (script 50, pc 73) is taken on purpose: the
+// `guard.ctor` before Q's public store fails for each of the F foreign
+// receivers, which are not under construction for Q's row.
 //
 // Mutant this file exists to kill: the key test of the second case dropped
 // or made against another row. The second and third foreign receivers then

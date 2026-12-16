@@ -71,7 +71,16 @@ impl<'a> Lower<'a> {
                             }
                             _ => {}
                         }
-                        let (av, sv) = (self.i32c(attrs), self.i32c(u32::MAX));
+                        // A hidden define: its site's row inline, then the
+                        // helper with the site.
+                        let site = if attrs == crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
+                            let site = self.private_define_inline(inst, a[0], a[1], a[2])?;
+                            self.slow_census(inst);
+                            site
+                        } else {
+                            u32::MAX
+                        };
+                        let (av, sv) = (self.i32c(attrs), self.i32c(site));
                         (h.init_elem, vec![a[0], a[1], a[2], av, sv])
                     }
                     RtOp::ToPropertyKey => (h.to_property_key, vec![a[0]]),
