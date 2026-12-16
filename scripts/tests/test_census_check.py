@@ -11,6 +11,7 @@ failure here and not a checker that silently reads nothing.
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -312,6 +313,23 @@ class LiveCensusTests(unittest.TestCase):
         failures = [l for l in lines if l.startswith("census: FAIL ")]
         self.assertEqual(len(failures), 1, lines)
         self.assertRegex(failures[0], r"^census: FAIL rule 2: exit \d+ sid#\d+ pc 40 taken 64 times$")
+
+    def test_a_slow_call_site(self):
+        # slow.js: one executing site of the record, in a block that ran 400
+        # times, with 4 slow calls (the fixture's header has the derivation).
+        record = "getprop.data censusSlowX"
+        status, lines = self.census("slow.js", "--site", f"{record}=400:4..4")
+        self.assertEqual(status, 0, lines)
+        self.assertRegex(lines[-1], rf"^census: ok: [1-9]\d* exit sites, 0 taken \(0 allowed\); "
+                                    rf"record {re.escape(record)}: 1 sites, 1 executing, 4 slow calls$")
+        # The block's count and the site's count are both read.
+        self.assertEqual(self.census("slow.js", "--site", f"{record}=401:4..4")[0], 1)
+        self.assertEqual(self.census("slow.js", "--site", f"{record}=400:5..5")[0], 1)
+        # Every slow-call line of the run names its block: the one failure.
+        status, lines = self.census("slow.js", "--slow", "js.rt.no.such.record=0..0")
+        self.assertEqual(status, 1, lines)
+        self.assertEqual([l for l in lines if l.startswith("census: FAIL ")],
+                         ["census: FAIL rule 4: no site has record js.rt.no.such.record"])
 
 
 if __name__ == "__main__":

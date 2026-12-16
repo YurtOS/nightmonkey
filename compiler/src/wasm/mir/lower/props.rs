@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The record of a slow-call line (`slow_census`): the op's mnemonic, then
+/// `name` (a by-name op's property), empty for the others.
+fn slow_record(op: &Opcode, name: &str) -> String {
+    let mnemonic = mir::print::mnemonic(op);
+    if name.is_empty() {
+        mnemonic
+    } else {
+        format!("{mnemonic} {name}")
+    }
+}
+
 impl<'a> Lower<'a> {
     /// The address `off` bytes into the property-IC region (a site's ways
     /// or add row): the absolute address, patched in. Addressing the ways
@@ -151,16 +162,17 @@ impl<'a> Lower<'a> {
         };
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = match self.f.insts[inst].op {
+        let op = &self.f.insts[inst].op;
+        let name = match *op {
             Opcode::GetPropData(n) | Opcode::SetPropData(n) => {
-                format!(" {}", String::from_utf16_lossy(self.mm.atoms[n].chars()))
+                String::from_utf16_lossy(self.mm.atoms[n].chars())
             }
             _ => String::new(),
         };
         crate::diag_line!(
-            "night: mir slowcall {id} sid#{} {}{name}",
+            "night: mir slowcall {id} sid#{} {}",
             self.f.script,
-            mir::print::mnemonic(&self.f.insts[inst].op)
+            slow_record(op, &name)
         );
         let (k, i) = (
             self.i32c(crate::options::MIR_SLOW_CENSUS_KIND),
@@ -735,5 +747,39 @@ impl<'a> Lower<'a> {
         let f = self.edge(inst, 1, &[])?;
         self.cond_br(ok, t, f);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slow_record;
+    use crate::mir::entity::AtomId;
+    use crate::mir::ops::{Opcode, RtOp};
+    use crate::wasm::mir::abi::{INIT_ATTR_ENUMERATE, INIT_ATTR_HIDDEN};
+
+    #[test]
+    fn slow_record_names_the_kind_of_a_hidden_define_and_a_throwhas_check() {
+        // Compared as one list, so that a failure shows every record.
+        let rt = |op| slow_record(&Opcode::JsRt(op), "");
+        let got = [
+            // One record for every hidden define, with or without the
+            // RANGES duty.
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true)),
+            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true)),
+            // Condition 0 is ThrowHas; the second operand is the message kind.
+            rt(RtOp::CheckPrivateField(0, 3)),
+            rt(RtOp::CheckPrivateField(1, 5)),
+            slow_record(&Opcode::GetPropData(AtomId::from_u32(0)), "x"),
+        ];
+        let want = [
+            "js.rt.initelem:hidden",
+            "js.rt.initelem:hidden",
+            "js.rt.initelem.ranges",
+            "js.rt.checkprivatefield:throwhas",
+            "js.rt.checkprivatefield",
+            "getprop.data x",
+        ];
+        assert_eq!(got, want);
     }
 }
