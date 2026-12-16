@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "runtime/NightLayoutTable.h"
+#include "runtime/NightSiteRows.h"
 
 using namespace js::night;
 
@@ -1432,6 +1433,32 @@ void inproc_reuse_failure_clears_block() {
   }
 }
 
+// The fill rule of a site row (runtime/NightSiteRows.h): true only when no
+// collection was in progress before, the generation did not move, and none is
+// in progress after. 16 rows; two are true.
+void site_row_fill_truth_table() {
+  const uint32_t gens[4][2] = {{0, 0}, {7, 7}, {7, 8}, {8, 7}};
+  int allowed = 0;
+  for (int busyBefore = 0; busyBefore < 2; busyBefore++) {
+    for (int busyAfter = 0; busyAfter < 2; busyAfter++) {
+      for (const uint32_t* g : gens) {
+        bool want = !busyBefore && !busyAfter && g[0] == g[1];
+        bool got = NightSiteRowFillAllowed(busyBefore != 0, g[0], g[1],
+                                           busyAfter != 0);
+        if (got != want) {
+          printf("  fill(busyBefore=%d, gen %u -> %u, busyAfter=%d) = %d\n",
+                 busyBefore, g[0], g[1], busyAfter, int(got));
+        }
+        CHECK(got == want);
+        allowed += got ? 1 : 0;
+      }
+    }
+  }
+  CHECK(allowed == 2);
+  CHECK(NightSiteRowFillAllowed(false, 0, 0, false));
+  CHECK(NightSiteRowFillAllowed(false, 7, 7, false));
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -1544,6 +1571,7 @@ const Case kCases[] = {
     CASE(inproc_strlit_empty_is_no_write),
     CASE(inproc_header_regressions),
     CASE(inproc_reuse_failure_clears_block),
+    CASE(site_row_fill_truth_table),
 };
 #undef CASE
 
