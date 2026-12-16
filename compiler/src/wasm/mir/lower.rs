@@ -357,6 +357,22 @@ fn is_managed(t: &MType) -> bool {
     t.repr().is_managed()
 }
 
+/// The site rows of the hidden defines (`js.rt.initelem` with
+/// `INIT_ATTR_HIDDEN`) of the function being lowered: the site index of
+/// each define instruction, taken from `next` when the instruction is
+/// first asked for. A stub that keeps no map yet; until the lowering has
+/// the field only the test below uses the type.
+#[cfg(test)]
+#[derive(Default)]
+struct PrivateRows;
+
+#[cfg(test)]
+impl PrivateRows {
+    fn row(&mut self, _define: mir::Inst, next: impl FnOnce() -> u32) -> u32 {
+        next()
+    }
+}
+
 struct Lower<'a> {
     h: Helpers,
     f: &'a mir::Func,
@@ -798,6 +814,64 @@ impl<'a> Lower<'a> {
                 "lowering: no arm lowers {} ({family:?})",
                 mir::print::mnemonic(&d.op)
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A source of site indices that counts its calls, as
+    /// `AtomTable::next_prop_cache` hands them out.
+    struct Source {
+        next: u32,
+        calls: u32,
+    }
+
+    impl Source {
+        fn take(&mut self) -> u32 {
+            self.calls += 1;
+            self.next += 1;
+            self.next - 1
+        }
+    }
+
+    fn inst(n: u32) -> mir::Inst {
+        mir::Inst::from_u32(n)
+    }
+
+    #[test]
+    fn private_rows_one_index_per_instruction() {
+        let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+        let first = rows.row(inst(3), || src.take());
+        let again = rows.row(inst(3), || src.take());
+        assert_eq!((first, again), (7, 7), "the same instruction twice");
+        assert_eq!(src.calls, 1, "one index taken for one instruction");
+    }
+
+    #[test]
+    fn private_rows_distinct_instructions_distinct_indices() {
+        let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+        let d1 = rows.row(inst(3), || src.take());
+        let d2 = rows.row(inst(4), || src.take());
+        assert_ne!(d1, d2);
+        assert_eq!(src.calls, 2);
+    }
+
+    /// For one define D the index does not depend on which of its two
+    /// askers comes first: its check then D itself, or D then its check.
+    /// Both ask with D's instruction.
+    #[test]
+    fn private_rows_either_asker_first() {
+        for order in [["check", "define"], ["define", "check"]] {
+            let (mut rows, mut src) = (PrivateRows, Source { next: 7, calls: 0 });
+            let got: Vec<u32> = order
+                .iter()
+                .map(|_asker| rows.row(inst(5), || src.take()))
+                .collect();
+            assert_eq!(got, [7, 7], "{order:?}");
+            assert_eq!(src.calls, 1, "{order:?}");
         }
     }
 }
