@@ -6649,8 +6649,11 @@ b9:
         before: Vec<String>,
         /// In every block the equal edge reaches.
         equal: Vec<String>,
-        /// On the unequal edge, up to the first call of the helper: every
-        /// block that edge reaches, a block with the call up to the call.
+        /// On the one path from the unequal edge, up to the first call of
+        /// the helper: block by block through unconditional branches. A
+        /// terminator of any other kind before the call ends the list with
+        /// its name (`cond_br`, `exit`), and a block seen twice with
+        /// `loop`: from there some path could leave without the call.
         unequal: Vec<String>,
     }
 
@@ -6764,13 +6767,33 @@ b9:
         let before: std::collections::BTreeSet<Block> = (body.blocks.iter())
             .filter(|&b| reach(b).contains(&guard))
             .collect();
-        // The unequal edge: stop at the helper's call, inside its block.
+        // The unequal edge: follow its one path to the helper's call and
+        // stop there, inside the call's block. The set of blocks the edge
+        // reaches would not do: a second way out of it, past the call,
+        // adds no event to such a list.
         let mut unequal = Vec::new();
-        for b in reach(ne) {
-            for e in body.blocks[b].insts.iter().filter_map(|&v| event(v)) {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut at = ne;
+        'path: loop {
+            if !seen.insert(at) {
+                unequal.push("loop".to_string());
+                break;
+            }
+            for e in body.blocks[at].insts.iter().filter_map(|&v| event(v)) {
                 let helper = e == "helper";
                 unequal.push(e);
                 if helper {
+                    break 'path;
+                }
+            }
+            match &body.blocks[at].terminator {
+                Terminator::Br { target } => at = target.block,
+                Terminator::CondBr { .. } => {
+                    unequal.push("cond_br".to_string());
+                    break;
+                }
+                _ => {
+                    unequal.push("exit".to_string());
                     break;
                 }
             }
@@ -6787,10 +6810,12 @@ b9:
     /// the row's slot offset with entry 1's (`FIXED_SLOTS_BASE + 8 * 1`)
     /// and branches on it: the equal edge reaches the second case's three
     /// stores (the value at the row's slot, the shape, the class word) and
-    /// never the helper; the unequal edge reaches the helper's call with no
-    /// store into a cell on the way; and none comes before the branch. (No
-    /// JavaScript reaches a slot that disagrees with a hint that was kept,
-    /// so this is the only check of the mismatch path.)
+    /// never the helper; the unequal edge has one path, through
+    /// unconditional branches only, and it reaches the helper's call with
+    /// no store into a cell on the way (so a mismatch cannot finish without
+    /// the define); and none comes before the branch. (No JavaScript
+    /// reaches a slot that disagrees with a hint that was kept, so this is
+    /// the only check of the mismatch path.)
     #[test]
     fn a_hinted_define_stores_only_past_the_slot_guards_equal_edge() {
         use crate::wasm::mir::abi::{OBJ_CLASS_IDX_OFFSET, SHAPE_OFFSET};
