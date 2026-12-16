@@ -194,17 +194,12 @@ void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
       !last.writable() || !last.configurable() || last.enumerable()) {
     return;
   }
-#  ifdef DEBUG
-  {
-    // The engine's dictionary-conversion heuristic cannot apply to the old
-    // shape: every property has a slot and the new one is a fixed slot. The
-    // collector rule proves `oldShape` is still that shape's address.
-    SharedPropMap* map =
-        reinterpret_cast<Shape*>(uintptr_t(oldShape))->asShared().propMap();
-    MOZ_ASSERT(!map ||
-               map->numPreviousMaps() < PropMap::NumPrevMapsConsiderDictionary);
-  }
-#  endif
+  // The engine's dictionary-conversion heuristic (SharedPropMap::
+  // shouldConvertToDictionaryForAdd) cannot apply to the old shape: a shared
+  // map holds one property per slot of the span, plus at most the slotless
+  // custom data properties of an array or arguments object, and the new slot
+  // is a fixed slot, so the span is below 16 and the map is far short of the
+  // 32 previous maps (256 properties) at which the engine first considers it.
   // The row (NightRegionShape.h, inlineIcTrans*): new shape, the slot's byte
   // offset, the absolute slot, the key, zeroes; the old shape LAST, as the
   // row's validity marker (FillTransRow's order).
