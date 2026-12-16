@@ -639,7 +639,6 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
         | JsRt(RtOp::NewPrivateName(a)) => atom(Some(m), *a),
         JsRt(RtOp::NewArray(n))
         | JsRt(RtOp::NewObject(n))
-        | JsRt(RtOp::InitElem(n, _, _))
         | JsRt(RtOp::Symbol(n))
         | JsRt(RtOp::BuiltinObject(n))
         | JsRt(RtOp::Check(n))
@@ -657,6 +656,8 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
         | JsRt(RtOp::SpreadEval(n))
         | JsRt(RtOp::EnterWith(n))
         | JsRt(RtOp::FreshenEnv(n)) => n.to_string(),
+        JsRt(RtOp::InitElem(attrs, _, None)) => attrs.to_string(),
+        JsRt(RtOp::InitElem(attrs, _, Some((key, i)))) => format!("{attrs}, entry L{key}, {i}"),
         JsRt(RtOp::InitProp(a, attrs)) => format!("{}, {attrs}", atom(Some(m), *a)),
         Construct(n, w) | CreateThis(n, w) | NewThis(n, w) => format!("{n}, {w}"),
         NewThisInit {

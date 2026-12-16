@@ -1330,7 +1330,18 @@ impl Parser {
             JsRt(RtOp::BuiltinObject(_)) => JsRt(RtOp::BuiltinObject(self.int()?)),
             JsRt(RtOp::NewArray(_)) => JsRt(RtOp::NewArray(self.int()?)),
             JsRt(RtOp::NewObject(_)) => JsRt(RtOp::NewObject(self.int()?)),
-            JsRt(RtOp::InitElem(_, r, _)) => JsRt(RtOp::InitElem(self.int()?, r, None)),
+            JsRt(RtOp::InitElem(_, r, _)) => {
+                let attrs = self.int()?;
+                let hint = if self.eat_punct(",") {
+                    self.expect_word("entry")?;
+                    let key = self.layout_key()?;
+                    self.expect_punct(",")?;
+                    Some((key, self.int()?))
+                } else {
+                    None
+                };
+                JsRt(RtOp::InitElem(attrs, r, hint))
+            }
             JsRt(RtOp::InitProp(..)) => {
                 let a = self.atom()?;
                 self.expect_punct(",")?;
