@@ -11,6 +11,14 @@
 // freed or reused). `ref` is the reference receiver for the negative brand
 // check; no class ever defines its field on it.
 //
+// `round` must stay a real call: the AOT value stack is traced from its base
+// to its top with no liveness (runtime/NightStack.cpp:35-42), so a `K` or `o`
+// that lived in the top-level frame would be a root at the gc(). What keeps
+// `round` out of that frame is the loop inside it together with the loop
+// around its call: a callee with a loop is not inlined at a call that is in
+// a loop (compiler/src/wasm/mir/build/calls/inline.rs:475-488). If either
+// changes, the WeakRef assertions below fail, every run.
+//
 // Sequence, R = 4 times: evaluate the class expression, check that `ref`
 // lacks the field, W = 20 constructions over fresh `{}` each checked through
 // that class, return, gc().
