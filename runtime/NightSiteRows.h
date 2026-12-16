@@ -23,6 +23,14 @@ constexpr bool NightSiteRowFillAllowed(bool busyBefore, uint32_t genBefore,
   return !busyBefore && genBefore == genAfter && !busyAfter;
 }
 
+// Whether a private-define row already holds the add of `key` to an object of
+// shape `shape`: the helper then offers nothing to the populate.
+constexpr bool NightPrivateDefineRowHolds(uint32_t rowOldShape, uint32_t rowKey,
+                                          uint32_t shape, uint32_t key) {
+  // Stub: the rule comes with the helper's pre-check.
+  return false;
+}
+
 }  // namespace night
 }  // namespace js
 

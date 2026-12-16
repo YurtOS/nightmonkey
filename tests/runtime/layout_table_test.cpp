@@ -1459,6 +1459,37 @@ void site_row_fill_truth_table() {
   CHECK(NightSiteRowFillAllowed(false, 7, 7, false));
 }
 
+// Whether a private-define row already holds a define (runtime/
+// NightSiteRows.h): only when the row's old shape and its key are both this
+// define's. An empty row (old shape 0) holds none. 2 x 9 rows; one of each
+// nine is true.
+void private_define_row_holds_truth_table() {
+  const uint32_t shapes[3] = {0, 0x1000, 0x2000};
+  const uint32_t keys[3] = {0, 0x3000, 0x4000};
+  for (int o = 1; o < 3; o++) {
+    // The define: an object of shapes[o] and the key keys[o].
+    int held = 0;
+    for (uint32_t rowShape : shapes) {
+      for (uint32_t rowKey : keys) {
+        bool want = rowShape == shapes[o] && rowKey == keys[o];
+        bool got =
+            NightPrivateDefineRowHolds(rowShape, rowKey, shapes[o], keys[o]);
+        if (got != want) {
+          printf("  holds(row %x/%x, define %x/%x) = %d\n", rowShape, rowKey,
+                 shapes[o], keys[o], int(got));
+        }
+        CHECK(got == want);
+        held += got ? 1 : 0;
+      }
+    }
+    CHECK(held == 1);
+  }
+  // The same key under another shape, and the same shape with another key.
+  CHECK(!NightPrivateDefineRowHolds(0x1000, 0x3000, 0x2000, 0x3000));
+  CHECK(!NightPrivateDefineRowHolds(0x1000, 0x3000, 0x1000, 0x4000));
+  CHECK(NightPrivateDefineRowHolds(0x1000, 0x3000, 0x1000, 0x3000));
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -1572,6 +1603,7 @@ const Case kCases[] = {
     CASE(inproc_header_regressions),
     CASE(inproc_reuse_failure_clears_block),
     CASE(site_row_fill_truth_table),
+    CASE(private_define_row_holds_truth_table),
 };
 #undef CASE
 
