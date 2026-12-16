@@ -11,6 +11,7 @@
 #include "runtime/NightObjectWord.h"
 #include "runtime/NightRegExp.h"
 #include "runtime/NightRegistration.h"
+#include "runtime/NightRuntime.h"  // js::night::NightInvalidateSiteRows
 #include "runtime/NightStack.h"
 #include "vm/GeneratorObject.h"
 #include "vm/Interpreter.h"
@@ -178,6 +179,14 @@ static void TraceRoots(JSContext* cx, JSTracer* trc) {
   // nursery collection forwards the nursery pointers it holds.
   if (nightrt::NightContextState* state = nightrt::NightStateOf(cx)) {
     state->stack.trace(trc);
+    // The start of marking and a compaction's pointer update both trace the
+    // roots with the heap in a major collection: the point where the site
+    // rows are emptied whatever the slice callback does. (The hook also runs
+    // in minor collections and plain heap traces.) After the state is
+    // destroyed this hook finds none, and no compiled code runs.
+    if (state->runtime && JS::RuntimeHeapIsMajorCollecting()) {
+      NightInvalidateSiteRows(cx);
+    }
   }
 }
 

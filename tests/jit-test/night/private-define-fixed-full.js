@@ -9,7 +9,9 @@
 // Sequence at the one site: W = 20 receivers, each a `{}` with four
 // properties added by assignment: word 0 (a literal with properties would be
 // a stamped object with SLOTS, which misses for another reason), and as many
-// properties as an empty literal has fixed slots.
+// properties as an empty literal has fixed slots. The count is 4 for a `{}`
+// made in the top-level script (plan step 0.6, run with the populate: the same
+// file with three properties has 1 slow call in 20, with four or five 20).
 //
 // Bound: W = 20 executions, every one a slow call.
 //

@@ -14,11 +14,13 @@ namespace js {
 namespace night {
 
 // Whether a row may be filled from an operation that began at the
-// "before" samples and has just ended.
+// "before" samples and has just ended: only across an idle collector. Then
+// every address read before the operation is still that cell's.
 constexpr bool NightSiteRowFillAllowed(bool busyBefore, uint32_t genBefore,
                                        uint32_t genAfter, bool busyAfter) {
-  // Stub: the rule comes with the populate.
-  return true;
+  // Idle before, no start of marking in between (it moves the generation:
+  // NightInvalidateSiteRows), idle after.
+  return !busyBefore && genBefore == genAfter && !busyAfter;
 }
 
 }  // namespace night

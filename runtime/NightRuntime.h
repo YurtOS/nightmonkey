@@ -960,4 +960,12 @@ bool night_runtime_resume(JSContext* cx, uint32_t top, uint64_t gen,
 
 }  // extern "C"
 
+namespace js {
+namespace night {
+// Not part of the C ABI: empty every per-site cache row and move the site
+// generation. The one owner of both; safe while the heap is busy.
+void NightInvalidateSiteRows(JSContext* cx);
+}  // namespace night
+}  // namespace js
+
 #endif  // night_runtime_NightRuntime_h

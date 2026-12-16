@@ -808,6 +808,15 @@ static inline uint32_t* InlineTransRow(JSContext* cx, uint32_t cacheIdx) {
 static inline uint32_t InlineGen(JSContext* cx) {
   return *LinMem<uint32_t>(RtEnv(cx).propicGenPtr + js::night::Night_hostGenOff);
 }
+// The site generation word, or null when the environment has no generation
+// word or no site region (nothing may then be sampled or filled).
+static inline const uint32_t* InlineGenWord(JSContext* cx) {
+  const js::night::NightEnvDesc& env = RtEnv(cx);
+  if (!env.propicGenPtr || !env.propicPtr || !env.propicLen) {
+    return nullptr;
+  }
+  return LinMem<uint32_t>(env.propicGenPtr + js::night::Night_hostGenOff);
+}
 
 // The slot a cache row names, read off its holder.
 static inline const JS::Value& SlotEncRead(const js::NativeObject* holder,
@@ -918,6 +927,10 @@ static inline void FillTransRow(uint32_t* row, uint32_t oldShape,
                ? uint32_t(sizeof(js::NativeObject) + slot * sizeof(JS::Value))
                : 0;
   row[3] = slot;
+  // The first prototype word is the word a private-define row keeps its key
+  // in (NightPopulatePrivateDefine writes it by the same constant).
+  static_assert(js::night::Night_inlineIcTransKeyOff == 4 * sizeof(uint32_t),
+                "the key word is the first prototype word");
   for (uint32_t i = 0; i < 4; i++) {
     row[4 + 2 * i] = i < numProtos ? protoPtrs[i] : 0;
     row[5 + 2 * i] = i < numProtos ? protoShapes[i] : 0;
@@ -3822,18 +3835,30 @@ void js::night::NightObjectFuseInvalidated(js::ObjectFuse* fuse,
 }
 }  // extern "C++"
 
-static void NightPurgeMovableCaches() {
-  JSContext* cx = CurrentNightContext();
+// The single owner of "the site rows are emptied and the generation moves".
+// Called at the start of marking and at a compaction's pointer update (the
+// TraceRoots hook, which the engine cannot skip) and by the purge below.
+// Writes linear memory only: no allocation, no engine object, no barrier, so
+// it may run while the heap is busy. Does nothing until the regions'
+// addresses are recorded.
+extern "C++" void js::night::NightInvalidateSiteRows(JSContext* cx) {
   if (RtEnv(cx).propicGenPtr) {
     *LinMem<uint32_t>(RtEnv(cx).propicGenPtr + js::night::Night_hostGenOff) += 1;
   }
-  // The per-site ways and the linmem mega-GET table cache raw shape /
-  // holder pointers with NO generation field; zero them so a compacting GC
-  // can never leave a false-hittable stale pointer. (Way sentinels are
-  // cleared too: a poly site re-learns, costing one extra miss round.)
+  // The per-site ways and rows cache raw shape / holder pointers with NO
+  // generation field; zero them so a compacting GC can never leave a
+  // false-hittable stale pointer. (Way sentinels are cleared too: a poly
+  // site re-learns, costing one extra miss round.)
   if (RtEnv(cx).propicPtr && RtEnv(cx).propicLen) {
     ZeroRegion(RtEnv(cx).propicPtr, RtEnv(cx).propicLen);
   }
+}
+
+static void NightPurgeMovableCaches() {
+  JSContext* cx = CurrentNightContext();
+  js::night::NightInvalidateSiteRows(cx);
+  // The linmem mega-GET table caches raw shape / holder pointers with NO
+  // generation field either.
   if (RtEnv(cx).megaGetPtr) {
     ZeroRegion(RtEnv(cx).megaGetPtr, kMegaGetSize * sizeof(MegaGetEntry));
   }
@@ -4684,10 +4709,11 @@ bool night_runtime_init_prop(JSContext* cx, uint32_t top, uint64_t obj,
 // Define an own indexed data property on a literal under construction
 // (`InitElem`/`InitElemArray`/`InitElemInc`; ToPropertyKey then DefineData).
 // `cacheIdx` (`UINT32_MAX` = none) is the site's prop-IC slot: a hidden
-// define replays inline off its add-transition row. Not read yet.
+// define replays inline off its add-transition row, which this helper offers
+// to NightPopulatePrivateDefine when its store was vouched.
 bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
                              uint64_t key, uint64_t val, uint32_t attrs,
-                             uint32_t /* cacheIdx */) {
+                             uint32_t cacheIdx) {
   SetNightTop(cx, top);
   JS::RootedValue objv(cx, JS::Value::fromRawBits(obj));
   if (!objv.isObject()) {
@@ -4741,7 +4767,28 @@ bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
                  o->as<js::NativeObject>().isExtensible() &&
                  o->as<js::NativeObject>().lookupPure(id).isNothing();
   AutoVouchedStore vouch(vouched);
-  return JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs));
+  // Whether this define is offered to the row's populate at all: a site, and
+  // a vouched store (a hit replays exactly what the vouch allows). The fill
+  // rule itself is the populate's. The samples are taken before the define.
+  const uint32_t* genWord =
+      (cacheIdx != UINT32_MAX && vouched) ? InlineGenWord(cx) : nullptr;
+  uint32_t gen0 = 0, shape0 = 0, span0 = 0;
+  bool busy0 = false;
+  if (genWord) {
+    gen0 = *genWord;
+    busy0 = JS::IsIncrementalGCInProgress(cx);
+    shape0 = js::night::NightObjectShape(o);
+    span0 = js::night::NightObjectSlotSpanIfShared(o);
+  }
+  if (!JS_DefinePropertyById(cx, o, id, v, InitAttrFlags(attrs))) {
+    return false;
+  }
+  if (genWord) {
+    js::night::NightPopulatePrivateDefine(cx, o, id, shape0, span0, busy0, gen0,
+                                          genWord,
+                                          InlineTransRow(cx, cacheIdx));
+  }
+  return true;
 }
 
 // Generic binary arithmetic/bitop. `kind` matches the BINOP_* constants in
