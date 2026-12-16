@@ -386,8 +386,9 @@ pub struct Helpers {
     /// `night_runtime_init_prop(cx, obj, atomId, val, attrs) -> ok` (define own data
     /// property on an object/array literal under construction).
     pub init_prop: Func,
-    /// `night_runtime_init_elem(cx, obj, key, val, attrs) -> ok` (define own indexed data
-    /// property on an object/array literal under construction).
+    /// `night_runtime_init_elem(cx, top, obj, key, val, attrs, cacheIdx) -> ok` (define
+    /// own indexed data property on an object/array literal under construction;
+    /// `cacheIdx` is a hidden define's site, `u32::MAX` for none).
     pub init_elem: Func,
     /// `night_runtime_init_elem_getset(cx, top, obj, key, fn, kind) -> ok`: object-literal
     /// accessor with a computed key (`InitElemGetter`/`Setter` + Hidden forms;
@@ -3619,15 +3620,26 @@ mod tests {
                 Type::I64,
                 Type::I64,
                 Type::I32,
+                Type::I32,
             ],
             returns: vec![Type::I32],
         });
         let init_elem = stub(&mut m, init_elem_sig, true, "night_runtime_init_elem");
-        // init_elem_getset: (cx, top, obj i64, key i64, fn i64, kind i32) -> ok
-        // (= init_elem_sig shape).
+        // init_elem_getset: (cx, top, obj i64, key i64, fn i64, kind i32) -> ok.
+        let init_elem_getset_sig = m.signatures.push(SignatureData {
+            params: vec![
+                Type::I32,
+                Type::I32,
+                Type::I64,
+                Type::I64,
+                Type::I64,
+                Type::I32,
+            ],
+            returns: vec![Type::I32],
+        });
         let init_elem_getset = stub(
             &mut m,
-            init_elem_sig,
+            init_elem_getset_sig,
             true,
             "night_runtime_init_elem_getset",
         );

@@ -53,23 +53,23 @@ impl<'a> Gen<'a> {
                 let obj = self.slot(d - 3);
                 let key = self.slot(d - 2);
                 let v = self.slot(d - 1);
-                let at = self.i32c(attrs);
-                self.rt(h.init_elem, &[obj, key, v, at]);
+                let (at, none) = (self.i32c(attrs), self.i32c(u32::MAX));
+                self.rt(h.init_elem, &[obj, key, v, at, none]);
             }
             InitElemArray => {
                 let index = p.next_uint32().unwrap();
                 let obj = self.slot(d - 2);
                 let v = self.slot(d - 1);
                 let key = self.i64c((TAG_INT32 << 32) | u64::from(index));
-                let at = self.i32c(INIT_ATTR_ENUMERATE);
-                self.rt(h.init_elem, &[obj, key, v, at]);
+                let (at, none) = (self.i32c(INIT_ATTR_ENUMERATE), self.i32c(u32::MAX));
+                self.rt(h.init_elem, &[obj, key, v, at, none]);
             }
             InitElemInc => {
                 let obj = self.slot(d - 3);
                 let idx = self.slot(d - 2);
                 let v = self.slot(d - 1);
-                let at = self.i32c(INIT_ATTR_ENUMERATE);
-                self.rt(h.init_elem, &[obj, idx, v, at]);
+                let (at, none) = (self.i32c(INIT_ATTR_ENUMERATE), self.i32c(u32::MAX));
+                self.rt(h.init_elem, &[obj, idx, v, at, none]);
                 // The index is an int32 (array literal positions are small).
                 let idx = self.slot(d - 2);
                 let i = self.unop(Operator::I32WrapI64, idx, Type::I32);

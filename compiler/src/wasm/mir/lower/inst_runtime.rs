@@ -71,8 +71,8 @@ impl<'a> Lower<'a> {
                             }
                             _ => {}
                         }
-                        let av = self.i32c(attrs);
-                        (h.init_elem, vec![a[0], a[1], a[2], av])
+                        let (av, sv) = (self.i32c(attrs), self.i32c(u32::MAX));
+                        (h.init_elem, vec![a[0], a[1], a[2], av, sv])
                     }
                     RtOp::ToPropertyKey => (h.to_property_key, vec![a[0]]),
                     RtOp::RegExp(idx) => {

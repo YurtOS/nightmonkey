@@ -405,6 +405,10 @@ pub(crate) const IC_TRANS_ABSSLOT: u32 = 12;
 /// First proto row; row `n` is at `IC_TRANS_PROTO0 + 8 * n`, holding the
 /// proto pointer then the shape it was validated against.
 pub(crate) const IC_TRANS_PROTO0: u32 = 16;
+/// The key word: a private-define row's private-name symbol (its cell
+/// address), where a named row has its first proto pointer.
+pub(crate) use crate::region_shape::INLINE_IC_TRANS_KEY_OFF as IC_TRANS_KEY;
+const _: () = assert!(IC_TRANS_KEY == IC_TRANS_PROTO0);
 pub(crate) const IC_TRANS_PROTO_ROW_BYTES: u32 = 8;
 /// Proto rows the runtime records.
 pub(crate) const IC_TRANS_PROTO_HOPS: u32 = 4;

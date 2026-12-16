@@ -4683,8 +4683,11 @@ bool night_runtime_init_prop(JSContext* cx, uint32_t top, uint64_t obj,
 
 // Define an own indexed data property on a literal under construction
 // (`InitElem`/`InitElemArray`/`InitElemInc`; ToPropertyKey then DefineData).
+// `cacheIdx` (`UINT32_MAX` = none) is the site's prop-IC slot: a hidden
+// define replays inline off its add-transition row. Not read yet.
 bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
-                             uint64_t key, uint64_t val, uint32_t attrs) {
+                             uint64_t key, uint64_t val, uint32_t attrs,
+                             uint32_t /* cacheIdx */) {
   SetNightTop(cx, top);
   JS::RootedValue objv(cx, JS::Value::fromRawBits(obj));
   if (!objv.isObject()) {
