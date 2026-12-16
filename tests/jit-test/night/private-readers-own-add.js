@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=603:1..1
+// |night-test| census=--allow-exit 71:12 --allow-exit 74:3
 //
 // The add check's own-row search (NightAddPropCheck) with an opaque entry in
 // the own row: it must read the entry as no name (LayoutRowKey), never as the
@@ -8,6 +10,10 @@
 // `nightTestLane()` and holds one private-bearing row family. Mutant L4
 // proves the alias. Known weakness: a change of the atom order can silently
 // stop this file from killing it.
+//
+// The census directives: C4's define site ran 603 times with one slow call,
+// the cold one, so every C4 object asserted below was built by the inline
+// arm.
 const lane = nightTestLane();
 const SENTINEL = 0x80000000, SLOTS = 0x20000, ADV = 0x40000, TYPES = 0x10000;
 const id = w => w & 0xffff;

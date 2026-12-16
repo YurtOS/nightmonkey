@@ -1,11 +1,19 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1 --site js.rt.initelem:hidden=302:1..1 --site js.rt.initelem:hidden=305:6..6
+// |night-test| census=--allow-exit 129:5 --allow-exit 121:5 --allow-exit 123:5 --allow-exit 172:0 --allow-exit 172:3
 //
 // The vouched define (runtime/NightRuntime.cpp night_runtime_init_elem): a
 // private field's define that adds a new data property to an extensible
 // plain object runs no JS, so it keeps TYPES. A public computed field goes
 // through the same helper with a string key and is not vouched. This file
 // owns the TYPES bits that private-add-check.js masks out.
+//
+// The census directives: the define sites of T (300) and C (302) each made
+// one slow call, the cold one, so wC, beforeC and the finished `c` and `t`
+// are asserted on objects the inline arm built. S's site (305) made six:
+// the cold one and the five receivers below whose word has SLOTS or which
+// are not plain objects; they reach the helper by design.
 const SENTINEL = 0x80000000, SLOTS = 0x20000, TYPES = 0x10000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;

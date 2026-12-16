@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=2:2..2 --site js.rt.initelem:hidden=601:1..1 --site js.rt.initelem:hidden=301:1..1 --site js.rt.initelem:hidden=603:1..1 --site js.rt.initelem:hidden=307:8..8
+// |night-test| census=--allow-exit 141:5 --allow-exit 145:5 --allow-exit 143:5 --allow-exit 176:50 --allow-exit 180:19 --allow-exit 184:12 --allow-exit 186:0 --allow-exit 186:3 --allow-exit 189:0 --allow-exit 193:0
 //
 // The add check for a private name (D6, runtime/NightRuntime.cpp
 // NightAddPropCheck): a private define at an opaque slot of the receiver's
@@ -7,6 +9,16 @@
 // other private add is handled as before private rows existed. This file
 // asserts SLOTS, the field set, the key and advance eligibility only; TYPES
 // is masked out everywhere (private-vouch.js owns it).
+//
+// The census directives: every hidden define site with its executions and
+// slow calls. The sites of T (601), C3 (301) and C (603) made one slow call
+// each, the cold one: every later define was the inline arm's, so wC, wT
+// and the words of the finished C and C3 objects are asserted on arm-built
+// objects. G's site (2, both slow: no row, so no hint, and the word has
+// SLOTS) and S's (307: the cold one and the seven receivers below, whose
+// words have SLOTS or which are not plain objects) reach the helper by
+// design. The exits allowed are the file's own: the two expected throws,
+// and guards in the helpers above.
 const SENTINEL = 0x80000000, SLOTS = 0x20000, ADV = 0x40000, CLOSED = 0x80000, TYPES = 0x10000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff, set = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;

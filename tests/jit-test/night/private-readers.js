@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1
+// |night-test| census=--allow-exit 69:0 --allow-exit 92:12 --allow-exit 94:3
 //
 // The two extension loops that read a row's entries by name, with an opaque
 // entry in the row: the slot table's extension loop (NightShapeForAdd) and
@@ -13,6 +15,10 @@
 // a property named `nightTestLane`. Mutants L1 and L2 prove the alias. Known
 // weakness: a change of the atom order can silently stop this file from
 // killing them.
+//
+// The census directives: T's define site ran 300 times with one slow call,
+// the cold one, so `t`, whose word is asserted below, was built by the
+// inline arm.
 const lane = nightTestLane();
 const SENTINEL = 0x80000000, SLOTS = 0x20000, ADV = 0x40000, TYPES = 0x10000;
 const id = w => w & 0xffff;

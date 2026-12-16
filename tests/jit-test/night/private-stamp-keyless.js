@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1
+// |night-test| census=--allow-exit 63:209 --allow-exit 63:163 --allow-exit 74:23 --allow-exit 83:11 --allow-exit 95:0 --allow-exit 95:3 --allow-exit 99:0 --allow-exit 104:13
 //
 // D9, routes a and c (private-stamp-matrix.js has b, d, e, f): a keyless
 // constructing word may not take a row with an opaque entry, through the
@@ -14,6 +16,11 @@
 // fails. A regression that made the word 0
 // in the AOT tier too would skip them silently: mutants D4a and D4b are
 // required kills in the strict AOT tier for that reason.
+//
+// The census directives: C's define site ran 300 times with one slow call,
+// the cold one, so `c`, whose row is read below, was built by the inline
+// arm. (The census run is made in the AOT tiers without --mir-stress only,
+// where the rows below run.)
 const SENTINEL = 0x80000000, SLOTS = 0x20000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;

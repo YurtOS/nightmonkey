@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1 --site js.rt.initelem:hidden=302:1..1
+// |night-test| census=--allow-exit 98:23 --allow-exit 89:46 --allow-exit 95:46 --allow-exit 128:0 --allow-exit 128:3 --allow-exit 130:0 --allow-exit 132:0
 //
 // D9 (runtime/NightLayoutTable.h NightRowStampAllowed): the stamp helpers
 // publish a row with an opaque entry only on a word that is constructing
@@ -8,6 +10,10 @@
 // are in private-stamp-keyless.js. Each route asserts the receiver's word
 // before the hook call on its own, so a failed precondition is never read
 // as a refused stamp. Named targets on sibling objects are the controls.
+//
+// The census directives: the define sites of T (300) and C (302) each made
+// one slow call, the cold one, so `c`, `t` and the two C receivers of
+// routes b and d were built by the inline arm up to the probe.
 const SENTINEL = 0x80000000, SLOTS = 0x20000, ADV = 0x40000;
 const key = w => (w >>> 18) & 0xfff, id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;
