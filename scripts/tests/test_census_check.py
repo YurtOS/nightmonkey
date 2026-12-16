@@ -221,6 +221,10 @@ class CensusCheckTests(unittest.TestCase):
         with self.subTest("one executing site too few"):
             self.assert_fails(SLOW, f"rule 5: record {R}: its 2 executing sites ({sites}) "
                                     "do not match its 3 --site arguments one to one", options=(*one, *one, *one))
+        with self.subTest("slow calls outside MIN..MAX"):
+            self.assert_fails(SLOW, f"rule 5: record {R}: its 2 executing sites ({sites}) "
+                                    "do not match its 2 --site arguments one to one",
+                              options=(*one, "--site", f"{R}=500:2..2"))
         with self.subTest("a site whose block never ran is not an executing site"):
             idle = SLOW.replace("night: census kind 98 id 7 n 500\n", "") \
                 .replace("night: census kind 97 id 1 n 1\n", "").replace("census sites 3", "census sites 2")
@@ -244,6 +248,16 @@ class CensusCheckTests(unittest.TestCase):
         with self.subTest("two static lines for one id"):
             self.assert_fails(SLOW + f"night: mir slowcall 2 sid#11 b9 {OTHER}\n",
                               "rule 1: two static lines for kind 97 id 2", options=rule)
+        # A slow call cannot outnumber the entries of its block: a block count
+        # that is missing (the header does not count those) or too small.
+        with self.subTest("slow calls in a block with no count"):
+            self.assert_fails(SLOW.replace("night: census kind 98 id 7 n 500\n", ""),
+                              "rule 1: slowcall 1 made 1 slow calls in sid#11 b8, which ran 0 times",
+                              options=("--site", f"{R}=500:1..1"))
+        with self.subTest("more slow calls than block entries"):
+            self.assert_fails(SLOW.replace("kind 97 id 0 n 1", "kind 97 id 0 n 900"),
+                              "rule 1: slowcall 0 made 900 slow calls in sid#11 b7, which ran 500 times",
+                              options=("--site", f"{R}=500:0..1000", "--site", f"{R}=500:1..1"))
         with self.subTest("a slow-call line without a block"):
             line = f"night: mir slowcall 2 sid#11 {OTHER}"
             self.assert_fails(SLOW.replace(f"night: mir slowcall 2 sid#11 b9 {OTHER}", line),
@@ -265,7 +279,12 @@ class CensusCheckTests(unittest.TestCase):
         cases = (((), "at least one of --op, --slow, --site is required"),
                  (("--slow", "R=3"), "expected RECORD=MIN..MAX, found 'R=3'"),
                  (("--slow", "R=3..1"), "expected RECORD=MIN..MAX, found 'R=3..1'"),
-                 (("--site", "R=1..2"), "expected RECORD=EXEC:MIN..MAX, found 'R=1..2'"))
+                 (("--site", "R=1..2"), "expected RECORD=EXEC:MIN..MAX, found 'R=1..2'"),
+                 # An executing site ran at least once.
+                 (("--site", "R=0:0..0"), "expected RECORD=EXEC:MIN..MAX, found 'R=0:0..0'"),
+                 # The last of two would win silently (census= lines are joined).
+                 (("--op", "missing_op", "--count", "500", "--op", "publish_layout", "--count", "500"),
+                  "--op and --count are given once"))
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "census.txt"
             output.write_text(SLOW)

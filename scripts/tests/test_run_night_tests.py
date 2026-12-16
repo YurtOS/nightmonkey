@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_census_check import R, SLOW  # noqa: E402  (a recorded census with slow-call sites)
+# SLOW, a recorded census with slow-call sites of the record R, is owned by
+# test_census_check.py; the fake shell of the census cases prints it.
+from test_census_check import R, SLOW  # noqa: E402
 
 
 # A fake shell's answer to the runner's question whether the shell has the
@@ -105,7 +107,7 @@ class NightTestHarnessTests(unittest.TestCase):
         (self.root / "tests/jit-test/d.js").write_text(header + "exit 0\n")
         return subprocess.run(
             ["bash", str(self.root / "scripts/run-night-tests.sh")],
-            capture_output=True, text=True, check=False, env=self.env,
+            capture_output=True, text=True, check=False, env=self.env, cwd=self.root,
         )
 
     def test_mir_directives(self):
@@ -269,6 +271,26 @@ class NightTestHarnessTests(unittest.TestCase):
             self.assertEqual(lines[:2], ["FAIL tests/jit-test/d.js: the census check failed", self.VIOLATION])
             self.assertEqual(lines[-2:], ["night tests: census-checked 1 files, 0 passed",
                                           "night tests: 0 passed, 1 failed"])
+        # Several census= lines are one checker call: their --site arguments
+        # are one assignment, and no line's rule is lost.
+        site = f"// |night-test| census=--site {R}=500:1..1\n"
+        op = "// |night-test| census=--op {} --count 500\n"
+        with self.subTest("two lines that hold together"):
+            ok = self.run_directives(site + site)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("night tests: census-checked 1 files, 1 passed", ok.stdout)
+        for name, header, why in (
+                ("the second line is violated", self.HOLDS + self.VIOLATED, self.VIOLATION),
+                ("a repeated --op", op.format("missing_op") + op.format("publish_layout"),
+                 "census-check.py: error: --op and --count are given once"),
+                ("help is not a check", "// |night-test| census=--help\n",
+                 "FAIL tests/jit-test/d.js: the census directive asks for help, not a check")):
+            with self.subTest(name):
+                bad = self.run_directives(header)
+                self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+                self.assertIn(why, bad.stdout.splitlines())
+                self.assertEqual(bad.stdout.splitlines()[-2:], ["night tests: census-checked 1 files, 0 passed",
+                                                                "night tests: 0 passed, 1 failed"])
 
     def test_census_run_keeps_the_lane_configuration(self):
         # The lane's own NIGHT_OPTIONS with the two options appended (the
@@ -306,7 +328,15 @@ class NightTestHarnessTests(unittest.TestCase):
         cases = (({"NIGHT_INPROCESS_OFF": "1"}, 0),
                  ({"NIGHT_OPTIONS": "--pipeline baseline --strict-coverage"}, 0),
                  ({"NIGHT_OPTIONS": "--pipeline mir --mir-stress 3 --strict-coverage"}, 0),
-                 ({"NIGHT_OPTIONS": "--pipeline mir --mir-stress 0 --strict-coverage"}, 1))
+                 ({"NIGHT_OPTIONS": "--pipeline mir --mir-stress 0 --strict-coverage"}, 1),
+                 # The compiler takes the last value of each option.
+                 ({"NIGHT_OPTIONS": "--pipeline baseline --pipeline mir"}, 1),
+                 ({"NIGHT_OPTIONS": "--pipeline mir --pipeline baseline"}, 0),
+                 ({"NIGHT_OPTIONS": "--mir-stress 3 --mir-stress 0"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress 0 --mir-stress 3"}, 0),
+                 # The words are not globbed (a file named baseline is in the directory).
+                 ({"NIGHT_OPTIONS": "--pipeline b?seline"}, 1))
+        (self.root / "baseline").write_text("")
         for extra, checked in cases:
             with self.subTest(extra=extra):
                 self.log.write_text("")
