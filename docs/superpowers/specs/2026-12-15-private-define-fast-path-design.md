@@ -6,7 +6,11 @@ had three review rounds: round 1 on `d5f30af`, answered by revision 2 (`b024486`
 on `b024486`, answered by revision 3 (`8f303bf`, `af991a2`); round 3 on `af991a2` (one
 approval with nits, two requests for changes), answered here. The "Review log" at the end lists every
 finding. Nothing is implemented. Nothing in this revision waits for the user: the open
-points of revision 2 were decided on 2026-12-15 (section 12). The work is now **three
+points of revision 2 were decided on 2026-12-15 (section 12). **The user approved
+revision 4 at `6748e27`** (Gate 1 again, after review). Two decisions made after that
+approval, on 2026-12-15 and 2026-12-16, are recorded in section 12 (items 12 and 13) and
+in the sections they touch (3, 5.6, 6.2, 8.2, 9, 11); "After the approval" at the end of
+the review log lists the edits. The work is now **three
 PRs**: a small census-tooling PR, then PR 2, then PR 3. Base: `yurt` at `3a3e6b6` (steps H,
 K, T, 1a, 1b and the #83 fix); every `file:line` is to that tree, paths relative to the
 repository root.
@@ -120,9 +124,9 @@ correctness gates, its census and a **stop at 1.50** (decided, section 12).
 | S6 | The check's arm finds the define's row through the one row allocator of 5.1; the pairing is a lookup aid and carries no proof (section 6.1). | decided with the Gate 1 approval; the allocator is new in revision 2 |
 | S7 | Host hook rule: the fast path runs only while the engine's hook word holds the engine's own default callback; any other value goes to the helper, which runs the hook. No baked engine offset. | **decided again** after review round 1 (section 6.2); replaces the Gate 1 answer |
 | G1 | The site rows are emptied at the start of marking from the runtime's existing root-tracing hook, and a row is filled only when no collection was in progress before the define, none is after it, and the generation is unchanged (section 5.7). The arm itself tests nothing about the collector. | proposed in revision 2, changed in revision 3 as the coordinating session directed (an invalidation point that cannot be skipped, at the purge's owner); moved from a new root tracer to the existing hook in revision 4 |
-| V1 | `NightAotAbiVersion` is bumped in PR 2 (a new region-shape constant) and in PR 3 (two context-state words that compiled code reads). | required by the repository's rule (`runtime/NightRegionShape.h:34`, `AGENTS.md`); revision 3 |
+| V1 | `NightAotAbiVersion` is bumped in PR 2 (a new region-shape constant) and in PR 3 (two words in the host-constant block that compiled code reads, and the blocks that move behind them; 6.2). | required by the repository's rule (`runtime/NightRegionShape.h:34`, `AGENTS.md`); revision 3 |
 | T1 | The census tooling is a small PR of its own ahead of PR 2: three PRs. | decided (2026-12-15) |
-| T2 | If no JavaScript route can force a collection inside the fill, a one-shot switch in the helper, compiled only under the test-hooks build flag, is allowed (section 8.2). | decided (2026-12-15) |
+| T2 | ~~If no JavaScript route can force a collection inside the fill, a one-shot switch in the helper, compiled only under the test-hooks build flag, is allowed.~~ **Replaced on 2026-12-16 (section 12, item 13): no test-only switch and no second runtime library.** The fill rule is tested by the predicate's truth-table unit test only (8.2). | decided (2026-12-15), replaced (2026-12-16) |
 | P1 | B2 is about 3.5x the smallest sound option B, over the 3x rule, for the reason in section 9. | **reported to the user**, no objection so far; not recorded as approved |
 
 ## 4. Common ground (read)
@@ -452,7 +456,7 @@ The `static_assert` on `!IsNurseryAllocable(AllocKind::SYMBOL) &&
 |---|---|---|
 | MIR lowering (default, `--pipeline mir`, `--mir-stress`) | arm, then the helper with the site's index | check arm, then the helper |
 | Baseline tier (`compiler/src/wasm/baseline/codegen/op_objects.rs:47-72`, `:115-123`) | the helper with `cacheIdx` none: **no arm, no fill**, today's behaviour | unchanged |
-| Runtime helpers | `init_elem` fills the row on request; nothing else changes | `check_private_field` unchanged; the context state gains the two hook words and the ABI version moves again (6.2) |
+| Runtime helpers | `init_elem` fills the row on request; nothing else changes | `check_private_field` unchanged; the host-constant block gains the two hook words and the ABI version moves again (6.2) |
 | Interpreter lane (`NIGHT_INPROCESS_OFF=1`) | no compiled code: unchanged | unchanged |
 | Snapshot tool lane (`nightmonkey`) | same lowering; rows are not serialized | same |
 
@@ -816,20 +820,46 @@ offset is baked into compiled code.*
 
 Mechanism:
 
-- At context install (`runtime/NightHooks.cpp:71`) the runtime writes two words into the
-  per-context state that compiled code already reaches through its context
-  (`NightContextState`, `runtime/NightContext.h:50-55`; its base offset is asserted at
-  `runtime/NightInlineHeap.cpp:92-98`), placed **directly after the property-cache base, at
-  offsets 4 and 8**, so that their offsets do not depend on the sizes of the C++ members
-  that follow (`runtime/NightContext.h:56-81`; the base stays at offset 0): the **address
-  of the hook word**, computed in C++ as the address of the value inside
-  `cx->runtime()->canAddPrivateElement` (the wrapper exposes it,
-  `engine:include-private/threading/ProtectedData.h:157-160`), and the **value of the
-  default callback**. Their offsets are constants in the region-shape header with a
-  `static_assert` each, as for the property-cache base. **This bumps `NightAotAbiVersion`
-  in PR 3**: PR 3 changes no helper signature, so without the bump a PR 3 compiler paired
-  with a PR 2 runtime would be accepted and would read two words of something else as the
-  hook address and the default, and a chance match would skip a hook.
+- **Where the two words live (decided by the user, section 12 item 12): the host-constant
+  block**, the words the runtime writes at environment install and compiled code loads at
+  absolute addresses off the generation word's base (`runtime/NightRegionShape.h:79-94`;
+  written from `runtime/NightRuntime.cpp:1797`; the compiler's base is `prop_ic_gen_base`,
+  `compiler/src/wasm/mod.rs:1177`, `:1196-1211`). Revision 4 put them in the per-context
+  state "that compiled code already reaches through its context". That premise was false:
+  no compiled code loads from `NightContextState` today (the compiler has no offset for the
+  state pointer, and the property-cache base is a patched absolute address,
+  `compiler/src/wasm/mir/lower/props.rs:6-16`; the comment at `runtime/NightContext.h:51-54`
+  is stale), so that placement would have added an engine offset to compiled code, against
+  the rule above.
+  - *The offsets.* The block is packed up to the builtin cells: every word from +0 to +63
+    is named except +4, and +12 is the second function class
+    (`runtime/NightRuntime.cpp:1799-1801`). So two words are reserved **at +64 and +68**,
+    and `hostBuiltinCellsOff` moves **from 64 to 72** (still 8-aligned, as its 8-byte cells
+    need). Everything behind the cells moves by 8 with it and by derivation, not by a
+    second literal: the typed-array class block, the arguments block and the string block
+    on the C++ side (`NightTaClassBase`, `NightArgsClassBase`, `NightStrLitBase`,
+    `runtime/NightRegionShape.h:246-255`) and `ta_class_base`, `args_class_base`,
+    `strlit_slot` and `this_cells_base` on the Rust side
+    (`compiler/src/wasm/mod.rs:1229-1241`).
+  - *What is written.* At +64 the **address of the hook word**, computed in C++ as the
+    address of the value inside `cx->runtime()->canAddPrivateElement` (the wrapper exposes
+    it, `engine:include-private/threading/ProtectedData.h:157-160`); at +68 the **value of
+    the default callback**. Both are written with the block's other words at environment
+    install, before any compiled code runs.
+  - *Assertions, on both sides.* The two offsets are constants of the region-shape header.
+    C++ `static_assert`s and Rust constant assertions state: each word is 4-aligned; the
+    second follows the first; the first starts at or after the end of the last word before
+    it (`hostArrayClassOff + 4`); the second ends at or before `hostBuiltinCellsOff`; the
+    cells' offset is a multiple of 8; and the three derived block bases are the cells'
+    offset plus the block sizes.
+  - **This bumps `NightAotAbiVersion` in PR 3**, in the commit that moves the cells: PR 3
+    changes no helper signature, so without the bump a PR 3 compiler paired with a PR 2
+    runtime would be accepted, would read the first builtin cell as the hook address and
+    the default, and would address every block behind the cells 8 bytes off.
+  - *Lanes.* The block exists only where an environment is installed. The interpreter lane
+    installs none (`shell/nightshell.cpp:272-277`), so a test of what was published runs in
+    the compiled lane only; the behaviour of a refusing, a null and the default hook is
+    tested in both lanes (8.3).
 - The default callback is taken **by name**, not by reading the word at install: the
   runtime declares `extern bool DefaultHostEnsureCanAddPrivateElementCallback(JSContext*,
   JS::HandleValue);`, the same declaration the engine's own `Runtime.cpp` uses
@@ -838,9 +868,11 @@ Mechanism:
   embedder's hook as "the default" whenever the embedder installed it before the tier was
   set up, and the arm would then skip it. If a later engine makes the callback `static` or
   renames it, the runtime fails to link: a loud failure, and the rule returns to the user.
-- The arm: load the hook word's address from the state, load the word, load the recorded
-  default, compare; unequal is a miss. Three loads and a branch per check (guessed 1 to
-  2 ns; not measured).
+- The arm: load the hook word's address from the block, load the word, load the recorded
+  default from the block, compare; unequal is a miss. Three loads and a branch per check
+  (guessed 1 to 2 ns; not measured). No test for an unwritten block is added: the words
+  are written at install, and a pair whose runtime does not write them is refused by the
+  version.
 
 **Why skipping the default is unobservable.** With the word equal to the default, the
 helper would call the default on the receiver. The default returns true without any effect
@@ -1130,7 +1162,7 @@ kill its mutant is reported in the PR as a survivor with the reason, not dropped
 | A minor collection | the same with `minorgc()` in place of `gc()`: results correct; slow calls between 1 and `1 + k` (the row may or may not be zeroed, 8.1) | (none claimed: a behaviour test) |
 | The fill predicate, all three conditions | **a C++ unit test.** The predicate is one small pure function of (collection in progress before, generation before, generation after, collection in progress after) in an engine-free runtime header; the populate calls it. Its truth table is tested in the runtime's existing unit-test program (`tests/runtime/layout_table_test.cpp`, built without the engine and run by `scripts/test-layout-table.py`; `CMakeLists.txt:386-392`): true only for (idle, equal, idle). That program is built only in the runner configuration | each condition dropped alone: one row of the table fails |
 | No fill while a collection is in progress (behaviour) | *not run.* Warm; `startgc` with a budget that leaves the collection unfinished, **asserted with `gcstate()`**; n constructions with n small, `gcstate()` asserted still in progress; finish with `gcslice`; m constructions. Slow calls `1 + n + 1`. Each of the n defines starts and ends inside the collection, so this kills only the mutant that drops **both** in-progress tests; either one dropped alone survives here and is killed by the unit test above | both in-progress tests dropped (the sum drops to 3) |
-| A collection inside the fill | the witness for the **generation comparison**: a whole one-slice collection runs between the helper's first read and the populate, starting and ending idle; the next construction must miss again (slow calls 2, not 1). Preferred route, *not run*: lower the heap limit with the shell's `gcparam` so that the first-time transition's shape allocation collects. If no JavaScript route does it deterministically, **a one-shot "collect after the next define" switch in the helper, compiled only under the test-hooks build flag** (allowed by the user, section 12); the flag must then reach the runtime's build for the test shell only, and `scripts/tests/test_no_test_hooks.py` must keep showing that `js` has none. The "idle before" test dropped alone is a **recorded survivor at this level**: a collection that is in progress before the define and finishes inside it also moves the generation, at the start of marking or at `GC_CYCLE_END` (`NightRuntime.cpp:3952-3958`), so the fill is refused either way on a healthy engine; the unit test above covers it | generation test dropped |
+| A collection inside the fill | **No fixture (decided by the user, section 12 item 13).** The witness would be a whole one-slice collection between the helper's first read and the populate, starting and ending idle, after which the next construction must miss again. It is recorded as **not buildable from JavaScript in this shell**: lowering the heap limit with `gcparam("maxBytes", gcparam("gcBytes"))` made 0 collections in 12 first-time defines in both lanes, and over many defines ended in `out of memory` instead of a collection (run 2026-12-15 on a build of `3a3e6b6`; `/home/user/nm-logs/slice2/plan-step0/gc3.js`, `gc4.js`, `gc5.js`); and even a route that collected once per construction would not show that the collection fell between the two reads. The switch that revision 4 allowed as the fallback is not built: the test-hooks flag reaches the test shell only (`CMakeLists.txt:381-383`), so it needed a second runtime library. The generation comparison is covered by the unit test of the row above and by review | generation test dropped: **a recorded survivor at the JavaScript level** (the unit test kills it as a pure function). "Idle before" dropped alone is a survivor at this level too, for the reason revision 4 gave: a collection in progress before the define that finishes inside it also moves the generation |
 | Teardown with a collection pending | *not run.* The file's last statements are `startgc` with a budget that leaves the collection in its prepare phase, asserted with `gcstate()`; the shell then destroys the context, which finishes the collection after the runtime's state is gone (5.7). Pass: the expected output and exit status 0. A weak test: in the wasm32 build a read through a cleared state pointer need not trap, and the existing slice callback runs on the same path (section 7); the guarantee is the state test in the hook, which review covers | (none claimed) |
 | A dropped class | a class and its symbol dropped and collected, then the site reused by a new evaluation: correct results. A behaviour test only: it cannot show a stale key unless an address is reused, and the rows above are what test the purge | (none claimed) |
 | Value barrier | the receiver is **tenured**: a return override over an object made old by `minorgc()`; the stored value is a fresh nursery object whose **only** reference is the private slot; `minorgc()`; read the value's contents back through the private. A `census=` bound that allows the `minorgc()` proves the stores were row hits | post barrier dropped |
@@ -1341,9 +1373,12 @@ PR 3, four tasks:
 
 1. **Red**: the fixtures of 8.3 with their `js.rt.checkprivatefield:throwhas` bounds, and
    the test-only shell functions for the hook.
-2. **The hook rule**: the two state words, their constants and asserts, the ABI bump, the
-   extern declaration. Verified on its own by the context-state asserts and by a C++-level
-   check that the published address reads the default after install.
+2. **The hook rule**: the two host-block words at +64 and +68, the builtin cells moved to
+   +72, their constants and asserts on both sides, the ABI bump, the extern declaration
+   (6.2). Verified on its own by the offset asserts. That the published address reads the
+   default after install can be observed only where an environment is installed, the
+   compiled lane, and only through compiled code: it is shown by the hook fixture of 8.3
+   once the arm reads the words (task 3).
 3. **Pairing and the check arm**; task 1 goes green.
 4. **Mutants, verification, measurement** against the 1.25 target.
 
@@ -1351,7 +1386,7 @@ PR 3, four tasks:
 |---|---|---|---|
 | Tooling | about 10 (the slow-call line) | 2 | about 170 lines: checker rules, runner directive, their tests |
 | 2 | 240 to 320: lowering arm 60 to 80; row allocator 10 to 15; op field, print, parse 30 to 40; hint validation 10 to 15; builder 20 to 25; runtime populate, fill rules, constants, `cacheIdx` 80 to 105; purge split and its call from the root-tracing hook 10 to 15; signature split, call sites and ABI bump 20 to 25 | 7 | about 18 night files, 6 Rust tests, 1 C++ unit test |
-| 3 | 70 to 100: check arm 25 to 35; pairing 15 to 25; hook rule and ABI bump 25 to 35; counting unpaired checks about 5 | 4 | about 5 night files, 1 Rust test, the shell test functions |
+| 3 | 70 to 100: check arm 25 to 35; pairing 15 to 25; hook rule (the two host-block words, the moved cells) and ABI bump 25 to 35; counting unpaired checks about 5 | 4 | about 5 night files, 1 Rust test, the shell test functions |
 | All | **320 to 430** (310 to 420 for PR 2 and PR 3, plus about 10; about 1.3x the approved 240 to 335), against the parent's 700 to 910 for its two outlines | 13 | |
 
 The components are chosen to add up to the headline ranges (in revision 2 they summed to
@@ -1433,18 +1468,20 @@ Not verified.
 - **`ff:` sources against the release.** The `.cpp` files cited are from the checkout the
   release is built from, at least one patch behind `-5`; they were not compared with the
   release's binary.
-- **A deterministic collection inside the fill** from JavaScript in this shell (8.2): the
-  route through `gcparam` was not tried. The user allowed the test-only switch as the
-  fallback.
+- **A collection inside the fill** (8.2): the route through `gcparam` was tried and does
+  not work, and no test-only switch is built (section 12, item 13). So no test at the
+  JavaScript level shows the generation comparison refusing a fill: "generation test
+  dropped" is a recorded survivor there, killed only by the predicate's unit test.
 - **Fixtures marked *not run*** in section 8: designed in review, not executed. In
   particular the hinted foreign callee for case 2's key and a layout with a range claim
   after a leading private may not exist; each then becomes a recorded survivor. Recorded
-  survivors already known: each in-progress test dropped alone and "idle before" dropped
-  at the JavaScript level (the unit test kills these), and the hook's call dropped.
+  survivors already known: each in-progress test dropped alone, "idle before" dropped and
+  the generation test dropped at the JavaScript level (the unit test kills these), and the
+  hook's call dropped.
 - **Which values the populate samples, and when** (the generation and the collector's
   state before the engine define, both again after it): the unit test covers the predicate,
-  not its arguments; a sample taken at the wrong moment is covered by review only, apart
-  from the one-slice collection fixture.
+  not its arguments; a sample taken at the wrong moment is covered by review only (the
+  one-slice collection fixture that would have shown one is not buildable, 8.2).
 - **A word with RANGES and without SLOTS**: whether one is reachable at a private-define
   site was not established.
 - **The two-site word rule is tied by tests** (section 7), by the user's decision. Two of
@@ -1480,7 +1517,8 @@ Not verified.
 
 ## 12. The user's decisions
 
-All dated 2026-12-15. Those after Gate 1 were relayed by the coordinating session.
+Dated 2026-12-15 unless an item says otherwise. Those after Gate 1 were relayed by the
+coordinating session; items 11 to 13 were answered by the user directly to it.
 
 **Gate 1 (at `09cbfcb`).** The user approved revision 1 with the proposed answers:
 
@@ -1514,7 +1552,24 @@ All dated 2026-12-15. Those after Gate 1 were relayed by the coordinating sessio
    declined.
 9. **T2: a test-only switch is allowed.** If no JavaScript route can force a collection
    inside the fill, a one-shot switch in the helper, compiled only under the test-hooks
-   build flag, may be used (8.2).
+   build flag, may be used (8.2). **Replaced by item 13.**
+
+**After review round 4 and the plan's review round 1 (2026-12-15 and 2026-12-16).**
+
+11. **The spec is approved at `6748e27`** (revision 4): Gate 1 again, after review.
+12. **The two hook words live in the host-constant block, not in the per-context state**
+    (6.2; the plan's point D1). Compiled code reaches no context state today, so the
+    placement of revision 4 would have put an engine offset into compiled code. The words
+    are at +64 and +68 of the block and the builtin cells move to +72, with assertions on
+    both sides; this is the ABI-visible change PR 3's version bump covers. What is
+    published is tested in the compiled lane only: the interpreter lane installs no
+    environment.
+13. **No test-only switch and no second runtime library** (8.2; the plan's point D3). The
+    fill rule is tested by the truth-table unit test of the pure predicate only. The
+    fixture "a collection inside the fill" is recorded as not buildable from JavaScript
+    (probes `/home/user/nm-logs/slice2/plan-step0/gc3.js`, `gc4.js`, `gc5.js`), and the
+    generation-comparison mutant as a survivor at the JavaScript level (8.2, section 11),
+    covered by the unit test and by review. This replaces item 9.
 
 **Reported to the user, not a decision.**
 
@@ -1770,3 +1825,15 @@ Tasks unchanged: 2, 7, 4.
 | Codex M1, Claude N1: an install can fail after the regions are recorded | **Resolved**, 5.7: the step may then run on a validated, empty region, which is harmless |
 | Numbers: total of the three PRs; night files | **Resolved**, section 9: 320 to 430 in both tables; about 23 files |
 | Claude nits: the populate's sampling points; the unit-test program's pinned case count; one file per layout | **Resolved**, 11, 9 (task 4), 8.2 |
+
+### After the approval: decisions 12 and 13 (2026-12-16)
+
+No review round. The plan's review round 1 (on `2368623`) confirmed two points the plan
+had raised against this document, and the user decided both (section 12).
+
+| Point | Edit |
+|---|---|
+| The hook words' home (plan D1): revision 4's "context state that compiled code already reaches" does not exist | 6.2 mechanism rewritten for the host-constant block, with the offsets (+64, +68; builtin cells to +72), the assertions and the lane; sections 3 (V1), 5.6 and 9 (PR 3 task 2 and its line of the size table) follow |
+| The test-only switch (plan D3): the flag does not reach the runtime, and the JavaScript route does not exist | 8.2 row "A collection inside the fill" replaced by the record of the probes and the survivor; sections 3 (T2), 11 and 12 item 9 follow |
+
+Nothing else in the design changed. Sizes and task counts are unchanged: 2, 7, 4.
