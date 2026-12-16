@@ -284,7 +284,8 @@ class CensusCheckTests(unittest.TestCase):
                  (("--site", "R=0:0..0"), "expected RECORD=EXEC:MIN..MAX, found 'R=0:0..0'"),
                  # The last of two would win silently (census= lines are joined).
                  (("--op", "missing_op", "--count", "500", "--op", "publish_layout", "--count", "500"),
-                  "--op and --count are given once"))
+                  "--op and --count are given once"),
+                 (("--op", "a", "--count", "1", "--count", "2"), "--op and --count are given once"))
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "census.txt"
             output.write_text(SLOW)

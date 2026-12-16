@@ -283,8 +283,12 @@ class NightTestHarnessTests(unittest.TestCase):
                 ("the second line is violated", self.HOLDS + self.VIOLATED, self.VIOLATION),
                 ("a repeated --op", op.format("missing_op") + op.format("publish_layout"),
                  "census-check.py: error: --op and --count are given once"),
-                ("help is not a check", "// |night-test| census=--help\n",
-                 "FAIL tests/jit-test/d.js: the census directive asks for help, not a check")):
+                *((f"help is not a check: {arguments!r}", f"// |night-test| census={arguments}\n",
+                   "FAIL tests/jit-test/d.js: the census directive asks for help, not a check")
+                  # The checker ends a help request with status 0; argparse takes -h in a
+                  # cluster, and the runner splits the arguments on tabs as well.
+                  for arguments in ("--help", "\t--help", "-hh", "--help\t--op missing",
+                                    f"--slow {R}=5..9 -hx", f"--slow {R}=1..3\t-h"))):
             with self.subTest(name):
                 bad = self.run_directives(header)
                 self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
@@ -334,13 +338,21 @@ class NightTestHarnessTests(unittest.TestCase):
                  ({"NIGHT_OPTIONS": "--pipeline mir --pipeline baseline"}, 0),
                  ({"NIGHT_OPTIONS": "--mir-stress 3 --mir-stress 0"}, 1),
                  ({"NIGHT_OPTIONS": "--mir-stress 0 --mir-stress 3"}, 0),
+                 # The compiler reads the value as a u32 (+0 is 0, off) and splits
+                 # the words on any whitespace, a CR included.
+                 ({"NIGHT_OPTIONS": "--mir-stress +0"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress 3 --mir-stress +00"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress +3"}, 0),
+                 ({"NIGHT_OPTIONS": "--mir-stress 0\r"}, 1),
+                 ({"NIGHT_OPTIONS": "--pipeline\rbaseline"}, 0),
                  # The words are not globbed (a file named baseline is in the directory).
                  ({"NIGHT_OPTIONS": "--pipeline b?seline"}, 1))
         (self.root / "baseline").write_text("")
+        base = self.env
         for extra, checked in cases:
             with self.subTest(extra=extra):
                 self.log.write_text("")
-                self.env = {**self.env, **extra}
+                self.env = {**base, **extra}
                 ok = self.run_directives(self.HOLDS)
                 self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
                 self.assertEqual(ok.stdout.splitlines(), [
@@ -348,8 +360,6 @@ class NightTestHarnessTests(unittest.TestCase):
                     "night tests: 1 passed, 0 failed"])
                 self.assertEqual([l.split()[0] for l in self.log.read_text().splitlines()],
                                  ["test", "census"][:1 + checked])
-                for name in extra:
-                    del self.env[name]
 
     def test_a_failed_census_run_fails_the_file(self):
         self.census_shell(status=3)
