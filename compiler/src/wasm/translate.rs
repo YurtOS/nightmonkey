@@ -6537,27 +6537,15 @@ b9:
 
     /// Where a body defines each value of the form `op(x, c)` with `x`
     /// matching `inner` and `c` the constant `konst`: positions in the
-    /// body's value order, which is the order of emission. With
-    /// `branched`, only the values a block branches on: a compare that is
-    /// computed and not tested is not counted.
+    /// body's value order, which is the order of emission.
     fn positions_of(
         body: &waffle::FunctionBody,
         op: Operator,
         inner: impl Fn(&waffle::ValueDef) -> bool,
         konst: u32,
-        branched: bool,
     ) -> Vec<usize> {
-        let conds: Vec<Value> = (body.blocks.values())
-            .filter_map(|b| match &b.terminator {
-                Terminator::CondBr { cond, .. } => Some(body.resolve_alias(*cond)),
-                _ => None,
-            })
-            .collect();
         let mut out = Vec::new();
-        for (at, (v, def)) in body.values.entries().enumerate() {
-            if branched && !conds.contains(&v) {
-                continue;
-            }
+        for (at, (_, def)) in body.values.entries().enumerate() {
             let waffle::ValueDef::Operator(o, args, _) = def else {
                 continue;
             };
@@ -6576,14 +6564,12 @@ b9:
     /// What the arm of a hidden define with the immediates `imm` holds, in
     /// a module whose layout L3 is `[a, priv, b]`: the constants its word is
     /// compared with under the second case's mask and under the first's;
-    /// where it computes `(w & !RANGES) | 1 << 1`; where it compares the
-    /// row's slot offset with entry 1's and branches on it; where it forms
-    /// the address of its
-    /// value store (the object plus the row's slot offset).
-    fn define_arm_shape(imm: &str) -> (Vec<u32>, Vec<u32>, [Vec<usize>; 3]) {
+    /// where it computes `(w & !RANGES) | 1 << 1`; where it forms the
+    /// address of its value store (the object plus the row's slot offset).
+    fn define_arm_shape(imm: &str) -> (Vec<u32>, Vec<u32>, [Vec<usize>; 2]) {
         use crate::wasm::mir::abi::{
             CLASS_WORD_CLOSED, CLASS_WORD_RANGES, CLASS_WORD_SENTINEL, CLASS_WORD_SLOTS,
-            FIXED_SLOTS_BASE, IC_TRANS_SLOTOFF,
+            IC_TRANS_SLOTOFF,
         };
         let (mut m, h) = module_with_helpers();
         let rows = "  layout L3 = { a: val{int32}, priv, b: val{int32} }";
@@ -6617,14 +6603,7 @@ b9:
                 CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES,
             ),
             [
-                positions_of(&body, Operator::I32Or, and_keep, 1 << 1, false),
-                positions_of(
-                    &body,
-                    Operator::I32Eq,
-                    slot_load,
-                    FIXED_SLOTS_BASE + 8,
-                    true,
-                ),
+                positions_of(&body, Operator::I32Or, and_keep, 1 << 1),
                 stores,
             ],
         )
@@ -6640,7 +6619,7 @@ b9:
     fn a_hinted_define_lowers_the_second_word_case() {
         use crate::wasm::mir::abi::{CLASS_WORD_SENTINEL, CLASS_WORD_SLOTS, EARLY_KEY_SHIFT};
         let key = crate::wasm::mir::stamp::early_key(3).unwrap();
-        let (keyed, first, [update, _, stores]) = define_arm_shape("1, entry L3, 1");
+        let (keyed, first, [update, stores]) = define_arm_shape("1, entry L3, 1");
         assert_eq!(
             hex_list(&keyed),
             hex_list(&[CLASS_WORD_SENTINEL | (key << EARLY_KEY_SHIFT) | CLASS_WORD_SLOTS]),
@@ -6649,25 +6628,189 @@ b9:
         assert_eq!(update.len(), 1, "one update `(w & !RANGES) | 1 << 1`");
         assert_eq!(first, [0], "the first case is still there");
         assert_eq!(stores.len(), 2, "a value store for each case");
-        let (keyed, first, [update, _, stores]) = define_arm_shape("1");
+        let (keyed, first, [update, stores]) = define_arm_shape("1");
         assert_eq!((keyed.len(), update.len()), (0, 0), "no hint, no case");
         assert_eq!((first, stores.len()), (vec![0], 1));
     }
 
+    /// The stores and helper calls around the slot guard of a hidden define
+    /// (`define_slot_guard`): each list names its instructions in block
+    /// order, a store as `i64.store+OFFSET(ADDRESS)` or
+    /// `i32.store+OFFSET(ADDRESS)`. Only the stores into a cell are
+    /// listed: `ptr` is the pointer unboxed from a value (`i32.wrap_i64`:
+    /// the receiver, or the key), `ptr + row.slot_off` that plus the row's
+    /// slot offset. A store at any other address (the frame's slots) is
+    /// not one the helper could see on the object.
+    #[derive(Debug, PartialEq)]
+    struct SlotGuard {
+        /// Conditional branches on `row.slot_off == entry 1's offset`.
+        guards: usize,
+        /// In the guard's block and every block that can reach it.
+        before: Vec<String>,
+        /// In every block the equal edge reaches.
+        equal: Vec<String>,
+        /// On the unequal edge, up to the first call of the helper: every
+        /// block that edge reaches, a block with the call up to the call.
+        unequal: Vec<String>,
+    }
+
+    /// The control flow of the arm of a hidden define with the immediates
+    /// `imm`, in a module whose layout L3 is `[a, priv, b]`, seen from the
+    /// one block that branches on the compare of the row's slot offset with
+    /// entry 1's. Reads the body's blocks, their `i64.store` and
+    /// `i32.store` instructions into a cell and the terminators'
+    /// successors; a call of `night_runtime_init_elem` is listed as
+    /// `helper`.
+    fn define_slot_guard(imm: &str) -> SlotGuard {
+        use crate::wasm::mir::abi::{FIXED_SLOTS_BASE, IC_TRANS_SLOTOFF};
+        let (mut m, h) = module_with_helpers();
+        let rows = "  layout L3 = { a: val{int32}, priv, b: val{int32} }";
+        let body =
+            lower_mir_into(&mut m, h, &hinted_define_mir(rows, imm)).expect("the body lowers");
+        let def = |v: Value| &body.values[body.resolve_alias(v)];
+        let slot_load = |v: Value| {
+            matches!(
+                def(v),
+                waffle::ValueDef::Operator(Operator::I32Load { memory }, ..)
+                    if memory.offset == IC_TRANS_SLOTOFF
+            )
+        };
+        let unboxed =
+            |v: Value| matches!(def(v), waffle::ValueDef::Operator(Operator::I32WrapI64, ..));
+        // A store's address, if it is in a cell.
+        let cell = |v: Value| -> Option<&'static str> {
+            match def(v) {
+                _ if unboxed(v) => Some("ptr"),
+                waffle::ValueDef::Operator(Operator::I32Add, a, _)
+                    if unboxed(body.arg_pool[*a][0]) =>
+                {
+                    Some(match slot_load(body.arg_pool[*a][1]) {
+                        true => "ptr + row.slot_off",
+                        false => "ptr + ?",
+                    })
+                }
+                _ => None,
+            }
+        };
+        // One instruction of a block, if it is a store into a cell or the
+        // helper's call.
+        let event = |v: Value| -> Option<String> {
+            let waffle::ValueDef::Operator(op, args, _) = &body.values[v] else {
+                return None;
+            };
+            let args = &body.arg_pool[*args];
+            match op {
+                Operator::I64Store { memory } => {
+                    cell(args[0]).map(|at| format!("i64.store+{}({at})", memory.offset))
+                }
+                Operator::I32Store { memory } => {
+                    cell(args[0]).map(|at| format!("i32.store+{}({at})", memory.offset))
+                }
+                Operator::Call { function_index } if *function_index == h.init_elem => {
+                    Some("helper".into())
+                }
+                _ => None,
+            }
+        };
+        let succs = |b: Block| {
+            let mut out = Vec::new();
+            body.blocks[b].terminator.visit_successors(|s| out.push(s));
+            out
+        };
+        // The blocks `from` reaches, itself included, in block order.
+        let reach = |from: Block| {
+            let mut seen = std::collections::BTreeSet::from([from]);
+            let mut work = vec![from];
+            while let Some(b) = work.pop() {
+                for s in succs(b) {
+                    if seen.insert(s) {
+                        work.push(s);
+                    }
+                }
+            }
+            seen
+        };
+        let events = |blocks: &std::collections::BTreeSet<Block>| -> Vec<String> {
+            (blocks.iter())
+                .flat_map(|&b| body.blocks[b].insts.iter().filter_map(|&v| event(v)))
+                .collect()
+        };
+        let mut guards = Vec::new();
+        for (b, data) in body.blocks.entries() {
+            let Terminator::CondBr {
+                cond,
+                if_true,
+                if_false,
+            } = &data.terminator
+            else {
+                continue;
+            };
+            let waffle::ValueDef::Operator(Operator::I32Eq, args, _) = def(*cond) else {
+                continue;
+            };
+            let args = &body.arg_pool[*args];
+            if slot_load(args[0]) && i32_const(&body, args[1]) == Some(FIXED_SLOTS_BASE + 8) {
+                guards.push((b, if_true.block, if_false.block));
+            }
+        }
+        let Some(&(guard, eq, ne)) = guards.first() else {
+            return SlotGuard {
+                guards: 0,
+                before: Vec::new(),
+                equal: Vec::new(),
+                unequal: Vec::new(),
+            };
+        };
+        let before: std::collections::BTreeSet<Block> = (body.blocks.iter())
+            .filter(|&b| reach(b).contains(&guard))
+            .collect();
+        // The unequal edge: stop at the helper's call, inside its block.
+        let mut unequal = Vec::new();
+        for b in reach(ne) {
+            for e in body.blocks[b].insts.iter().filter_map(|&v| event(v)) {
+                let helper = e == "helper";
+                unequal.push(e);
+                if helper {
+                    break;
+                }
+            }
+        }
+        SlotGuard {
+            guards: guards.len(),
+            before: events(&before),
+            equal: events(&reach(eq)),
+            unequal,
+        }
+    }
+
     /// Spec 5.4: the second case needs the slot. The hinted define compares
     /// the row's slot offset with entry 1's (`FIXED_SLOTS_BASE + 8 * 1`)
-    /// before the arm's first store. (No JavaScript reaches a slot that
-    /// disagrees with a hint that was kept.)
+    /// and branches on it: the equal edge reaches the second case's three
+    /// stores (the value at the row's slot, the shape, the class word) and
+    /// never the helper; the unequal edge reaches the helper's call with no
+    /// store into a cell on the way; and none comes before the branch. (No
+    /// JavaScript reaches a slot that disagrees with a hint that was kept,
+    /// so this is the only check of the mismatch path.)
     #[test]
-    fn a_hinted_define_compares_the_rows_slot_before_any_store() {
-        let (_, _, [_, slot, stores]) = define_arm_shape("1, entry L3, 1");
-        assert_eq!(slot.len(), 1, "one compare of the row's slot, branched on");
-        assert!(
-            stores.iter().all(|&s| slot[0] < s),
-            "the compare at {slot:?} comes before the stores at {stores:?}"
+    fn a_hinted_define_stores_only_past_the_slot_guards_equal_edge() {
+        use crate::wasm::mir::abi::{OBJ_CLASS_IDX_OFFSET, SHAPE_OFFSET};
+        let got = define_slot_guard("1, entry L3, 1");
+        let want = SlotGuard {
+            guards: 1,
+            before: vec![],
+            equal: vec![
+                "i64.store+0(ptr + row.slot_off)".to_string(),
+                format!("i32.store+{SHAPE_OFFSET}(ptr)"),
+                format!("i32.store+{OBJ_CLASS_IDX_OFFSET}(ptr)"),
+            ],
+            unequal: vec!["helper".to_string()],
+        };
+        assert_eq!(got, want);
+        assert_eq!(
+            define_slot_guard("1").guards,
+            0,
+            "a define without the hint has no slot guard"
         );
-        let (_, _, [_, slot, _]) = define_arm_shape("1");
-        assert_eq!(slot.len(), 0, "a define without the hint has none");
     }
 
     /// Evidence for `tests/jit-test/night/private-define-word-range.js`,
