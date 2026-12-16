@@ -1330,7 +1330,7 @@ impl Parser {
             JsRt(RtOp::BuiltinObject(_)) => JsRt(RtOp::BuiltinObject(self.int()?)),
             JsRt(RtOp::NewArray(_)) => JsRt(RtOp::NewArray(self.int()?)),
             JsRt(RtOp::NewObject(_)) => JsRt(RtOp::NewObject(self.int()?)),
-            JsRt(RtOp::InitElem(_, r)) => JsRt(RtOp::InitElem(self.int()?, r)),
+            JsRt(RtOp::InitElem(_, r, _)) => JsRt(RtOp::InitElem(self.int()?, r, None)),
             JsRt(RtOp::InitProp(..)) => {
                 let a = self.atom()?;
                 self.expect_punct(",")?;
@@ -1821,8 +1821,8 @@ fn template(mn: &str) -> Option<Opcode> {
         JsRt(RtOp::NewObject(0)),
         JsRt(RtOp::NewArray(0)),
         JsRt(RtOp::InitProp(placeholder_atom, 0)),
-        JsRt(RtOp::InitElem(0, false)),
-        JsRt(RtOp::InitElem(0, true)),
+        JsRt(RtOp::InitElem(0, false, None)),
+        JsRt(RtOp::InitElem(0, true, None)),
         JsRt(RtOp::ToPropertyKey),
         JsRt(RtOp::RegExp(0)),
         JsRt(RtOp::InitPropGetSet(placeholder_atom, 0)),

@@ -1403,3 +1403,60 @@ fn priv_roundtrips() {
     let e = parse(&wide(16)).expect_err("priv at slot 16");
     assert!(e.msg.contains("`priv` at slot 16"), "{e}");
 }
+
+/// The hint of a private field's define (`, entry L<K>, <i>` after the
+/// attrs of `js.rt.initelem`) goes through printer and parser; a define
+/// without it prints as before.
+#[test]
+fn initelem_hint_roundtrips() {
+    use crate::mir::ops::{Opcode, RtOp};
+    let src = |imm: &str| {
+        format!(
+            "module {{\n  layout L3 = {{ priv, a: val{{int32}} }}\n}}\n\
+func @s1 (formals=2, locals=0, depths={{0:0}}) {{\n  root entry b0\n\
+b0(v0: obj{{Function(s1)}}, v1: val, v2: val, v3: val):\n  \
+js.rt.initelem v1, v2, v3 {imm} -> ok_clean b1, ok_dirty b1, err b9\n\
+b1:\n  return v1\n\
+b9:\n  exit.throw pc=0 this=v1 args=[v2, v3] locals=[] rval=v1 stack=[]\n}}\n"
+        )
+    };
+    let hint_of = |m: &Module| {
+        let f = &m.funcs[0];
+        let hints: Vec<_> = f
+            .insts
+            .values()
+            .filter_map(|i| match i.op {
+                Opcode::JsRt(RtOp::InitElem(attrs, _, hint)) => Some((attrs, hint)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hints.len(), 1, "one define");
+        hints[0]
+    };
+    let hinted = parse_ok(&src("1, entry L3, 0"));
+    assert_eq!(
+        hint_of(&hinted),
+        (1, Some((crate::ids::LayoutKey::new(3), 0))),
+        "the parsed hint"
+    );
+    let text = print_module(&hinted);
+    assert!(
+        text.contains("js.rt.initelem v1, v2, v3 1, entry L3, 0 -> "),
+        "printed as\n{text}"
+    );
+    assert_roundtrip(&hinted);
+    let plain = parse_ok(&src("1"));
+    assert_eq!(hint_of(&plain), (1, None));
+    let text = print_module(&plain);
+    assert!(
+        text.contains("js.rt.initelem v1, v2, v3 1 -> "),
+        "a define without a hint prints as before:\n{text}"
+    );
+    assert_roundtrip(&plain);
+    assert_ne!(hinted, plain);
+    // The hint is `entry`, a layout key, an entry: nothing else follows the
+    // attrs.
+    for bad in ["1, L3, 0", "1, entry 3, 0", "1, entry L3", "1,"] {
+        assert!(parse(&src(bad)).is_err(), "`{bad}` parses");
+    }
+}

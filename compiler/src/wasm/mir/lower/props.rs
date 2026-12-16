@@ -11,7 +11,7 @@ use super::*;
 fn slow_record(op: &Opcode, name: &str) -> String {
     use crate::mir::ops::RtOp;
     let record = match op {
-        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, _)) => {
+        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, ..)) => {
             "js.rt.initelem:hidden".into()
         }
         Opcode::JsRt(RtOp::CheckPrivateField(0, _)) => "js.rt.checkprivatefield:throwhas".into(),
@@ -854,9 +854,9 @@ mod tests {
         let got = [
             // One record for every hidden define, with or without the
             // RANGES duty.
-            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false)),
-            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true)),
-            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false, None)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true, None)),
+            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true, None)),
             // Condition 0 is ThrowHas; the second operand is the message kind.
             rt(RtOp::CheckPrivateField(0, 3)),
             rt(RtOp::CheckPrivateField(1, 5)),

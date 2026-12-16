@@ -103,7 +103,7 @@ impl<'s, 'a> Run<'s, 'a> {
                 let o = self.top();
                 let r = self.ranges_duty(pc, v);
                 let (x, y, z) = (self.boxed(o), self.boxed(k), self.boxed(v));
-                self.js_void(Opcode::JsRt(RtOp::InitElem(attrs, r)), vec![x, y, z]);
+                self.js_void(Opcode::JsRt(RtOp::InitElem(attrs, r, None)), vec![x, y, z]);
                 if op == InitHiddenElem {
                     self.ctor_note_private_add(pc);
                 }
@@ -117,7 +117,7 @@ impl<'s, 'a> Run<'s, 'a> {
                 let r = self.ranges_duty(pc, v);
                 let (x, z) = (self.boxed(o), self.boxed(v));
                 let e = crate::wasm::mir::abi::INIT_ATTR_ENUMERATE;
-                self.js_void(Opcode::JsRt(RtOp::InitElem(e, r)), vec![x, k, z]);
+                self.js_void(Opcode::JsRt(RtOp::InitElem(e, r, None)), vec![x, k, z]);
             }
             InitElemInc => {
                 // [obj, idx, v] -> [obj, idx + 1]: an array literal's
@@ -131,7 +131,7 @@ impl<'s, 'a> Run<'s, 'a> {
                 let r = self.ranges_duty(pc, v);
                 let (x, k, z) = (self.boxed(o), self.boxed(i), self.boxed(v));
                 let e = crate::wasm::mir::abi::INIT_ATTR_ENUMERATE;
-                self.js_void(Opcode::JsRt(RtOp::InitElem(e, r)), vec![x, k, z]);
+                self.js_void(Opcode::JsRt(RtOp::InitElem(e, r, None)), vec![x, k, z]);
                 let iv = self.as_i32(i);
                 let one = self.const_i32(1);
                 let n = self.inst(

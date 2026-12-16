@@ -53,7 +53,7 @@ impl<'a> Lower<'a> {
                         let (at, av, sv) = (self.atom(name), self.i32c(attrs), self.i32c(site));
                         (h.init_prop, vec![a[0], at, a[1], av, sv])
                     }
-                    RtOp::InitElem(attrs, duty) => {
+                    RtOp::InitElem(attrs, duty, _) => {
                         let key = self.f.insts[inst].args[1];
                         let index = match self.f.values[key].def {
                             mir::func::ValueDef::Result(i, _) => match self.f.insts[i].op {
