@@ -178,8 +178,8 @@ class CensusCheckTests(unittest.TestCase):
                           options=("--op", "init_field", "--count", "1000"))
 
     def test_usage(self):
-        cases = ((("--op", "publish_layout"), "the following arguments are required: --count"),
-                 (("--count", "500"), "the following arguments are required: --op"),
+        cases = ((("--op", "publish_layout"), "--op and --count are given together"),
+                 (("--count", "500"), "--op and --count are given together"),
                  (("--op", "publish_layout", "--count", "0"), "expected a count above 0, found '0'"),
                  (("--op", "publish_layout", "--count", "500", "--allow-exit", "11"), "expected SID:PC, found '11'"))
         for options, message in cases:
