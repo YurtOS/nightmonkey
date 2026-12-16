@@ -10,7 +10,8 @@ points of revision 2 were decided on 2026-12-15 (section 12). **The user approve
 revision 4 at `6748e27`** (Gate 1 again, after review). Two decisions made after that
 approval, on 2026-12-15 and 2026-12-16, are recorded in section 12 (items 12 and 13) and
 in the sections they touch (3, 5.6, 6.2, 8.2, 9, 11); "After the approval" at the end of
-the review log lists the edits. The work is now **three
+the review log lists the edits. Item 14 of section 12 is not a decision of the user's but
+a default of the coordinating session, reported to the user (section 9, PR 3 task 2). The work is now **three
 PRs**: a small census-tooling PR, then PR 2, then PR 3. Base: `yurt` at `3a3e6b6` (steps H,
 K, T, 1a, 1b and the #83 fix); every `file:line` is to that tree, paths relative to the
 repository root.
@@ -846,12 +847,25 @@ Mechanism:
     it, `engine:include-private/threading/ProtectedData.h:157-160`); at +68 the **value of
     the default callback**. Both are written with the block's other words at environment
     install, before any compiled code runs.
-  - *Assertions, on both sides.* The two offsets are constants of the region-shape header.
-    C++ `static_assert`s and Rust constant assertions state: each word is 4-aligned; the
-    second follows the first; the first starts at or after the end of the last word before
-    it (`hostArrayClassOff + 4`); the second ends at or before `hostBuiltinCellsOff`; the
-    cells' offset is a multiple of 8; and the three derived block bases are the cells'
-    offset plus the block sizes.
+  - *Offset assertions, on both sides.* The two offsets are constants of the region-shape
+    header. C++ `static_assert`s and Rust constant assertions state the relations between
+    the offsets, and only those: each word is 4-aligned; the second follows the first;
+    the first starts at or after the end of the last word before it
+    (`hostArrayClassOff + 4`); the second ends at or before `hostBuiltinCellsOff`; the
+    cells' offset is a multiple of 8.
+  - *Derived arithmetic, not asserted.* The block bases behind the cells are computed
+    from the cells' offset and the block sizes, in C++ by `NightTaClassBase`,
+    `NightArgsClassBase` and `NightStrLitBase` (`runtime/NightRegionShape.h:246-255`) and
+    in Rust as locals from a run-time base (`compiler/src/wasm/mod.rs:1229-1241`). No
+    assertion restates them: a C++ assertion on `NightTaClassBase` would repeat the
+    function's own body and could not fail, and the Rust bases are not constants.
+  - *An independent layout test.* The derived value is checked against a literal by a
+    unit case of the engine-free layout test (`tests/runtime/layout_table_test.cpp`): the
+    cells start at 72, every named word before them ends at or before 64, and the first
+    derived base is `72 + 8 * 30`. It fails if a base is derived from another constant.
+    (Corrected 2026-12-16 after the plan's review round 2: this item, the one above and
+    the offset assertions were one sentence that put the derived bases under the
+    assertions of both sides, which the plan does not do.)
   - **This bumps `NightAotAbiVersion` in PR 3**, in the commit that moves the cells: PR 3
     changes no helper signature, so without the bump a PR 3 compiler paired with a PR 2
     runtime would be accepted, would read the first builtin cell as the hook address and
@@ -1375,14 +1389,14 @@ PR 3, four tasks:
    the test-only shell functions for the hook.
 2. **The hook rule**: the two host-block words at +64 and +68, the builtin cells moved to
    +72, their constants and asserts on both sides, the ABI bump, the extern declaration
-   (6.2). Verified on its own by the offset asserts. **Pending the user's answer to the
-   plan's point D10 (not decided; not one of decisions 11 to 13):** revision 4 as approved
+   (6.2). Verified on its own by the offset asserts and the layout test's unit case.
+   **That the published address reads the default after install is shown one task later**,
+   by the hook fixture of 8.3 once the arm reads the words (task 3), with no new runtime
+   accessor: the published address can be observed only where an environment is
+   installed, the compiled lane, and only through compiled code. Revision 4 as approved
    said here "and by a C++-level check that the published address reads the default after
-   install". The plan proposes instead that this is shown by the hook fixture of 8.3 once
-   the arm reads the words (task 3), because the published address can be observed only
-   where an environment is installed, the compiled lane, and only through compiled code;
-   the alternative that keeps a check in this task is priced in D10. Whichever the user
-   chooses is recorded as section 12 item 14 and this sentence edited to match.
+   install". The change is **a coordinator default, not a user decision** (section 12
+   item 14; the plan's point D10, which prices the alternative).
 3. **Pairing and the check arm**; task 1 goes green.
 4. **Mutants, verification, measurement** against the 1.25 target.
 
@@ -1522,7 +1536,8 @@ Not verified.
 ## 12. The user's decisions
 
 Dated 2026-12-15 unless an item says otherwise. Those after Gate 1 were relayed by the
-coordinating session; items 11 to 13 were answered by the user directly to it.
+coordinating session; items 11 to 13 were answered by the user directly to it. Item 14
+is not the user's decision and says so.
 
 **Gate 1 (at `09cbfcb`).** The user approved revision 1 with the proposed answers:
 
@@ -1579,6 +1594,18 @@ coordinating session; items 11 to 13 were answered by the user directly to it.
     (probes `/home/user/nm-logs/slice2/plan-step0/gc3.js`, `gc4.js`, `gc5.js`), and the
     generation-comparison mutant as a survivor at the JavaScript level (8.2, section 11),
     covered by the unit test and by review. This replaces item 9.
+
+**A coordinator default, reported to the user; not a user decision.**
+
+14. **Where "the published address reads the default after install" is verified** (section
+    9, PR 3 task 2; the plan's point D10): one task later, by the hook fixture of 8.3
+    once the arm reads the words, and by no check of its own in task 2; no new runtime
+    accessor. Coordinator default, reported to the user 2026-12-16, no objection
+    received; the user's Gate 2 approval of the plan covers it. The user was asked twice
+    and did not pick; the coordinating session told the user that it proceeds with the
+    recommended default unless they object. The alternative not taken is an
+    always-compiled runtime accessor and a `"state"` mode of the test-only shell function
+    (the plan's D10 has its size).
 
 **Proposed here and not yet put to the user.** None needs a decision before planning. One
 alternative is reported for the user to see: keeping the hint and also letting the populate
@@ -1837,7 +1864,8 @@ had raised against this document, and the user decided both (section 12).
 
 | Point | Edit |
 |---|---|
-| The hook words' home (plan D1): revision 4's "context state that compiled code already reaches" does not exist | 6.2 mechanism rewritten for the host-constant block, with the offsets (+64, +68; builtin cells to +72), the assertions and the lane; sections 3 (V1), 5.6 and 9 (PR 3 task 2 and its line of the size table) follow. **Corrected 2026-12-16 (the plan's review round 2, M3):** one part of the section 9 edit does not follow from decision 12, namely where "the published address reads the default" is verified; it is now marked there as pending the user's answer to plan D10 |
+| The hook words' home (plan D1): revision 4's "context state that compiled code already reaches" does not exist | 6.2 mechanism rewritten for the host-constant block, with the offsets (+64, +68; builtin cells to +72), the assertions and the lane; sections 3 (V1), 5.6 and 9 (PR 3 task 2 and its line of the size table) follow. **Corrected 2026-12-16 (the plan's review round 2, M3):** one part of the section 9 edit does not follow from decision 12, namely where "the published address reads the default" is verified; it was marked there as pending the user's answer to plan D10. **Settled 2026-12-16 without a user decision:** no answer came, and it is recorded as a coordinator default (section 12 item 14); section 9 is edited to match |
+| Codex's nit in the plan's round 2 (at `40dd55c`): 6.2 listed the derived block bases under the assertions of both sides | 6.2: the offset assertions, the derived arithmetic and the independent layout test are three separate items, as in the plan (PR 3 Task 2) |
 | The test-only switch (plan D3): the flag does not reach the runtime, and the JavaScript route does not exist | 8.2 row "A collection inside the fill" replaced by the record of the probes and the survivor; sections 3 (T2), 11 and 12 item 9 follow |
 
 Nothing else in the design changed. Sizes and task counts are unchanged: 2, 7, 4.
