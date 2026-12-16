@@ -216,10 +216,10 @@ void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
 
 // Whether `row` already holds the define of `id` on `obj` as it stands before
 // the define (NightPrivateDefineRowHolds). The helper asks before it samples
-// anything: skipping the populate writes nothing, so no row changes, and the
-// fill it skips would have stored what the row holds (the same old shape and
-// key give the same add). Reads two words; the addresses are compared, not
-// followed.
+// anything: skipping the populate writes nothing, as a populate that refuses
+// does, and any refill the fill rule permits for this shape and key would
+// reproduce the transition the row holds (the same old shape and key give
+// the same add). Reads two words; the addresses are compared, not followed.
 bool NightPrivateDefineRowHeld(const uint32_t* row, JSObject* obj, jsid id) {
   MOZ_ASSERT(id.isPrivateName());
   return NightPrivateDefineRowHolds(

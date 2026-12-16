@@ -6363,8 +6363,8 @@ b9:
     }
 
     /// `night_runtime_init_elem` takes the site's index last
-    /// (`cacheIdx`); `night_runtime_init_elem_getset`, which once shared
-    /// its signature, keeps its own six parameters.
+    /// (`cacheIdx`); `night_runtime_init_elem_getset` has a signature of
+    /// its own, six parameters with no site.
     #[test]
     fn init_elem_signatures() {
         let (m, h) = module_with_helpers();

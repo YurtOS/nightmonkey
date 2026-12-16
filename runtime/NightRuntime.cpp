@@ -4777,10 +4777,12 @@ bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
   const uint32_t* genWord =
       (cacheIdx != UINT32_MAX && vouched) ? InlineGenWord(cx) : nullptr;
   // A row that already holds this define (this shape, this key) is not
-  // offered again: nothing is sampled and the populate is not called. That
-  // writes nothing, and the fill would have stored the same row
-  // (NightPrivateDefineRowHeld). The compiled arm declines such a define by
-  // the class word alone, so it can arrive here on every execution.
+  // offered again: nothing is sampled and the populate is not called. The
+  // skip writes nothing, as a refusal by the populate does, and any refill
+  // the fill rule permits for this shape and key would reproduce the
+  // transition the row holds (NightPrivateDefineRowHeld). The compiled arm
+  // declines such a define by the class word alone, so it can arrive here
+  // on every execution.
   if (genWord && js::night::NightPrivateDefineRowHeld(
                      InlineTransRow(cx, cacheIdx), o, id)) {
     genWord = nullptr;
@@ -7871,8 +7873,10 @@ void js::night::NightAddPropCheck(JSObject* obj, JS::PropertyKey id,
     // construction and so must not be read as part of the key.
     uint32_t k = (half >> 2) & 0xfff;
     if (k == 0) {
-      // A keyless sentinel never seeds SLOTS; stay conservative if one
-      // carries it anyway.
+      // A keyless sentinel can carry SLOTS (the allocation word of a `new`
+      // site with no layout seeds it: construct_alloc_word's no-key case,
+      // compiler/src/wasm/mir/stamp.rs). There is no row to check this add
+      // against, so the bit goes.
       js::night::NightClearSlotsBit(obj, js::night::NightBumpSite::SlotsAddMismatch);
       return;
     }
