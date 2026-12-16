@@ -2,6 +2,28 @@
 
 use super::*;
 
+/// The record of a slow-call line (`slow_census`): the op's mnemonic, then
+/// `name` (a by-name op's property), empty for the others. Two ops have a
+/// record of their own, because the mnemonic cannot tell them from their
+/// siblings: a hidden define (one record with or without the RANGES duty,
+/// which its mnemonic shows) and a `ThrowHas` private-field check
+/// (condition 0, `ThrowCondition::ThrowHas`).
+fn slow_record(op: &Opcode, name: &str) -> String {
+    use crate::mir::ops::RtOp;
+    let record = match op {
+        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, _)) => {
+            "js.rt.initelem:hidden".into()
+        }
+        Opcode::JsRt(RtOp::CheckPrivateField(0, _)) => "js.rt.checkprivatefield:throwhas".into(),
+        _ => mir::print::mnemonic(op),
+    };
+    if name.is_empty() {
+        record
+    } else {
+        format!("{record} {name}")
+    }
+}
+
 impl<'a> Lower<'a> {
     /// The address `off` bytes into the property-IC region (a site's ways
     /// or add row): the absolute address, patched in. Addressing the ways
@@ -144,23 +166,27 @@ impl<'a> Lower<'a> {
     }
 
     /// `--mir-exit-census`: count a split op's call of its runtime helper
-    /// (kind `MIR_SLOW_CENSUS_KIND`), with its static record.
+    /// (kind `MIR_SLOW_CENSUS_KIND`), with its static record: the site's
+    /// id, script and MIR block (as the block census prints it, so that a
+    /// site joins with how often its block ran), then `slow_record`.
     pub(super) fn slow_census(&mut self, inst: mir::Inst) {
         let Some(census) = self.exit_census else {
             return;
         };
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = match self.f.insts[inst].op {
+        let op = &self.f.insts[inst].op;
+        let name = match *op {
             Opcode::GetPropData(n) | Opcode::SetPropData(n) => {
-                format!(" {}", String::from_utf16_lossy(self.mm.atoms[n].chars()))
+                String::from_utf16_lossy(self.mm.atoms[n].chars())
             }
             _ => String::new(),
         };
         crate::diag_line!(
-            "night: mir slowcall {id} sid#{} {}{name}",
+            "night: mir slowcall {id} sid#{} {} {}",
             self.f.script,
-            mir::print::mnemonic(&self.f.insts[inst].op)
+            self.cur_mblock,
+            slow_record(op, &name)
         );
         let (k, i) = (
             self.i32c(crate::options::MIR_SLOW_CENSUS_KIND),
@@ -735,5 +761,39 @@ impl<'a> Lower<'a> {
         let f = self.edge(inst, 1, &[])?;
         self.cond_br(ok, t, f);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slow_record;
+    use crate::mir::entity::AtomId;
+    use crate::mir::ops::{Opcode, RtOp};
+    use crate::wasm::mir::abi::{INIT_ATTR_ENUMERATE, INIT_ATTR_HIDDEN};
+
+    #[test]
+    fn slow_record_names_the_kind_of_a_hidden_define_and_a_throwhas_check() {
+        // Compared as one list, so that a failure shows every record.
+        let rt = |op| slow_record(&Opcode::JsRt(op), "");
+        let got = [
+            // One record for every hidden define, with or without the
+            // RANGES duty.
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true)),
+            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true)),
+            // Condition 0 is ThrowHas; the second operand is the message kind.
+            rt(RtOp::CheckPrivateField(0, 3)),
+            rt(RtOp::CheckPrivateField(1, 5)),
+            slow_record(&Opcode::GetPropData(AtomId::from_u32(0)), "x"),
+        ];
+        let want = [
+            "js.rt.initelem:hidden",
+            "js.rt.initelem:hidden",
+            "js.rt.initelem.ranges",
+            "js.rt.checkprivatefield:throwhas",
+            "js.rt.checkprivatefield",
+            "getprop.data x",
+        ];
+        assert_eq!(got, want);
     }
 }

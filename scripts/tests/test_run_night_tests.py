@@ -2,9 +2,15 @@
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# SLOW, a recorded census with slow-call sites of the record R, is owned by
+# test_census_check.py; the fake shell of the census cases prints it.
+from test_census_check import R, SLOW  # noqa: E402
 
 
 # A fake shell's answer to the runner's question whether the shell has the
@@ -21,6 +27,8 @@ class NightTestHarnessTests(unittest.TestCase):
         (self.root / "tests/jit-test").mkdir(parents=True)
         for script in ("run-night-tests.sh", "night-test-directives.sh"):
             shutil.copy(Path(__file__).resolve().parents[1] / script, self.root / "scripts" / script)
+        (self.root / "tools").mkdir()
+        shutil.copy(Path(__file__).resolve().parents[2] / "tools/census-check.py", self.root / "tools")
 
     def shell(self):
         wrapper = self.root / "build/bin/inproc-shell.sh"
@@ -99,7 +107,7 @@ class NightTestHarnessTests(unittest.TestCase):
         (self.root / "tests/jit-test/d.js").write_text(header + "exit 0\n")
         return subprocess.run(
             ["bash", str(self.root / "scripts/run-night-tests.sh")],
-            capture_output=True, text=True, check=False, env=self.env,
+            capture_output=True, text=True, check=False, env=self.env, cwd=self.root,
         )
 
     def test_mir_directives(self):
@@ -223,6 +231,145 @@ class NightTestHarnessTests(unittest.TestCase):
                 self.assertIn("-DNIGHT_TEST_HOOKS=ON", bad.stderr)
                 self.assertNotIn("night tests:", bad.stdout)
                 self.assertEqual(self.log.read_text().splitlines(), ["probe lane=aot off=1"])
+
+    def census_shell(self, status=0):
+        # Logs NIGHT_OPTIONS and the argv of every run but the hooks probe. A
+        # run whose options have --block-census is a census run: it prints
+        # the recorded census SLOW and ends with `status`.
+        wrapper = self.root / "build/bin/inproc-shell.sh"
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n" + HOOKS_PROBE +
+            'kind=test; case " ${NIGHT_OPTIONS:-} " in *" --block-census "*) kind=census ;; esac\n'
+            '[ "${NIGHT_OPTIONS:-}" = --dump-mir ] && kind=dump\n'
+            'echo "$kind options=[${NIGHT_OPTIONS-unset}] argv=[$*]" >> "$NIGHT_LOG"\n'
+            '[ "$kind" = dump ] && echo "func @s1 { init_field }"\n'
+            f'[ "$kind" = census ] && {{ cat "$NIGHT_CENSUS"; exit {status}; }}\n'
+            "exit 0\n")
+        wrapper.chmod(0o755)
+        (self.root / "census.txt").write_text(SLOW)
+        self.log = self.root / "log"
+        self.log.write_text("")
+        self.env = {"NIGHT_LOG": str(self.log), "NIGHT_CENSUS": str(self.root / "census.txt"),
+                    "PATH": "/usr/bin:/bin"}
+
+    HOLDS = f"// |night-test| census=--slow {R}=1..3 --site {R}=500:1..1 --site {R}=500:1..1\n"
+    VIOLATED = f"// |night-test| census=--slow {R}=5..9\n"
+    VIOLATION = f"census: FAIL rule 4: record {R} made 2 slow calls, expected 5..9"
+
+    def test_census_directive(self):
+        self.census_shell()
+        with self.subTest("a bound that holds"):
+            ok = self.run_directives(self.HOLDS)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertEqual(ok.stdout.splitlines()[-2:], ["night tests: census-checked 1 files, 1 passed",
+                                                           "night tests: 1 passed, 0 failed"])
+        with self.subTest("a bound that is violated"):
+            bad = self.run_directives(self.VIOLATED)
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            lines = bad.stdout.splitlines()
+            self.assertEqual(lines[:2], ["FAIL tests/jit-test/d.js: the census check failed", self.VIOLATION])
+            self.assertEqual(lines[-2:], ["night tests: census-checked 1 files, 0 passed",
+                                          "night tests: 0 passed, 1 failed"])
+        # Several census= lines are one checker call: their --site arguments
+        # are one assignment, and no line's rule is lost.
+        site = f"// |night-test| census=--site {R}=500:1..1\n"
+        op = "// |night-test| census=--op {} --count 500\n"
+        with self.subTest("two lines that hold together"):
+            ok = self.run_directives(site + site)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("night tests: census-checked 1 files, 1 passed", ok.stdout)
+        for name, header, why in (
+                ("the second line is violated", self.HOLDS + self.VIOLATED, self.VIOLATION),
+                ("a repeated --op", op.format("missing_op") + op.format("publish_layout"),
+                 "census-check.py: error: --op and --count are given once"),
+                *((f"help is not a check: {arguments!r}", f"// |night-test| census={arguments}\n",
+                   "FAIL tests/jit-test/d.js: the census directive asks for help, not a check")
+                  # The checker ends a help request with status 0; argparse takes -h in a
+                  # cluster, and the runner splits the arguments on tabs as well.
+                  for arguments in ("--help", "\t--help", "-hh", "--help\t--op missing",
+                                    f"--slow {R}=5..9 -hx", f"--slow {R}=1..3\t-h"))):
+            with self.subTest(name):
+                bad = self.run_directives(header)
+                self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+                self.assertIn(why, bad.stdout.splitlines())
+                self.assertEqual(bad.stdout.splitlines()[-2:], ["night tests: census-checked 1 files, 0 passed",
+                                                                "night tests: 0 passed, 1 failed"])
+
+    def test_census_run_keeps_the_lane_configuration(self):
+        # The lane's own NIGHT_OPTIONS with the two options appended (the
+        # --dump-mir run replaces them), and the file's --setpref arguments.
+        self.census_shell()
+        argv = f"argv=[--setpref=a.b=true {self.root / 'tests/jit-test/d.js'}]"
+        census = "--mir-exit-census --block-census"
+        for lane, appended in ((None, census), ("--pipeline mir --strict-coverage",
+                                                "--pipeline mir --strict-coverage " + census)):
+            with self.subTest(lane=lane):
+                self.log.write_text("")
+                if lane is not None:
+                    self.env["NIGHT_OPTIONS"] = lane
+                ok = self.run_directives("// |night-test| setpref=a.b=true\n" + self.HOLDS)
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertEqual(self.log.read_text().splitlines(), [
+                    f"test options=[{'unset' if lane is None else lane}] {argv}",
+                    f"census options=[{appended}] {argv}"])
+
+    def test_census_run_is_made_beside_a_failing_mir_has(self):
+        self.census_shell()
+        bad = self.run_directives("// |night-test| mir-has=absent_op\n" + self.VIOLATED)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertEqual(bad.stdout.splitlines(), [
+            "FAIL tests/jit-test/d.js: the compiled module lacks absent_op",
+            "FAIL tests/jit-test/d.js: the census check failed", self.VIOLATION,
+            f"census: FAILED: 3 exit sites, 0 taken (0 allowed); record {R}: 2 sites, 2 executing, 2 slow calls",
+            "night tests: census-checked 1 files, 0 passed", "night tests: 0 passed, 1 failed"])
+
+    def test_census_run_only_where_the_lane_lowers_through_mir(self):
+        # Not in the interpreter lane, under --pipeline baseline or under an
+        # active --mir-stress: the file passes on its plain run alone, and
+        # the count shows that nothing was census-checked.
+        self.census_shell()
+        cases = (({"NIGHT_INPROCESS_OFF": "1"}, 0),
+                 ({"NIGHT_OPTIONS": "--pipeline baseline --strict-coverage"}, 0),
+                 ({"NIGHT_OPTIONS": "--pipeline mir --mir-stress 3 --strict-coverage"}, 0),
+                 ({"NIGHT_OPTIONS": "--pipeline mir --mir-stress 0 --strict-coverage"}, 1),
+                 # The compiler takes the last value of each option.
+                 ({"NIGHT_OPTIONS": "--pipeline baseline --pipeline mir"}, 1),
+                 ({"NIGHT_OPTIONS": "--pipeline mir --pipeline baseline"}, 0),
+                 ({"NIGHT_OPTIONS": "--mir-stress 3 --mir-stress 0"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress 0 --mir-stress 3"}, 0),
+                 # The compiler reads the value as a u32 (+0 is 0, off) and splits
+                 # the words on any whitespace, a CR included.
+                 ({"NIGHT_OPTIONS": "--mir-stress +0"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress 3 --mir-stress +00"}, 1),
+                 ({"NIGHT_OPTIONS": "--mir-stress +3"}, 0),
+                 ({"NIGHT_OPTIONS": "--mir-stress 0\r"}, 1),
+                 ({"NIGHT_OPTIONS": "--pipeline\rbaseline"}, 0),
+                 # The words are not globbed (a file named baseline is in the directory).
+                 ({"NIGHT_OPTIONS": "--pipeline b?seline"}, 1))
+        (self.root / "baseline").write_text("")
+        base = self.env
+        for extra, checked in cases:
+            with self.subTest(extra=extra):
+                self.log.write_text("")
+                self.env = {**base, **extra}
+                ok = self.run_directives(self.HOLDS)
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertEqual(ok.stdout.splitlines(), [
+                    f"night tests: census-checked {checked} files, {checked} passed",
+                    "night tests: 1 passed, 0 failed"])
+                # One line per run; the logged options may hold a CR.
+                self.assertEqual([l.split()[0] for l in self.log.read_bytes().decode().split("\n")[:-1]],
+                                 ["test", "census"][:1 + checked])
+
+    def test_a_failed_census_run_fails_the_file(self):
+        self.census_shell(status=3)
+        bad = self.run_directives(self.HOLDS)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        lines = bad.stdout.splitlines()
+        self.assertEqual(lines[0], "FAIL tests/jit-test/d.js: the census run failed")
+        self.assertEqual(lines[-2:], ["night tests: census-checked 1 files, 0 passed",
+                                      "night tests: 0 passed, 1 failed"])
 
     def test_unknown_directive_is_a_setup_failure(self):
         self.directive_shell("func @s1 {}")

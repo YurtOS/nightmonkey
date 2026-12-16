@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 MODULES = ["scripts.tests.test_no_test_hooks", "scripts.tests.test_census_check"]
-EXPECTED = 18
+EXPECTED = 24
 
 
 def main():
