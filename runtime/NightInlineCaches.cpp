@@ -17,7 +17,7 @@
 #include "js/GCAPI.h"  // JS::IsIncrementalGCInProgress, JS::AutoCheckCannotGC
 #include "runtime/Night.h"  // js::night::NightAddPropCheck
 #include "runtime/NightRegionShape.h"  // Night_inlineIcTrans*
-#include "runtime/NightSiteRows.h"  // NightSiteRowFillAllowed
+#include "runtime/NightSiteRows.h"  // the fill rule and the holds predicate
 #include "vm/JSContext.h"
 #include "vm/JSFunction.h"
 #include "vm/JSObject.h"
@@ -217,6 +217,19 @@ void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
   row[Night_inlineIcTransKeyOff / 4] =
       uint32_t(reinterpret_cast<uintptr_t>(id.toSymbol()));
   row[0] = oldShape;
+}
+
+// Whether `row` already holds the define of `id` on `obj` as it stands before
+// the define (NightPrivateDefineRowHolds). The helper asks before it samples
+// anything: skipping the populate writes nothing, so no row changes, and the
+// fill it skips would have stored what the row holds (the same old shape and
+// key give the same add). Reads two words; the addresses are compared, not
+// followed.
+bool NightPrivateDefineRowHeld(const uint32_t* row, JSObject* obj, jsid id) {
+  MOZ_ASSERT(id.isPrivateName());
+  return NightPrivateDefineRowHolds(
+      row[0], row[Night_inlineIcTransKeyOff / 4], NightObjectShape(obj),
+      uint32_t(reinterpret_cast<uintptr_t>(id.toSymbol())));
 }
 
 // The slots of an add-transition replay onto `nobj` (still of the old

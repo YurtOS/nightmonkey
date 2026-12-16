@@ -2,8 +2,9 @@
  * vim: set ts=8 sts=2 et sw=2 tw=80: */
 
 // The fill rule of a site row that names raw cell addresses (a private-define
-// row: two shapes and a symbol). Engine-free, so the runtime's unit-test
-// program can test it (tests/runtime/layout_table_test.cpp).
+// row: two shapes and a symbol), and when such a row already holds a define.
+// Engine-free, so the runtime's unit-test program can test both
+// (tests/runtime/layout_table_test.cpp).
 
 #ifndef night_runtime_NightSiteRows_h
 #define night_runtime_NightSiteRows_h
@@ -24,11 +25,14 @@ constexpr bool NightSiteRowFillAllowed(bool busyBefore, uint32_t genBefore,
 }
 
 // Whether a private-define row already holds the add of `key` to an object of
-// shape `shape`: the helper then offers nothing to the populate.
+// shape `shape`: the row's old shape and key are this define's, the two
+// compares of the compiled arm. A fill would then store what the row has: the
+// same old shape and key give the same add (the new shape and the slot follow
+// from them). An empty row (old shape 0) holds nothing: no object's shape is
+// 0.
 constexpr bool NightPrivateDefineRowHolds(uint32_t rowOldShape, uint32_t rowKey,
                                           uint32_t shape, uint32_t key) {
-  // Stub: the rule comes with the helper's pre-check.
-  return false;
+  return rowOldShape == shape && rowKey == key;
 }
 
 }  // namespace night

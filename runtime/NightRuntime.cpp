@@ -4776,6 +4776,15 @@ bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
   // rule itself is the populate's. The samples are taken before the define.
   const uint32_t* genWord =
       (cacheIdx != UINT32_MAX && vouched) ? InlineGenWord(cx) : nullptr;
+  // A row that already holds this define (this shape, this key) is not
+  // offered again: nothing is sampled and the populate is not called. That
+  // writes nothing, and the fill would have stored the same row
+  // (NightPrivateDefineRowHeld). The compiled arm declines such a define by
+  // the class word alone, so it can arrive here on every execution.
+  if (genWord && js::night::NightPrivateDefineRowHeld(
+                     InlineTransRow(cx, cacheIdx), o, id)) {
+    genWord = nullptr;
+  }
   uint32_t gen0 = 0, shape0 = 0, span0 = 0;
   bool busy0 = false;
   if (genWord) {

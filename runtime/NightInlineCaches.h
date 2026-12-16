@@ -75,6 +75,10 @@ void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
                                 uint32_t oldSpan, bool busyBefore,
                                 uint32_t genBefore, const uint32_t* genWord,
                                 uint32_t* row);
+// Whether site row `row` already holds the private define of `id` about to
+// run on `obj` (its shape now, and the key): nothing is then offered to the
+// populate.
+bool NightPrivateDefineRowHeld(const uint32_t* row, JSObject* obj, jsid id);
 // Define-flavor replay (an own definition: no proto guards).
 bool NightTryInitAddTransition(JSContext* cx, uint64_t objBits,
                                uint32_t oldShapeW, uint32_t newShapeW,
