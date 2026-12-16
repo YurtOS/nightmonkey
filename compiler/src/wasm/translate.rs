@@ -6533,15 +6533,27 @@ b9:
 
     /// Where a body defines each value of the form `op(x, c)` with `x`
     /// matching `inner` and `c` the constant `konst`: positions in the
-    /// body's value order, which is the order of emission.
+    /// body's value order, which is the order of emission. With
+    /// `branched`, only the values a block branches on: a compare that is
+    /// computed and not tested is not counted.
     fn positions_of(
         body: &waffle::FunctionBody,
         op: Operator,
         inner: impl Fn(&waffle::ValueDef) -> bool,
         konst: u32,
+        branched: bool,
     ) -> Vec<usize> {
+        let conds: Vec<Value> = (body.blocks.values())
+            .filter_map(|b| match &b.terminator {
+                Terminator::CondBr { cond, .. } => Some(body.resolve_alias(*cond)),
+                _ => None,
+            })
+            .collect();
         let mut out = Vec::new();
-        for (at, (_, def)) in body.values.entries().enumerate() {
+        for (at, (v, def)) in body.values.entries().enumerate() {
+            if branched && !conds.contains(&v) {
+                continue;
+            }
             let waffle::ValueDef::Operator(o, args, _) = def else {
                 continue;
             };
@@ -6561,7 +6573,8 @@ b9:
     /// a module whose layout L3 is `[a, priv, b]`: the constants its word is
     /// compared with under the second case's mask and under the first's;
     /// where it computes `(w & !RANGES) | 1 << 1`; where it compares the
-    /// row's slot offset with entry 1's; where it forms the address of its
+    /// row's slot offset with entry 1's and branches on it; where it forms
+    /// the address of its
     /// value store (the object plus the row's slot offset).
     fn define_arm_shape(imm: &str) -> (Vec<u32>, Vec<u32>, [Vec<usize>; 3]) {
         use crate::wasm::mir::abi::{
@@ -6600,8 +6613,14 @@ b9:
                 CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES,
             ),
             [
-                positions_of(&body, Operator::I32Or, and_keep, 1 << 1),
-                positions_of(&body, Operator::I32Eq, slot_load, FIXED_SLOTS_BASE + 8),
+                positions_of(&body, Operator::I32Or, and_keep, 1 << 1, false),
+                positions_of(
+                    &body,
+                    Operator::I32Eq,
+                    slot_load,
+                    FIXED_SLOTS_BASE + 8,
+                    true,
+                ),
                 stores,
             ],
         )
@@ -6638,7 +6657,7 @@ b9:
     #[test]
     fn a_hinted_define_compares_the_rows_slot_before_any_store() {
         let (_, _, [_, slot, stores]) = define_arm_shape("1, entry L3, 1");
-        assert_eq!(slot.len(), 1, "one compare of the row's slot");
+        assert_eq!(slot.len(), 1, "one compare of the row's slot, branched on");
         assert!(
             stores.iter().all(|&s| slot[0] < s),
             "the compare at {slot:?} comes before the stores at {stores:?}"
