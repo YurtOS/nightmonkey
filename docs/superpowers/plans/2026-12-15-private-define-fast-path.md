@@ -1247,6 +1247,12 @@ test failure of its own and cannot pass for a rejection:
    `& !RANGES | 1 << 1`. Red: `masked_eq_consts` finds no such compare.
 3. Case 2 needs the slot: the same body compares the row's slot offset with
    `FIXED_SLOTS_BASE + 8 * 1` before any store. Red: no such compare.
+   **Strengthened in code review round 1** (the first form read address construction and
+   "some branch consumes the compare"): the test reads the body's `i64.store` and
+   `i32.store` instructions into a cell and the control flow. No such store in the
+   guard's block or before it; the equal edge reaches the value, shape and word stores
+   and no helper call; the unequal edge reaches the helper's call with no such store
+   before it.
 4. The `mir-has=entry L` directive on the `w` files. Red: `the compiled module lacks
    entry L` in tiers A, B, D and E (the builder emits no hint), and the files' census
    bounds still fail in A and B as after Task 4: the matrix's "second red commit" column.
@@ -1271,6 +1277,8 @@ execution.
 | validation dropped | Rust test 1 |
 | wrong mask, key or bit in case 2 | Rust test 2 |
 | slot compare dropped | Rust test 3 |
+| the slot guard's successors reversed; the shape store hoisted above the guard (round 1; both passed the first form of test 3) | Rust test 3 as strengthened |
+| a hint on a define that is not hidden is lowered (round 1) | Rust test 1, two rows added |
 | case 2 sets no bit, or another bit | the word files (arm-built word differs from the helper-built one) |
 | the arm clears TYPES | the word files (TYPES asserted on all three words) |
 | the prediction function ignores the `Ty::Ctor` form (or the `Ty::Val` form) | the word files' `mir-has`, or the existing `private-ctor-hint*.js`; if neither, a survivor to report |
@@ -1932,7 +1940,7 @@ figure of this plan's first revision.
 | 2 | 5 hint, case 2 | 85 to 100 | Rust 115; 4 to 5 directive lines | 85 to 100; 110 |
 | 2 | 6 mutants, fixtures | 0 | about 90 in existing files | 60 |
 | 2 | 7 verification | 0 | evidence only (three scripts outside the repository, about 30 lines each changed or new) | evidence only |
-| 2 | 8 the pre-check (**added 2026-12-16, D15**) | about 20 (as committed: 41 added lines in four runtime files, 23 of them comments) | C++ 32; one fixture, 12 lines added and 8 removed | none |
+| 2 | 8 the pre-check (**added 2026-12-16, D15**) | about 20 (as committed: 41 lines added and 3 removed in four runtime files, net 38; 23 of the added lines are comments) | C++ 32; one fixture, 12 lines added and 8 removed | none |
 | 3 | 1 red | 0 | 5 night files, about 220; `private-semantics.js` 15; shell function 30; Rust 60 | 200; 30; 45 |
 | 3 | 2 hook words | 25 to 35 | C++ case 15; 11 test literals | 25 to 35 |
 | 3 | 3 pairing, arm | 45 to 60 | Rust 15 | 45 to 60; 0 |
@@ -1940,9 +1948,10 @@ figure of this plan's first revision.
 
 Totals: PR T about 10 production lines and about 270 of tooling and tests (110 maintained
 checker and runner logic, 160 tests), against the spec's "about 10 + 170": 1.6x, inside
-2x (D7). PR 2 about 287 to 334 production lines (spec 240 to 320; rev 1 had 282 to 327).
-PR 3 about 70 to 95 (spec 70 to 100). Task counts are the spec's: 2, 7, 4. Task 5 has four
-commits and two red steps; it is still one task (D12).
+2x (D7). PR 2 about 307 to 354 production lines over eight tasks: 287 to 334 for Tasks 1
+to 7 (spec 240 to 320; rev 1 had 282 to 327) and about 20 for Task 8, added after approval
+(D15). PR 3 about 70 to 95 (spec 70 to 100). Task counts: 2, 8, 4 (the spec's 2, 7, 4 and
+Task 8). Task 5 has four commits and two red steps; it is still one task (D12).
 
 ## Deviations and open points
 
@@ -2070,11 +2079,40 @@ reported to the user by the coordinating session and are not user decisions.
   (`build/calls/emit.rs:162-169`) and demotes the receiver to the `Ty::Val` form
   (`build/exits.rs:9-25`); the `Ty::Ctor` form reaches the function only in an inlined
   initializer function, whose private is no row entry. No code change.
-- **Noted, not changed: a stale comment in `NightAddPropCheck`**
-  (`runtime/NightRuntime.cpp:7874` at PR 2's head: "A keyless sentinel never seeds
+- **A stale comment in `NightAddPropCheck`, corrected in code review round 1**
+  (`runtime/NightRuntime.cpp:7874` at `f3090ae`: "A keyless sentinel never seeds
   SLOTS"). The compiler does seed SLOTS on a keyless construct-time word
-  (`compiler/src/wasm/mir/stamp.rs:93-98`); P5priv's word `c0030000` is one. The function
-  is not touched by this PR; the comment is left for a follow-up issue.
+  (`compiler/src/wasm/mir/stamp.rs:93-98`); P5priv's word `c0030000` is one. The
+  function's behaviour is unchanged by this PR: the PR adds a comment at its D6 branch
+  (Task 5) and round 1 rewrote the stale one to say what is true.
+- **D17. Recorded survivor: "RANGES dropped from case 1's mask"; there is no
+  `private-define-mask-ranges.js`** (spec 8.2 allows it; Task 6 logged the survivor,
+  `/home/user/nm-logs/slice2/pr2/task6/RESULTS.txt` line `t4`; the Rust test
+  `hidden_defines_lower_to_distinct_site_rows` requires the full mask). The fixture needs
+  a plain object whose word has RANGES and neither SLOTS nor CLOSED at a warmed define.
+  Looked for again in code review round 1 (2026-12-16), by reading, with this result:
+  - `NightSetConstructingSentinel` (`runtime/NightObjectWord.h:140`: RANGES and TYPES, no
+    SLOTS) is called at one place, `runtime/NightOps.cpp:711`, when a sized construct
+    (`nSlots` given) arrives with `stampWord == 0`. No compiled caller sends that pair:
+    `New` passes `typed_alloc_word`, which always has SENTINEL and SLOTS
+    (`compiler/src/wasm/mir/stamp.rs:51-55`, `:98`; MIR `build/op_misc.rs:128-139`,
+    baseline `codegen/op_control.rs:80-91`), and `SuperCall` passes `(NO_NSLOTS, 0)` in
+    both tiers (`build/op_super.rs:75-77`, `op_control.rs:80-81`), which is not a sized
+    construct. The branch is unreachable from compiled code.
+  - Every other word with RANGES starts with SLOTS (the two words above; the snapshot
+    tool's stamps have SLOTS and no RANGES, `nightmonkey/src/main.rs:531`), and SLOTS is
+    cleared only by `NightClearSlotsBit`, which only the add check calls
+    (`runtime/NightRuntime.cpp:7880-7966`). Every add that reaches the add check also
+    stores the slot through the engine's `initSlot`, whose store hook clears RANGES
+    (`vm/NativeObject.h:1435-1437`, `vm/ExternalCompilerHooks.cpp:73`; under a vouch the
+    mask is RANGES alone, `runtime/NightRuntime.cpp:2382`). Compiled adds never clear
+    SLOTS: with SLOTS set they hit only a predicted slot and otherwise call the helper.
+  - The array allocation word (`key | TYPES | RANGES`, `compiler/src/wasm/mod.rs:1461`)
+    has the bits, but an array is not a `PlainObject`, so its define is not vouched and
+    its shape never fills a row (`night_runtime_init_elem`): the arm's shape compare
+    fails before the mask is read.
+  So no receiver reaches case 1's mask test with RANGES and without SLOTS, and the mutant
+  is equivalent in results today. It stays a survivor; nothing was run for it.
 - **Open: where the hint's text goes in the op's line** (`, entry L<K>, <i>` here). The
   spec fixes only that it is printed and parsed.
 - **Open: spec and plan commits.** They are on `slice-2`; which PR carries them is the
@@ -2083,7 +2121,7 @@ reported to the user by the coordinating session and are not user decisions.
 - **Closed: deleting `/home/user/nm-engine/build-p1b`.** The user authorized it; the
   coordinating session deleted the directory and remade it in place on 2026-12-16
   ("Engine builds and their provenance"). No sibling directory, no tighter disk limit.
-- **The seven-task limit of PR 2** is D12, for the user.
+- **The seven-task limit of PR 2** is D12, for the user; the eighth task is D15.
 
 ## Not verified by this plan
 
@@ -2293,8 +2331,31 @@ decisions of the user, made after Task 7's first measurement at `da1062e` (spec 
 |---|---|
 | "Skip the refill": P5priv's row fills and never hits, and every slow call repeated the populate | Task 8 added after Task 7; an Owners row; D15; the Estimates row; Task 7 item 2 and PR 3 Task 2 and Task 4 for the unit-case count (107, then 108) |
 | "Keep, record why": the `Ty::Ctor` arm of `ctor_private_entry` | D16; no task |
-| A stale comment found while reading (`NightAddPropCheck`) | noted under "Deviations and open points"; not changed |
+| A stale comment found while reading (`NightAddPropCheck`) | noted under "Deviations and open points"; not changed then, corrected in code review round 1 (below) |
 
-**Consequences for size.** PR 2: eight tasks, about 20 production lines more (39 added
-lines with comments), one unit case, one fixture extended. PR T and PR 3: unchanged, but
+**Consequences for size.** PR 2: eight tasks, about 20 production lines more (41 lines
+added and 3 removed with comments, net 38), one unit case, one fixture extended. PR T and PR 3: unchanged, but
 for PR 3's unit-case count.
+
+### PR 2 code review, round 1, at `f3090ae`: Claude, Codex and Astra; all "changes required"
+
+A review of the code, not of this document; its edits here are listed so that the plan
+stays true. No design finding; no production behaviour changed except the new rejection.
+
+| Finding | Resolution |
+|---|---|
+| Astra 2, Codex 1: `private-define-dropped-class.js` kept every private name alive (`old` got each field; a top-level `var` kept the last receiver) | **Fixed**: each round's class and receivers are locals of a function that returns before `gc()`; the reference receiver never gets a field; weak references show the class and its last receiver were collected. Still a control: no directive, no mutant claimed (none ever killed it) |
+| Astra 3, Codex 2: a hint on a define that is not hidden was parsed and ignored | **Fixed**, red first: the lowering rejects it (`BUG: js.rt.initelem's hint: attrs N is not a hidden define`); two rows in the negative table, which now covers five rejections. The builder gives a hint to `InitHiddenElem` only |
+| Astra 4, Codex 3: the slot-guard test passed with the guard's successors reversed or the shape store hoisted | **Fixed** (test only): `a_hinted_define_stores_only_past_the_slot_guards_equal_edge` reads the stores and the control flow. Both mutants passed the old test and fail the new one |
+| Claude: the populate's `#ifdef DEBUG` assert named a member of the wrong class and no build defines `DEBUG` | **Fixed**: the block is gone; a comment states why the dictionary heuristic cannot apply |
+| Claude: `InlineGenWord`'s availability test has no state that needs it | **Not changed** (rule G1 asks for the test). Found: one environment per process, installed before any compiled entry is armed and never removed; the generation word's base is never 0; a module with a site has a site region. Reported to the coordinating session |
+| Claude: a `-mask-ranges` fixture through `NightSetConstructingSentinel` | **Not possible**: D17. The mutant stays a recorded survivor |
+| Astra 5: spec 5.5, 5.9 and the helper's comment overstated the refusal case | **Fixed**: "a refusal writes nothing, and any permitted refill for this shape and key would reproduce the held transition" |
+| Astra 7, Codex 5, 6: totals said seven tasks and 287 to 334 lines; `NightAddPropCheck` "untouched"; Task 8's runtime lines given as 39, 41 and 38 | **Fixed**: eight tasks, 307 to 354; "behaviour unchanged"; 41 added, 3 removed, net 38 everywhere |
+| Astra 7: "A keyless sentinel never seeds SLOTS" | **Fixed**: the comment says the bit can be there and why it goes |
+| Astra 6, Codex 4, 7: the PR draft's claims and survivor inventory | **Fixed** in the draft (outside the repository) |
+| Astra 1: the helper does not bound `cacheIdx` by the region; a second cleanup (the row allocator) | **Not changed here**: answered by the coordinating session on the PR |
+| Claude: case 2 loads the row's slot offset twice (`props.rs`, the guard and the store) | **Left**: the guard's value is not in scope in `private_define_store`; passing it would change the emitted code of every hinted define for one load |
+
+**Consequences for size.** One production line of logic and its message (the rejection);
+the rest is comments, tests, one fixture and documents. Task and PR counts unchanged.

@@ -464,11 +464,15 @@ the populate**; step 2 runs as before. The predicate is a pure function,
 `NightPrivateDefineRowHolds` (`runtime/NightSiteRows.h`, beside the fill rule, with a
 truth-table unit case); `NightPrivateDefineRowHeld`, beside the populate in
 `runtime/NightInlineCaches.cpp`, reads the two row words for it, so what identifies a
-row's content stays with the row's owner. Soundness: a skipped write changes no row; and
-the fill it skips would have stored the words the row has, because the same old shape and
-key give the same add (5.8) and the populate writes nothing that does not follow from
-them (the new shape; the slot, which is the old shape's span; zeroes). The fill rule, what
-a row may hold, the arm and the word rule are unchanged. The reason is the failure mode "a
+row's content stays with the row's owner. Soundness, as corrected in code review round 1
+(2026-12-16): **a refusal writes nothing, and any permitted refill for this shape and key
+would reproduce the held transition.** The skip is a refusal: it changes no row. The
+populate it skips is not always a fill (if a collection starts during the define, the hook
+empties the row and the populate would have refused), and a fill it would have made stores
+the words the row has, because the same old shape and key give the same add (5.8) and the
+populate writes nothing that does not follow from them (the new shape; the slot, which is
+the old shape's span; zeroes). The fill rule, what a row may hold, the arm and the word
+rule are unchanged. The reason is the failure mode "a
 row that fills and never hits" of 5.9.
 
 The populate writes the row only if **all** of the following hold; anything else leaves the
@@ -821,9 +825,10 @@ calls, or Priv/Pub is above 1.50, the work stops and returns to the user with th
   call pays the arm's failed compares and two word compares in the helper, and nothing
   else; the figure at the head is in the PR's measurement. The define stays a slow call in
   PR 2 (8.4). No new word case was added for it (the user's decision: skip the refill,
-  nothing else). A populate that is *refused* (a dynamic slot, for example) leaves the row
-  empty, so the pre-check does not apply and that define still pays the samples and the
-  populate's tests each time.
+  nothing else). A populate that is *refused* (a dynamic slot, for example) writes
+  nothing: the row stays as it was, empty or as a fixed-slot receiver of another shape
+  left it. It never holds the refused shape, so the pre-check does not apply and that
+  define still pays the samples and the populate's tests each time.
 - **A program that is always collecting.** While a collection is in progress every private
   define takes the helper (5.7): head's speed plus the failed compares. To be measured.
 - **A site that never hits.** A computed-key method (`[k]() {}`) is also an
@@ -1983,5 +1988,12 @@ No review round on this document; the edits are reviewed with PR 2. Each is mark
 | The mutant "the prediction ignores the `Ty::Ctor` form" survives every test | 5.2: why no hint can come from that form today, with the lines read, and the user's decision to keep the arm; section 12 item 16 |
 
 PR 2 grows by one task (the plan's Task 8: about 20 production lines, one unit case, one
-fixture line); PR T and PR 3 are unchanged, except that PR 3's unit-case count starts one
-higher.
+fixture extended by 12 lines added and 8 removed); PR T and PR 3 are unchanged, except
+that PR 3's unit-case count starts one higher.
+
+### PR 2 code review, round 1, at `f3090ae` (2026-12-16)
+
+| Point | Edit |
+|---|---|
+| Astra 5: the pre-check's soundness and "a refused populate leaves the row empty" overstate the refusal case | 5.5 and 5.9: a refusal writes nothing (a row warmed by another receiver stays), and any permitted refill for this shape and key would reproduce the held transition; the skipped populate may itself have been a refusal (a collection started during the define) |
+| Codex 5: "one fixture line" | the size line above: 12 lines added, 8 removed |
