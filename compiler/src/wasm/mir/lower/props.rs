@@ -3,13 +3,24 @@
 use super::*;
 
 /// The record of a slow-call line (`slow_census`): the op's mnemonic, then
-/// `name` (a by-name op's property), empty for the others.
+/// `name` (a by-name op's property), empty for the others. Two ops have a
+/// record of their own, because the mnemonic cannot tell them from their
+/// siblings: a hidden define (one record with or without the RANGES duty,
+/// which its mnemonic shows) and a `ThrowHas` private-field check
+/// (condition 0, `ThrowCondition::ThrowHas`).
 fn slow_record(op: &Opcode, name: &str) -> String {
-    let mnemonic = mir::print::mnemonic(op);
+    use crate::mir::ops::RtOp;
+    let record = match op {
+        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, _)) => {
+            "js.rt.initelem:hidden".into()
+        }
+        Opcode::JsRt(RtOp::CheckPrivateField(0, _)) => "js.rt.checkprivatefield:throwhas".into(),
+        _ => mir::print::mnemonic(op),
+    };
     if name.is_empty() {
-        mnemonic
+        record
     } else {
-        format!("{mnemonic} {name}")
+        format!("{record} {name}")
     }
 }
 
@@ -155,7 +166,9 @@ impl<'a> Lower<'a> {
     }
 
     /// `--mir-exit-census`: count a split op's call of its runtime helper
-    /// (kind `MIR_SLOW_CENSUS_KIND`), with its static record.
+    /// (kind `MIR_SLOW_CENSUS_KIND`), with its static record: the site's
+    /// id, script and MIR block (as the block census prints it, so that a
+    /// site joins with how often its block ran), then `slow_record`.
     pub(super) fn slow_census(&mut self, inst: mir::Inst) {
         let Some(census) = self.exit_census else {
             return;
@@ -170,8 +183,9 @@ impl<'a> Lower<'a> {
             _ => String::new(),
         };
         crate::diag_line!(
-            "night: mir slowcall {id} sid#{} {}",
+            "night: mir slowcall {id} sid#{} {} {}",
             self.f.script,
+            self.cur_mblock,
             slow_record(op, &name)
         );
         let (k, i) = (
