@@ -6345,6 +6345,34 @@ b9:
         format!("[{}]", items.join(", "))
     }
 
+    /// The parameters of a helper's stub.
+    fn helper_params(m: &Module<'static>, f: Func) -> Vec<Type> {
+        m.signatures[m.funcs[f].sig()].params.clone()
+    }
+
+    /// `night_runtime_init_elem` takes the site's index last
+    /// (`cacheIdx`); `night_runtime_init_elem_getset`, which once shared
+    /// its signature, keeps its own six parameters.
+    #[test]
+    fn init_elem_signatures() {
+        let (m, h) = module_with_helpers();
+        let init_elem = helper_params(&m, h.init_elem);
+        assert_eq!(init_elem.len(), 7);
+        assert_eq!(init_elem.last(), Some(&Type::I32));
+        let getset = helper_params(&m, h.init_elem_getset);
+        assert_eq!(
+            getset,
+            [
+                Type::I32,
+                Type::I32,
+                Type::I64,
+                Type::I64,
+                Type::I64,
+                Type::I32
+            ]
+        );
+    }
+
     /// One MIR function whose body is `op` on `this`.
     fn one_op_mir(op: &str) -> crate::mir::Module {
         crate::mir::parse(&format!(
