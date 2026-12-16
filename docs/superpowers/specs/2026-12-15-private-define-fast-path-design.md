@@ -833,8 +833,8 @@ calls, or Priv/Pub is above 1.50, the work stops and returns to the user with th
   nothing else). A populate that is *refused* (a dynamic slot, for example) writes
   nothing: the row stays as it was, empty or as a fixed-slot receiver of another shape
   left it. After a dynamic-slot refusal it never holds the refused shape (no populate
-  accepts a transition from it: its next slot is dynamic whatever the key), so the pre-check does not apply and that
-  define still pays the samples and the populate's tests each time. That is a fact about
+  accepts a transition from it: its next slot is dynamic whatever the key), so the
+  pre-check does not apply and that define still pays the samples and the populate's tests each time. That is a fact about
   that refusal, not about every one: a refusal for the collector's state (5.7) can leave
   a row that holds the refused define's old shape with another key (the row held
   `(S, K1)` and the define `(S, K2)` was refused in the collector's prepare phase, before

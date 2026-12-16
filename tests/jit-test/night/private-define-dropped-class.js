@@ -16,8 +16,9 @@
 // that lived in the top-level frame would be a root at the gc(). What keeps
 // `round` out of that frame is the loop inside it together with the loop
 // around its call: a callee with a loop is not inlined at a call that is in
-// a loop (compiler/src/wasm/mir/build/calls/inline.rs:475-488). If either
-// changes, the WeakRef assertions below fail, every run.
+// a loop (compiler/src/wasm/mir/build/calls/inline.rs:475-488). If `round`
+// is ever inlined and its slots still hold `K` or `o` at the gc(), the
+// WeakRef assertions below fail.
 //
 // Sequence, R = 4 times: evaluate the class expression, check that `ref`
 // lacks the field, W = 20 constructions over fresh `{}` each checked through

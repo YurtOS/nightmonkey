@@ -2381,3 +2381,13 @@ test, one fixture's header and documents.
 | Claude (low): the dropped-class fixture does not say why `round` must stay a real call | **Fixed**: its header names the two facts it rests on (the AOT value stack is traced from base to top without liveness; a callee with a loop is not inlined at a call that is in a loop) |
 | Claude (low): jit-tests and the three jstests directories were not repeated after round 1 changed `js-inproc` | **Done** at the round's head, both lanes, as in Task 7; totals in the PR description |
 | Astra (low): the PR draft's "+9 -2" for round 1 and "JavaScript cannot reach either word case" | **Fixed** in the draft (outside the repository) |
+
+### PR 2 code review, round 3, at `62d2e0a`: Claude and Astra approved; Codex "changes required"
+
+No production or test finding. One finding on evidence and two on wording.
+
+| Finding | Resolution |
+|---|---|
+| Codex (medium), Claude (nit): round 2's helper-bypass mutant branched on `none`, which is already false on that path, so its bypass edge could never be taken | **Evidence corrected**, no repository change to the test: the mutant was run again with its successors exchanged (`cond_br(none, miss, done)`), so a slot mismatch does skip the helper; the round-2 test is red under it (1 passed, 1 failed: `unequal: ["cond_br"]`). The test reads control flow, not values, so both forms fail it the same way |
+| Astra (low): the dropped-class fixture's header said the WeakRef assertions fail "every run" if either loop changes | **Fixed**: it now says they fail if `round` is inlined and its slots still hold `K` or `o` at the collection |
+| Claude (nit): one over-long line in spec 5.9 | **Fixed**: re-wrapped |
