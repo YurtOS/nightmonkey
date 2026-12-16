@@ -6498,8 +6498,9 @@ b9:
     /// Spec 5.2: the hint's fact about the module is checked by the
     /// lowering. A hint that names an entry of a row that is not a private
     /// name's slot, a layout the module lacks, an entry the class word has
-    /// no bit for, or a layout with no early key is rejected, whatever made
-    /// the MIR.
+    /// no bit for, or a layout with no early key is rejected, and so is any
+    /// hint on a define that is not hidden (only a hidden define has the
+    /// arm that checks one), whatever made the MIR.
     #[test]
     fn a_hint_the_module_does_not_bear_out_is_rejected() {
         let (mut m, h) = module_with_helpers();
@@ -6511,6 +6512,9 @@ b9:
             ("1, entry L9, 1", "names no layout"),
             ("1, entry L3, 16", "is past the class word's field bits"),
             ("1, entry L4095, 0", "has no early key"),
+            // A hint the module bears out, on a define that is not hidden.
+            ("0, entry L3, 1", "is not a hidden define"),
+            ("2, entry L3, 1", "is not a hidden define"),
         ] {
             let mm = hinted_define_mir(rows, imm);
             match lower_mir_into(&mut m, h, &mm) {
