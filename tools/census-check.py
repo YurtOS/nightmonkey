@@ -4,7 +4,7 @@
 Usage: census-check.py [--op MNEMONIC --count N] [--slow RECORD=MIN..MAX]...
                        [--site RECORD=EXEC:MIN..MAX]... [--allow-exit SID:PC]... OUTPUT
 
-At least one of --op (with --count), --slow and --site is given.
+At least one of --op (with --count, each once), --slow and --site is given.
 
 OUTPUT is the combined stdout and stderr of ONE js-inproc invocation with
 NIGHT_OPTIONS="--mir-exit-census --block-census": its static lines
@@ -27,7 +27,10 @@ Fails closed. Rules:
      exit or block count with n > 0 names exactly one static line. With a
      --slow or --site rule the same holds for slow-call lines and counts,
      and: every slow-call line names its block; that block has exactly one
-     static block line; no two sites of a record a rule names share a block.
+     static block line and ran at least as often as the site made slow
+     calls; no two sites of a record a rule names share a block (an op that
+     makes a slow call ends its MIR block, so two such sites are one op
+     counted twice or a body lowered twice).
   2. No exit. No exit count with n > 0, but for the (script, pc) pairs given
      with --allow-exit; an allowance nothing used fails too.
   3. The path ran. The counts of the blocks whose ops include MNEMONIC sum
@@ -35,7 +38,7 @@ Fails closed. Rules:
      so this means something only together with rule 2.
   4. --slow RECORD=MIN..MAX: some site has RECORD, and the slow-call counts
      of all sites with it sum to MIN..MAX.
-  5. --site RECORD=EXEC:MIN..MAX, once per executing site: some site has
+  5. --site RECORD=EXEC:MIN..MAX (EXEC at least 1), once per executing site: some site has
      RECORD, and its executing sites (those whose block ran at least once)
      match the record's --site arguments one to one: as many sites as
      arguments, each site's block ran its argument's EXEC times and its slow
@@ -138,8 +141,11 @@ def check(text, op, want, allowed, slow=(), site_rules=()):
         if len(blocks) != 1:
             failures.append(f"rule 1: slowcall {ident} names sid#{where[0]} {where[1]}, which "
                             + (f"{len(blocks)} static block lines share" if blocks else "has no static block line"))
-        ran = sum(counts[BLOCK].get(i, 0) for i in blocks)
-        sites_of.setdefault(record, []).append((ident, where, ran, counts[SLOW].get(ident, 0)))
+        ran, calls = sum(counts[BLOCK].get(i, 0) for i in blocks), counts[SLOW].get(ident, 0)
+        if len(blocks) == 1 and calls > ran:
+            failures.append(f"rule 1: slowcall {ident} made {calls} slow calls in sid#{where[0]} {where[1]}, "
+                            f"which ran {ran} times")
+        sites_of.setdefault(record, []).append((ident, where, ran, calls))
         if record in named:
             shared.setdefault((record, where), []).append(ident)
     for (record, where), idents in shared.items():
@@ -221,7 +227,7 @@ def slow_bound(text):
 
 def site_bound(text):
     m = re.fullmatch(r"(.+)=(\d+):(\d+)\.\.(\d+)", text)
-    if not m or int(m[3]) > int(m[4]):
+    if not m or int(m[2]) == 0 or int(m[3]) > int(m[4]):  # an executing site ran at least once
         raise argparse.ArgumentTypeError(f"expected RECORD=EXEC:MIN..MAX, found {text!r}")
     return m[1], int(m[2]), int(m[3]), int(m[4])
 
@@ -229,14 +235,18 @@ def site_bound(text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("output")
-    ap.add_argument("--op", help="the mnemonic rule 3 counts")
-    ap.add_argument("--count", type=positive, help="how often its blocks must have run")
+    ap.add_argument("--op", action="append", help="the mnemonic rule 3 counts")
+    ap.add_argument("--count", action="append", type=positive, help="how often its blocks must have run")
     ap.add_argument("--slow", action="append", default=[], type=slow_bound, metavar="RECORD=MIN..MAX")
     ap.add_argument("--site", action="append", default=[], type=site_bound, metavar="RECORD=EXEC:MIN..MAX")
     ap.add_argument("--allow-exit", action="append", default=[], type=site, metavar="SID:PC")
     args = ap.parse_args()
     if (args.op is None) != (args.count is None):
         ap.error("--op and --count are given together")
+    if args.op is not None:
+        if len(args.op) > 1 or len(args.count) > 1:  # the last would win silently
+            ap.error("--op and --count are given once")
+        args.op, args.count = args.op[0], args.count[0]
     if args.op is None and not args.slow and not args.site:
         ap.error("at least one of --op, --slow, --site is required")
     try:

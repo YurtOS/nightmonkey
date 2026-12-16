@@ -53,19 +53,23 @@ if ! answer=$(NIGHT_INPROCESS_OFF=1 "$build/bin/inproc-shell.sh" -e "$hooks" 2>&
 fi
 # A census run (the census= directive) is made where the lane lowers through
 # MIR and a count can hold: not in the interpreter lane, under --pipeline
-# baseline, or under an active --mir-stress (0 is off).
+# baseline, or under an active --mir-stress (0 is off). The compiler takes
+# the last value of an option given twice; the words are not globbed.
 census_lane=1
-if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ]; then
-  census_lane=0
-fi
+pipeline=
+stress=0
 previous=
-for word in ${NIGHT_OPTIONS:-}; do
-  case "$previous $word" in
-    "--pipeline baseline") census_lane=0 ;;
-    "--mir-stress "*) [[ $word =~ ^0+$ ]] || census_lane=0 ;;
+read -r -d '' -a words <<< "${NIGHT_OPTIONS:-}" || true
+for word in ${words[@]+"${words[@]}"}; do
+  case $previous in
+    --pipeline) pipeline=$word ;;
+    --mir-stress) stress=$word ;;
   esac
   previous=$word
 done
+if [ "${NIGHT_INPROCESS_OFF:-0}" = 1 ] || [ "$pipeline" = baseline ] || ! [[ $stress =~ ^0+$ ]]; then
+  census_lane=0
+fi
 fail=0
 pass=0
 skipped=0
@@ -88,8 +92,11 @@ while IFS= read -r -d '' t; do
   # NIGHT_OPTIONS with --mir-exit-census --block-census appended, and
   # tools/census-check.py, which owns the rules, gets ARGUMENTS (split on
   # spaces; those of several census= lines together) and that run's output;
-  # either one failing fails the file. Not every lane makes the run
-  # (census_lane above): the census-checked line says how many files did.
+  # either one failing fails the file. A record with a space in it
+  # (`getprop.data NAME`) can therefore not be named here, and an argument
+  # that asks for help (-h, --h...) fails the file: it checks nothing. Not
+  # every lane makes the run (census_lane above): the census-checked line
+  # says how many files did.
   marker=0
   args=()
   lacks=()
@@ -152,7 +159,10 @@ while IFS= read -r -d '' t; do
       census_ok=1
       # The checker gets the directives' arguments split on spaces, not globbed.
       # shellcheck disable=SC2048,SC2086
-      if ! NIGHT_OPTIONS="${NIGHT_OPTIONS:+$NIGHT_OPTIONS }--mir-exit-census --block-census" \
+      if [[ " ${census[*]} " =~ \ (-h|--h[a-z]*)\  ]]; then
+        echo "FAIL ${t#$here/}: the census directive asks for help, not a check"
+        census_ok=0
+      elif ! NIGHT_OPTIONS="${NIGHT_OPTIONS:+$NIGHT_OPTIONS }--mir-exit-census --block-census" \
           "$build/bin/inproc-shell.sh" ${args[@]+"${args[@]}"} "$t" > "$census_out" 2>&1; then
         echo "FAIL ${t#$here/}: the census run failed"
         cat "$census_out"
