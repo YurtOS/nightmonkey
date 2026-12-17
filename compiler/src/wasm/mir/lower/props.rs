@@ -786,11 +786,24 @@ impl<'a> Lower<'a> {
     /// The hidden define a `ThrowHas` check is paired with, if any: both
     /// of the check's success edges lead to one block whose terminator is
     /// a hidden `js.rt.initelem` on the check's receiver and key values
-    /// (the engine emits the two next to each other). The pairing proves
-    /// nothing: a hit on any private-define row proves the key absent
-    /// (`private_check_inline`), so it only decides which row the check
-    /// looks at, and a check that lost its define is a slow call.
+    /// (the engine emits the two next to each other). The values, not
+    /// their ids: a typed receiver reaches the check and the define as two
+    /// `box` and `weaken` copies of one value, so each operand is followed
+    /// to what it is a copy of. The pairing proves nothing: a hit on any
+    /// private-define row proves the key absent (`private_check_inline`),
+    /// so it only decides which row the check looks at, and a check that
+    /// lost its define is a slow call.
     pub(super) fn paired_define(&self, check: mir::Inst) -> Option<mir::Inst> {
+        let copied = |mut v: mir::Value| loop {
+            match self.f.values[v].def {
+                mir::func::ValueDef::Result(i, _)
+                    if matches!(self.f.insts[i].op, Opcode::Box | Opcode::Weaken) =>
+                {
+                    v = self.f.insts[i].args[0]
+                }
+                _ => return v,
+            }
+        };
         let c = &self.f.insts[check];
         let block = c.succs[0].block;
         let define = *self.f.blocks[block].insts.last()?;
@@ -802,7 +815,8 @@ impl<'a> Lower<'a> {
                 ..
             ))
         );
-        (c.succs[1].block == block && hidden && d.args[..2] == c.args[..2]).then_some(define)
+        let same = |i: usize| copied(d.args[i]) == copied(c.args[i]);
+        (c.succs[1].block == block && hidden && same(0) && same(1)).then_some(define)
     }
 
     /// The inline arm of a `ThrowHas` check `key in obj` that is paired
