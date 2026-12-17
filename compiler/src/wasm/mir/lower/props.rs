@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The condition of a `ThrowHas` private-field check
+/// (`ThrowCondition::ThrowHas`): the check before a private field's define.
+pub(super) const CHECK_THROW_HAS: u32 = 0;
+
 /// The record of a slow-call line (`slow_census`): the op's mnemonic, then
 /// `name` (a by-name op's property), empty for the others. Two ops have a
 /// record of their own, because the mnemonic cannot tell them from their
@@ -14,7 +18,9 @@ fn slow_record(op: &Opcode, name: &str) -> String {
         Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, ..)) => {
             "js.rt.initelem:hidden".into()
         }
-        Opcode::JsRt(RtOp::CheckPrivateField(0, _)) => "js.rt.checkprivatefield:throwhas".into(),
+        Opcode::JsRt(RtOp::CheckPrivateField(CHECK_THROW_HAS, _)) => {
+            "js.rt.checkprivatefield:throwhas".into()
+        }
         _ => mir::print::mnemonic(op),
     };
     if name.is_empty() {
@@ -777,6 +783,110 @@ impl<'a> Lower<'a> {
         private_rows.row(define, || atoms.next_prop_cache())
     }
 
+    /// The hidden define a `ThrowHas` check is paired with, if any: both
+    /// of the check's success edges lead to one block whose terminator is
+    /// a hidden `js.rt.initelem` on the check's receiver and key values
+    /// (the engine emits the two next to each other). The pairing proves
+    /// nothing: a hit on any private-define row proves the key absent
+    /// (`private_check_inline`), so it only decides which row the check
+    /// looks at, and a check that lost its define is a slow call.
+    pub(super) fn paired_define(&self, check: mir::Inst) -> Option<mir::Inst> {
+        let c = &self.f.insts[check];
+        let block = c.succs[0].block;
+        let define = *self.f.blocks[block].insts.last()?;
+        let d = &self.f.insts[define];
+        let hidden = matches!(
+            d.op,
+            Opcode::JsRt(crate::mir::ops::RtOp::InitElem(
+                crate::wasm::mir::abi::INIT_ATTR_HIDDEN,
+                ..
+            ))
+        );
+        (c.succs[1].block == block && hidden && d.args[..2] == c.args[..2]).then_some(define)
+    }
+
+    /// The inline arm of a `ThrowHas` check `key in obj` that is paired
+    /// with the hidden define `define`: answer `false` (take `ok_clean`
+    /// with it) from the define's row, and write nothing. Leaves `cur` on
+    /// the miss, where the caller counts and calls the helper, which
+    /// throws for a key that is present.
+    ///
+    /// A hit proves the key absent: a private-define row holds a plain
+    /// object's shape and a key that shape lacks (the helper's populate
+    /// writes nothing else, and the collector empties the rows before a
+    /// shape or a symbol can be freed), so an object with that shape has
+    /// no own property for that key.
+    ///
+    /// The hook rule: the helper runs the engine's
+    /// HostEnsureCanAddPrivateElement hook before the presence test, and
+    /// the hook may throw. The arm answers only while the engine's hook
+    /// word (its address is in the host-constant block) holds the engine's
+    /// default callback (the block's next word), whose call does nothing
+    /// for an object that is not a proxy, as no object with a row's shape
+    /// is. Any other hook, null included, is a miss. The word is loaded at
+    /// every check, so a hook installed at any time is run by the next one.
+    pub(super) fn private_check_inline(
+        &mut self,
+        inst: mir::Inst,
+        define: mir::Inst,
+        objv: Value,
+        keyv: Value,
+    ) -> R<()> {
+        let cache = self.private_define_row(define);
+        let miss = self.body.add_block();
+        self.private_operands(objv, keyv, miss);
+        let base = self.h.prop_ic_gen_base;
+        let at = self.i32c(base + crate::region_shape::HOST_PRIV_HOOK_ADDR_OFF);
+        let hook_addr = self.load_i32(at, 0);
+        let hook = self.load_i32(hook_addr, 0);
+        let at = self.i32c(base + crate::region_shape::HOST_PRIV_HOOK_DEFAULT_OFF);
+        let default = self.load_i32(at, 0);
+        let is_default = self.bin(Operator::I32Eq, hook, default, Type::I32);
+        self.check(is_default, miss);
+        self.private_row_hit(cache, objv, keyv, miss);
+        let absent = self.i64c(TAG_BOOLEAN << 32);
+        let t = self.edge(inst, 0, &[absent])?;
+        self.terminate(Terminator::Br { target: t });
+        self.cur = miss;
+        Ok(())
+    }
+
+    /// The operand tests of a private-define row's two users: `objv` is an
+    /// object and `keyv` a symbol, else to `miss`.
+    fn private_operands(&mut self, objv: Value, keyv: Value, miss: Block) {
+        let ot = self.tag_of(objv);
+        let is_obj = self.tag_is(ot, TAG_OBJECT as u32);
+        self.check(is_obj, miss);
+        let kt = self.tag_of(keyv);
+        let is_sym = self.tag_is(kt, TAG_SYMBOL as u32);
+        self.check(is_sym, miss);
+    }
+
+    /// The two compares of a private-define row, for the object `objv` and
+    /// the symbol `keyv` (`private_operands`): the row of site `cache`
+    /// holds the object's shape as its old shape, and the key; else to
+    /// `miss`. Returns the object's pointer and the row's address.
+    fn private_row_hit(
+        &mut self,
+        cache: u32,
+        objv: Value,
+        keyv: Value,
+        miss: Block,
+    ) -> (Value, Value) {
+        let obj = self.un(Operator::I32WrapI64, objv, Type::I32);
+        let key = self.un(Operator::I32WrapI64, keyv, Type::I32);
+        let way = self.ic_addr(cache * INLINE_IC_STRIDE);
+        let row = self.add_off(way, IC_TRANS_ROW_OFF);
+        let shape = self.load_i32(obj, SHAPE_OFFSET);
+        let old = self.load_i32(row, IC_TRANS_OLDSHAPE);
+        let m_old = self.bin(Operator::I32Eq, old, shape, Type::I32);
+        self.check(m_old, miss);
+        let row_key = self.load_i32(row, IC_TRANS_KEY);
+        let m_key = self.bin(Operator::I32Eq, row_key, key, Type::I32);
+        self.check(m_key, miss);
+        (obj, row)
+    }
+
     /// The inline arm of a hidden define `obj[key] = val` (a private
     /// field's): replay the site's private-define row, which the helper
     /// fills, where the receiver is an object with the row's old shape,
@@ -838,23 +948,8 @@ impl<'a> Lower<'a> {
         );
         let cache = self.private_define_row(inst);
         let miss = self.body.add_block();
-        let ot = self.tag_of(objv);
-        let is_obj = self.tag_is(ot, TAG_OBJECT as u32);
-        self.check(is_obj, miss);
-        let kt = self.tag_of(keyv);
-        let is_sym = self.tag_is(kt, TAG_SYMBOL as u32);
-        self.check(is_sym, miss);
-        let obj = self.un(Operator::I32WrapI64, objv, Type::I32);
-        let key = self.un(Operator::I32WrapI64, keyv, Type::I32);
-        let way = self.ic_addr(cache * INLINE_IC_STRIDE);
-        let row = self.add_off(way, IC_TRANS_ROW_OFF);
-        let shape = self.load_i32(obj, SHAPE_OFFSET);
-        let old = self.load_i32(row, IC_TRANS_OLDSHAPE);
-        let m_old = self.bin(Operator::I32Eq, old, shape, Type::I32);
-        self.check(m_old, miss);
-        let row_key = self.load_i32(row, IC_TRANS_KEY);
-        let m_key = self.bin(Operator::I32Eq, row_key, key, Type::I32);
-        self.check(m_key, miss);
+        self.private_operands(objv, keyv, miss);
+        let (obj, row) = self.private_row_hit(cache, objv, keyv, miss);
         let w = self.load_i32(obj, OBJ_CLASS_IDX_OFFSET);
         let mask = self.i32c(CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES);
         let held = self.bin(Operator::I32And, w, mask, Type::I32);

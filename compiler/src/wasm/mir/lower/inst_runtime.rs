@@ -319,6 +319,15 @@ impl<'a> Lower<'a> {
                         (h.spread_call, vec![a[0], a[1], a[2], a[3], c, caller])
                     }
                     RtOp::CheckPrivateField(cond, kind) => {
+                        // A `ThrowHas` check: its paired define's row
+                        // inline, then the helper, counted for every such
+                        // check. The other conditions have no arm.
+                        if cond == super::props::CHECK_THROW_HAS {
+                            if let Some(define) = self.paired_define(inst) {
+                                self.private_check_inline(inst, define, a[0], a[1])?;
+                            }
+                            self.slow_census(inst);
+                        }
                         let (cv, kv) = (self.i32c(cond), self.i32c(kind));
                         (h.check_private_field, vec![a[0], a[1], cv, kv])
                     }
