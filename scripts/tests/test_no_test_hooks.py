@@ -34,8 +34,8 @@ BUILD = os.environ.get("NIGHT_TEST_BUILD")
 BIN = Path(BUILD).resolve() / "bin" if BUILD else None
 
 # The globals, and their natives as the linker's name section spells them.
-GLOBALS = ("nightClassWord", "nightTestStamp", "nightTestLane")
-NATIVES = ("NightClassWord", "NightTestStamp", "NightTestLane")
+GLOBALS = ("nightClassWord", "nightTestStamp", "nightTestLane", "nightTestPrivateHook")
+NATIVES = ("NightClassWord", "NightTestStamp", "NightTestLane", "NightTestPrivateHook")
 # A global every shell has: shows that the probe and the scan can see one.
 CONTROL = ("nightTierEnabled", "NightTierEnabled")
 
@@ -144,7 +144,7 @@ class NoTestHooksTests(unittest.TestCase):
 
     def test_the_runners_question_needs_every_hook(self):
         """The script scripts/run-night-tests.sh asks the shell with, run in
-        the real shell: yes with all three globals, no with any one gone."""
+        the real shell: yes with all four globals, no with any one gone."""
         if not hooks_on():
             self.skipTest("NIGHT_TEST_HOOKS is OFF in this build: no hook to check")
         question = re.search(r"^hooks='(.*)'$", (REPO / "scripts/run-night-tests.sh").read_text(), re.M)[1]

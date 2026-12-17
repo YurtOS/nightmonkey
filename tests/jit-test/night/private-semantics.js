@@ -66,10 +66,21 @@ class RB { constructor(o) { return o; } }
 class D extends RB { #x = 1; static has(o) { return #x in o; } }
 var t = {};
 new D(t);
+// A warm group over fresh objects first: the check that must fail is then
+// one whose site has answered inline (the presence check's arm).
+for (var i = 0; i < 20; i++) {
+  var fresh = {};
+  new D(fresh);
+  assertEq(D.has(fresh), true);
+}
 assertEq(throwsTypeError(() => new D(t)), true);
 assertEq(D.has(t), true);
 var count = 0;
 class D2 extends RB { #x = 1; y = count++; }
+// The same warm group; the count starts again after it.
+for (var i = 0; i < 20; i++) new D2({});
+assertEq(count, 20);
+count = 0;
 var t2 = {};
 new D2(t2);
 assertEq(count, 1);

@@ -1205,7 +1205,19 @@ pub fn layout_env(
     // +60: &js::ArrayObject::class_ (startup-written; the inline
     // array-length arm's clasp compare).
     let array_class_slot = prop_ic_gen_base + shape::HOST_ARRAY_CLASS_OFF;
-    // +64..+248: builtin callee-identity cells (u64 boxed bits of the
+    // +64: the address of the engine's HostEnsureCanAddPrivateElement hook
+    // word; +68: the engine's default callback (startup-written; the hook
+    // rule of a presence check's inline arm, which addresses them off
+    // `prop_ic_gen_base`). The same relations as the header's assertions.
+    const _: () = assert!(
+        shape::HOST_PRIV_HOOK_ADDR_OFF % 4 == 0
+            && shape::HOST_PRIV_HOOK_DEFAULT_OFF % 4 == 0
+            && shape::HOST_PRIV_HOOK_ADDR_OFF >= shape::HOST_ARRAY_CLASS_OFF + 4
+            && shape::HOST_PRIV_HOOK_DEFAULT_OFF == shape::HOST_PRIV_HOOK_ADDR_OFF + 4
+            && shape::HOST_PRIV_HOOK_DEFAULT_OFF + 4 <= shape::HOST_BUILTIN_CELLS_OFF
+    );
+    const _: () = assert!(shape::HOST_BUILTIN_CELLS_OFF % 8 == 0);
+    // +72..+312: builtin callee-identity cells (u64 boxed bits of the
     // pristine builtin, 0 = unarmed; armed at startup, re-armed after every
     // major GC from PersistentRooted). Index order is translate::BC_*.
     let builtin_cells_base = prop_ic_gen_base + shape::HOST_BUILTIN_CELLS_OFF;
@@ -1236,7 +1248,7 @@ pub fn layout_env(
     // Inline string-literal block (32 bytes; see Helpers::strlit_slot):
     // emptyString slot + the thin/fat replay triples. Startup-armed /
     // helper-filled by the reactor, which mirrors this offset
-    // (prop_ic_gen_base + 64 + 8*BC_COUNT + 40 + 16).
+    // (prop_ic_gen_base + 72 + 8*BC_COUNT + 40 + 16).
     let strlit_slot = args_class_base + shape::ARGS_CLASS_BLOCK_BYTES;
     let this_cells_base = strlit_slot + translate::STRLIT_BLOCK_BYTES;
     let cell_of = |ctor: LayoutKey| this_cells_base + 8 * ctor_layout_id[&ctor];

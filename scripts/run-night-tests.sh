@@ -45,7 +45,7 @@ else
 fi
 # The tests use the shell's test-only globals; ask the shell once. Only a
 # run that succeeds and prints exactly the line is a yes.
-hooks='print(["nightClassWord", "nightTestStamp", "nightTestLane"].every(n => typeof this[n] === "function") ? "night-test-hooks: present" : "night-test-hooks: absent")'
+hooks='print(["nightClassWord", "nightTestStamp", "nightTestLane", "nightTestPrivateHook"].every(n => typeof this[n] === "function") ? "night-test-hooks: present" : "night-test-hooks: absent")'
 if ! answer=$(NIGHT_INPROCESS_OFF=1 "$build/bin/inproc-shell.sh" -e "$hooks" 2>&1) ||
     [ "$answer" != "night-test-hooks: present" ]; then
   echo "the shell of $build has no test hooks: configure it with -DNIGHT_TEST_HOOKS=ON" >&2

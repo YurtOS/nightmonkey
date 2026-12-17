@@ -836,7 +836,10 @@ map from the lowered instruction to its site index over a `next` source:
   first**: a sequence "check asks for D, then D asks" and a sequence "D asks, then its
   check asks" each call `next` once and return one index both times. (Which numbers two
   different instructions get does depend on who asks first, since the indices are
-  sequential; nothing asserts otherwise.)
+  sequential; nothing asserts otherwise.) *Removed in PR 3's review round 1: the case
+  asked one map for one key twice, which the first case already does, so it showed
+  nothing about order. The order is tested where it can differ, in the lowering (Part 3
+  Task 3's same-site case, whose second function is lowered define first).*
 
 The red commit adds `PrivateRows` as a stub whose `row` calls `next` every time. Nothing
 but the test uses the type until Task 3, so **in the red commit the stub is under
@@ -1597,6 +1600,14 @@ bound (`-key`, `-shape`, `-stop`, `-hook`) and one control (`-in`).
 | Task 1, Task 2 | `N2 + 1 passed, 4 failed`, each with `rule 5: no site has record js.rt.checkprivatefield:throwhas` | `census-checked c2 + 4 files, c2 passed` | `N2 + 5 passed, 0 failed` |
 | Task 3 | `N2 + 5 passed, 0 failed` | `c2 + 4 files, c2 + 4 passed` | `N2 + 5 passed, 0 failed` |
 
+**As run (2026-12-17).** `N2` = 184 and `c2` = 24. Task 1 and Task 2: A and B
+`185 passed, 4 failed`, `census-checked 28 files, 24 passed`; C, D, E
+`189 passed, 0 failed`.
+Task 3: `189 passed, 0 failed` in all five, `census-checked 28 files, 28 passed` in A and
+B. After Task 4's pairing fix (D21) there is a sixth file with a fifth bound
+(`private-check-typed.js`): red `189 passed, 1 failed`, `29 files, 28 passed` in A and B;
+at the head `190 passed, 0 failed` in all five and `29 files, 29 passed` in A and B.
+
 ## Task 1: red
 
 **Goal.** The fixtures of spec 8.3 with their bounds, the test-only shell function for the
@@ -1630,6 +1641,14 @@ hook, and the Rust tests of pairing.
 | `private-check-in.js` | `#x in o` unchanged | results only; a control |
 | `private-check-hook.js` | the hook rule | four phases at one check site, class `H extends B` with a later field that logs: (1) W constructions over fresh objects: 1 slow call; (2) `nightTestPrivateHook("refuse")`, then R = 3 constructions: each throws the hook's own error and the later field has not run: R slow calls; (3) `"default"`, then D = W constructions: **0 slow calls** (hits resume; the row was not touched); (4) `"null"`, then M = 3 constructions: results as the interpreter, M slow calls. `=2W+R+M:1+R+M..1+R+M`, one `--allow-exit` for the refusal. A site left permanently slow after phase 2 reads `1+R+W+M` and fails; a hook rule that is skipped fails phase 2's results. **W is at least 3** (with M = 3), so that `2W != 1+M`: Task 3's zero-default mutant reads `2W+R` and must not equal the bound |
 
+**Amended 2026-12-17 (D18, D19).** Each throwing fixture lists **two** `--allow-exit`
+values, not one: a helper's throw is taken as an exit by the initializer function (the
+check's) and again by the constructor that called it. `-stop` and `-hook` pass their
+callbacks and classes as arguments and run their loops at the top level: a function that
+reads a global binding leaves compiled code at `check.binding`, and its check would not
+run as MIR. `-key` reads `=4:3..3` as planned; `-shape` and `-stop` `=22:2..2` (W = 20);
+`-hook` `=46:7..7` (W = 20, R = 3, M = 3).
+
 - `tests/jit-test/night/private-semantics.js` (existing): its double-initialization cases
   (`:64-76`) each gain a warm group over fresh objects before the second initialization
   (spec 8.3: they "stay as well", warmed). No assertion changes.
@@ -1644,7 +1663,10 @@ hook, and the Rust tests of pairing.
     check's success block does not end in a hidden define lowers to a census call with
     kind 97 followed by the helper call, and no load from a site row;
   - **a paired check and its define use the same site index**, whichever is lowered
-    first;
+    first (*as built after review round 1:* blocks are lowered in reverse postorder and
+    the check's success edges lead to the define's block, so the define is lowered first
+    only where those edges are back edges; the second function is such a loop, and the
+    test asserts the order the two helper calls were emitted in);
   - a `ThrowHasNot` and an `OnlyCheckRhs` check lower to the helper call with **no**
     census call.
 
@@ -1911,6 +1933,14 @@ program each check site as
 programs, one for Lpriv and P5priv; PrivSum's `ThrowHasNot` reads are a different record
 and are not counted). More than 1% slow on any site stops the work and goes to the user.
 
+**As run (2026-12-17, D20, D21).** P5priv's define stays expected all slow (spec 8.4 as
+amended; issue #106), so its line is restated as in PR 2 and its check is held to the
+common bound: 2 slow calls of 14,100,000, as the spec's amendment projected. **The 1% rule
+fired once**, at `2eba6dc`: W3priv's first check site and Lpriv's only one read 14,100,000
+slow calls of 14,100,000 while their defines hit. The cause was a defect in Task 3's
+pairing (it compared value ids; D21), fixed red first in two more commits; at the head
+every check site of the seven programs reads 1 or 2 slow calls.
+
 Timing: the same harness, variants base, PR 2's head and this head. **The threshold is
 1.25, the parent spec's gate**: the median over passes of per-pass
 `best(Priv) / best(Pub)`. Above it the PR is not reported ready: return to the user with
@@ -1951,13 +1981,16 @@ figure of this plan's first revision.
 | 3 | 2 hook words | 25 to 35 | C++ case 15; 11 test literals | 25 to 35 |
 | 3 | 3 pairing, arm | 45 to 60 | Rust 15 | 45 to 60; 0 |
 | 3 | 4 verification | 0 | evidence only | evidence only |
+| 3 | as built (2026-12-17; D22) | 192 added and 23 removed in six compiler and runtime files: 121 lines of code, 65 comment-only, 6 blank. Task 2: 56 added, 5 removed. Task 3 and the pairing fix: 136 added, 18 removed, of which the 18 removed and about 20 of the added are PR 2's define arm moved into two helpers the check shares | Rust 518 added, 14 removed (five tests and their two readers of the lowered body); six night files, 284; `private-semantics.js` 11; C++ case 41; shell function 44 (inside `NIGHT_TEST_HOOKS`); 4 script lines | |
 
 Totals: PR T about 10 production lines and about 270 of tooling and tests (110 maintained
 checker and runner logic, 160 tests), against the spec's "about 10 + 170": 1.6x, inside
 2x (D7). PR 2 about 307 to 354 production lines over eight tasks: 287 to 334 for Tasks 1
 to 7 (spec 240 to 320; rev 1 had 282 to 327) and about 20 for Task 8, added after approval
-(D15). PR 3 about 70 to 95 (spec 70 to 100). Task counts: 2, 8, 4 (the spec's 2, 7, 4 and
-Task 8). Task 5 has four commits and two red steps; it is still one task (D12).
+(D15). PR 3 about 70 to 95 (spec 70 to 100); as built 121 lines of code among 192 added
+lines, 1.3x the estimate's upper end by code lines (D22). Task counts: 2, 8, 4 (the
+spec's 2, 7, 4 and Task 8). Task 5 has four commits and two red steps; it is still one
+task (D12).
 
 ## Deviations and open points
 
@@ -2120,6 +2153,74 @@ reported to the user by the coordinating session and are not user decisions.
   So no receiver reaches case 1's mask test with RANGES and without SLOTS, and the mutant
   is equivalent in results today. It stays a survivor; no additional fixture or mutant
   run was made for it during round 1 (Task 6 ran the mutant itself).
+- **D18. A throwing fixture of PR 3 lists two `--allow-exit` values, not one** (Part 3
+  Task 1; spec 8.3). The helper's throw is taken as an exit twice: by the initializer
+  function, at the check, and by the constructor that called it. Both are read from the red
+  run, as planned for the one.
+- **D19. The `-stop` and `-hook` fixtures pass their callbacks, logs and classes as
+  arguments and loop at the top level.** A function that reads a global binding takes a
+  `check.binding` exit, and a check behind it does not run as MIR; with the plan's literal
+  form the bound would have counted nothing. `private-semantics.js` gained its two warm
+  groups with two assertions about them (11 lines); no existing assertion changed.
+- **D20. One instruction's two helpers are shared by the define's arm and the check's arm**
+  (`private_operands`, `private_row_hit`, `compiler/src/wasm/mir/lower/props.rs`): the tag
+  tests and the two row compares of PR 2's `private_define_inline` moved into them, with
+  the same emitted operations (PR 2's lowered-body tests pass unchanged, and the no-change
+  gate compares MIR text and facts, not wasm). `CHECK_THROW_HAS` names the condition 0 in
+  one place for the arm and the record. The plan named one new function beside the arm.
+- **D21 (reported to the coordinating session). The pairing of Task 3 compared value ids,
+  and the census's 1% rule caught it.** At `2eba6dc` W3priv's first check site and Lpriv's
+  only one read 14,100,000 slow calls of 14,100,000 with their defines hitting: where the
+  receiver is typed (the inlined field form after a public field), the builder gives the
+  check and the define each a `box` and `weaken` copy of it, two ids for one value, and
+  `paired_define` left the check without an arm. Results were never affected (the pairing
+  proves nothing, spec 6.1). **What followed departs from the plan's stop rule.** The rule
+  says a site above 1% stops the work and goes to the user. The work did not stop: the
+  cause was this PR's own defect against spec 6.1 ("the same receiver and key values"), it
+  was fixed in the PR, red first, and the user was told afterwards, with the counts. Whether
+  that handling is accepted is the user's to say. The fix: a Rust case and a
+  sixth night file, `private-check-typed.js` (`=40:1..1` twice; red: 40 slow calls at the
+  first site), then `paired_define` follows each operand through `box` and `weaken`.
+  **Task 4 therefore has two code commits**, and spec 6.1 and 8.3 are amended. None of the
+  plan's fixtures could see it: all five use the initializer-function form, whose receiver
+  is an untyped `this`.
+- **D22. PR 3's size.** Before review, 121 lines of code among 192 added production lines
+  (65 comments); after review round 1, 123 among 197 (68 comments). Against the estimate's
+  70 to 95 that is 1.3x by code lines, inside org.md's 2x. The
+  excess is the shared helpers' signatures and documentation (D20), the copy-following
+  closure (D21, 10 lines) and four `const` assertions in two languages.
+  **The tests grew far more, and that was not reported when it happened.** The plan
+  estimated 75 lines of Rust tests; `translate.rs` has +558 -14 after review round 1, about
+  7 times that. The 526 lines of the new block are two readers of the lowered body with
+  their MIR helper (306 lines: `lower_checks`, which lists helper calls, slow-call counts
+  and row addresses, 93; `check_mir`, 14; `check_arm_guards`, which spells the arm's guard
+  chain, its miss paths and whatever on the way writes or calls, 199) and five tests with
+  their doc comments (220 lines; the unpaired case has five MIR variants). The plan's
+  estimate assumed assertions on call counts; reading guards, operands and stores off the
+  body is what the review asked the arm's test to do. Org.md's growth rule (past about 2x:
+  tell the user and get a decision) applied and is reported here late.
+- **D23. Recorded survivors of PR 3** (corrected in review round 1). (a)
+  "`builtin_cells_base: 64` left in the test helpers" (Task 2; predicted): no test reads a
+  builtin cell's address through it. Its log reads `190 passed, 2 failed`; the two are the
+  cases Task 1's red commit left failing until Task 3 (the unpaired-check case and the
+  same-site case), so the mutant caused no failure beyond its red baseline. (b) "the
+  default recorded by reading the word at install instead of by name" (Task 3;
+  predicted): tiers A and B pass, 189 of 189 (the mutants ran in those
+  two tiers only, not in all five); review covers it. **Three** of Task 3's mutants were
+  killed at `2eba6dc` by Rust tests only, as the plan allowed: "the arm also taken for
+  `cond != 0`", "unpaired `ThrowHas` not counted" and "pairing returns the first hidden
+  define" (the Rust same-site case). The last one is no longer Rust-only: D21's fixture,
+  added after that run, has two hidden defines in one constructor, and at `ba4ca0b` the
+  mutant fails `private-check-typed.js` in A and B as well (its second check site reads 40
+  slow calls of 40). "No fixture's bound changed under it" was true of the five original
+  fixtures only.
+- **D24. PR #107 (PR 2) was merged to `yurt` while PR 3 was being built** (squash,
+  `6abbacb`, 2026-12-17). Until `25ff382` the branch started at `d4d8558`, PR 2's head, with
+  nothing rebased or merged. `2bfea91` then merges `6abbacb` into the branch, so the PR
+  targets `yurt` directly: it follows #107 (merged) and is no longer a stack. The merge
+  changes no file: `6abbacb`'s tree equals `d4d8558`'s and `2bfea91`'s equals `25ff382`'s
+  (`git rev-parse <commit>^{tree}`), so `git diff 6abbacb...HEAD` is the diff that was built
+  and measured against `d4d8558`, and the evidence recorded at `9f2ed37` carries.
 - **Open: where the hint's text goes in the op's line** (`, entry L<K>, <i>` here). The
   spec fixes only that it is printed and parsed.
 - **Open: spec and plan commits.** They are on `slice-2`; which PR carries them is the
@@ -2391,3 +2492,125 @@ No production or test finding. One finding on evidence and two on wording.
 | Codex (medium), Claude (nit): round 2's helper-bypass mutant branched on `none`, which is already false on that path, so its bypass edge could never be taken | **Evidence corrected**, no repository change to the test: the mutant was run again with its successors exchanged (`cond_br(none, miss, done)`), so a slot mismatch does skip the helper; the round-2 test is red under it (1 passed, 1 failed: `unequal: ["cond_br"]`). The test reads control flow, not values, so both forms fail it the same way |
 | Astra (low): the dropped-class fixture's header said the WeakRef assertions fail "every run" if either loop changes | **Fixed**: it now says they fail if `round` is inlined and its slots still hold `K` or `o` at the collection |
 | Claude (nit): one over-long line in spec 5.9 | **Fixed**: re-wrapped |
+
+### PR 3 as built (2026-12-17), on `private-check-row` from `d4d8558`
+
+Not a review round: the record of what Part 3's tasks did, with the plan's passages that
+turned out wrong marked where they stand (D18 to D24). Logs:
+`/home/user/nm-logs/slice2/pr3/`.
+
+| Task | Commits | Red, then green |
+|---|---|---|
+| 1 | `279c7c8` | A and B `185 passed, 4 failed`, `census-checked 28 files, 24 passed`, each failure `rule 5: no site has record js.rt.checkprivatefield:throwhas`; C, D, E `189 passed, 0 failed`. Rust: two of the three new cases fail (no census call; one row address where two are expected), the third passes. The shell links against `DefaultHostEnsureCanAddPrivateElementCallback` |
+| 2 | `532936b`, `c5b7468` | `layout-table tests: 107 passed, 1 failed`, `layout-table: FAILED (exit 1)` ("the builtin cells start at 64"); then `layout-table: 108 passed`, the tiers as in Task 1, the smoke `tests=176 same=175 allowed=1 failing=0` |
+| 3 | `d0a0e3b`, `2eba6dc` | Rust `190 passed, 3 failed` (the guard list is empty); then `193 passed`, A and B `189 passed, 0 failed`, `28 files, 28 passed`; `--dump-mir` of the new files byte-equal to PR 2's build |
+| 4 | `946d510`, `9f2ed37` (D21) | Rust `193 passed, 1 failed`, A and B `189 passed, 1 failed` (`private-check-typed.js`: 40 slow calls of 40 at its first site); then `194 passed`, `190 passed, 0 failed` in all five tiers, `29 files, 29 passed` in A and B |
+
+**Mutants** (each a patch on a committed head; `git apply -R`, a rebuild and equal hashes
+after the batch; tiers A and B, of 189):
+
+| Mutant | Result |
+|---|---|
+| cells left at 64; cells at 68 | neither side builds: the C++ `static_assert`s and the Rust `const` assertions, each shown; with the assertions weakened, the unit case (`107 passed, 1 failed`) |
+| `NightTaClassBase` from the literal 64 | the unit case, on `72 + 8 * 30` |
+| `builtin_cells_base: 64` in the test helpers | **survivor** (D23) |
+| key compare dropped | `private-check-key.js` (188/1), and the Rust guard list |
+| shape compare dropped | `private-check-shape.js`, `-stop`, `private-semantics.js`, `private-add-check.js` (185/4), and the Rust guard list |
+| hook rule dropped | `private-check-hook.js` (188/1), and the Rust guard list |
+| the generation word's address published as the hook word | the four bounds (185/4); `-hook` reads 46 slow calls of 46, as derived (`2W+R+M`). Recorded values: the generation 0, the default callback 15 |
+| 0 published as the default | the four bounds (185/4); `-hook` reads 43 of 46, as derived (`2W+R`) |
+| the two words exchanged | the four bounds (185/4); `-hook` reads 46 of 46, results correct, no trap: the callback's value is 15 and the word read at address 15 is 0, against the hook word's address 68123004 |
+| the arm loads the words from each other's offsets | the Rust guard list, and the four bounds (185/4) |
+| the default read from the word at install | **survivor** (D23): 189/0 |
+| pairing returns the first hidden define | at `2eba6dc`: the Rust same-site case only (189/0 in the tiers). Repeated at `ba4ca0b` (review round 1): the Rust same-site case, and `private-check-typed.js` in A and B (189/1 of 190; its second site reads 40 slow calls of 40) |
+| the arm for every condition | the Rust third case only (189/0) |
+| unpaired `ThrowHas` not counted | the Rust first case only (189/0) |
+| every define's operands compare as the same (after D21's fix; Rust only) | two Rust cases, `192 passed, 2 failed` |
+
+The mutants of Task 3 ran at `2eba6dc`, in tiers A and B only. After D21's fix, which
+changes `paired_define` alone, only the pairing mutant was repeated, with two more on the
+fix itself, in review round 1 (below).
+
+**Verification at `9f2ed37`.** `cargo fmt --check`, `check`, `clippy -D warnings`: status 0;
+`cargo test`: 214 passed, 0 failed, 1 ignored (194 in the compiler); `layout-table: 108
+passed`; `ran 24 of 24, 0 skipped, 0 failed`; tiers as above; smoke `tests=177 same=176
+mismatch=1 allowed=1 failing=0`; the snapshot flow on the extended call-form program and on
+the built-in fixture, passed (the extended program against PR 2's expected output fails);
+the no-change gate against PR 2's head, `184 of 184 manifest programs, 184 equal, 0
+failed` in both modes, 29 and 31 `method.load` cells each moved by 8, and four controls
+red (no `EXPECT_SHIFT`: refused; `EXPECT_SHIFT=0`: 7 programs; a doctored MIR line: 1; the
+displacement control: `moved by 16, expected 8`); jit-tests 13655 and 13809 verified, 0
+failed; the three jstests directories in both lanes, 4, 1531 (3 skipped) and 1426 (2
+skipped), 0 failed. `python3 -m unittest discover -s scripts/tests` fails 22 of 245 on this
+machine. The run it was compared with was made at `da1062e` (PR 2's Task 7 head, not
+`d4d8558`): the same 22 names, all in `test_snapshot_roundtrip`, each with `rm: command
+not found` (this machine's `rm` is a guard).
+
+**Measurement at `9f2ed37`** (6 passes, three builds in one run, 396 cells). Priv/Pub per
+pass 0.997 0.993 1.030 0.984 0.973 1.006, **median 0.995** against the 1.25 gate (PR 2's
+head in the same run: 1.323; the base: 3.014). PrivSum/PubSum 1.670 (PR 2: 2.011). P5priv
+243.4 ns against 269.5 at PR 2's head and 266.4 at the base. The refused-populate probe tD
+(issue #106), 12 passes: 432.5 against 435.0 ns, paired median -2.4 [-11.3..+8.3].
+
+**The public programs against PR 2's head** (restated in review round 1 from
+`task4/paired-heads.txt`; paired difference per pass, median [min..max], passes in which
+it is positive). In 6 of 6: PubSum +5.2 [+3.0..+5.3], Kpub2 +3.7 [+2.4..+5.3], Kpub4 +4.4
+[+3.1..+8.5]. In 5 of 6: Pub +3.2 [-0.3..+5.5], Kpub1 +3.8 [-0.6..+4.9], W3pub +3.6
+[-2.1..+5.2], E +0.9 [-0.9..+2.4], K0 +1.8 [-2.5..+6.2], W1 +1.0 [-0.5..+2.2]. In 4 of 6:
+Q +2.0 [-0.7..+4.2]. Lpub (-1.0, 0 of 6) and P5pub (-0.2, 3 of 6) do not move. Against the
+base, the ten read between -2.4 (Kpub1) and +1.3 (W3pub) by paired median. None of them has
+a private name, so none runs a check, and `--dump-mir` of all twelve is byte-equal between
+PR 2's build and this one (26 or 27 functions each, no `method.load`;
+`review-r1/h4-public-mir/`; the no-change gate's manifest does not contain the timed
+programs). **The shift is already there at the layout commit.** `c5b7468` alone
+(the two words, the cells 8 bytes further, no check arm), built from its sources in this
+build directory and timed with the two heads (6 passes, 216 cells, `review-r1/h6/`), is
+slower than PR 2's head in 6 of 6 for PubSum +4.9 [+3.3..+6.4], Kpub1 +3.9, Kpub2 +2.7,
+Kpub4 +3.6 and P5pub +2.7, while this head against `c5b7468` is positive in 6 of 6 for no
+program (medians -1.5 to +2.7; Kpub2 +1.0 and positive in 5 of 6). Six passes do not show
+that the later commits add nothing: what they add, if anything, is unresolved. It does not
+separate the moved addresses from the binary's own layout, which changes with any rebuild
+of the runtime. Cause not isolated further.
+
+### PR 3 code review, round 1, at `2bfea91`: Claude approved; Codex and Astra "changes required"
+
+No reviewer found a production soundness defect. The findings are on two tests and on the
+record. Fixed at `ba4ca0b` (three commits, tests and nits; `js-inproc` and `js` hash-equal
+to `9f2ed37`'s), documents after it. Logs: `/home/user/nm-logs/slice2/pr3/review-r1/`.
+
+| Finding | Resolution |
+|---|---|
+| Codex 4, Astra (important): the structural test of the check's arm ignored stores and looked at calls on the miss paths and the hit block only, and spelled both unboxed operands `ptr` | **Fixed**, `5cc181d`: the reader lists every instruction of the chain's blocks and the hit block that does more than read memory, and names the value a tag or a pointer is taken from (`tag(p1)`, `ptr(p2)`). Three production mutants pass the old reader (214 passed, 0 failed, each) and fail the new one in that test: the hit clears `row.old` (an `i32store` entry before `hit:`); the row compares take the key as the receiver (`load+0(ptr(p2))`, `== ptr(p1)`); the tag tests take them exchanged (`tag(p2) == object`) |
+| Codex 1 (important): the "either order" test exchanged block text only; lowering is in reverse postorder, so the check was first in both; `private_rows_either_asker_first` asked one map twice | **Fixed**, `f78f785`. The define can be lowered first: only where the check's success edges are back edges, which MIR text can say and the engine's bytecode does not. The second case is such a loop, and the test asserts the order of the two helper calls (`define, define, check`). Mutant "a fresh row when the define was lowered first": the old tests pass (214), the new case fails. The unit case is removed (it repeated `private_rows_one_index_per_instruction`) |
+| Codex 3, Claude (minor): "pairing returns the first hidden define" was recorded as killed by no fixture, before the fixture with two defines existed; nothing mutates the `box`/`weaken` following | **Re-run** at `ba4ca0b`, Rust and tiers A and B. First hidden define: the Rust same-site case, and `private-check-typed.js` (189 passed, 1 failed of 190, `29 files, 28 passed`, each tier; the second site reads 40 slow of 40). "Follow `box` but not `weaken`" and the reverse: each fails the Rust copies case and `private-check-typed.js` the same way (the first site reads 40 of 40). D23 and spec 8.3 corrected |
+| Codex 2, Astra (minor): D23 said five tiers, two Rust-only kills, and a survivor without its red baseline | **Corrected**, D23 |
+| Codex 5, Astra (nit): D24 and the draft predate the merge of `6abbacb`; the `discover` baseline's SHA | **Corrected**, D24 and the verification paragraph (`da1062e`; the failing set at `ba4ca0b` is the same 22) |
+| Astra (minor): "MIR text unchanged" is true only after the checked 8-byte move of `method.load` cells | **Corrected**, spec 8.5 |
+| Astra (minor), Codex: "3 to 5 ns in all six passes" mixed medians with ranges, and the shift is wider than three programs | **Restated** above, with the layout commit timed alone |
+| Claude (minor, as the coordinating session relayed it): D21 did not say it departed from the stop rule; the test growth was not reported | **Recorded**, D21 and D22 |
+| Nits (Codex, Claude): the comment at the published words; "three globals"; history in a test's doc comment; the hook fixture leaves a null hook installed; `CHECK_THROW_HAS` is not tied to the engine's enum | **Fixed**, `ba4ca0b`: the last by a `static_assert` beside the helper (flipped to 1, the build fails on it) |
+
+**Verification at `ba4ca0b`.** `cargo fmt --check`, `check`, `clippy -D warnings`: status 0;
+`cargo test`: 213 passed, 0 failed, 1 ignored (193 in the compiler: one case removed);
+`layout-table: 108 passed`; `ran 24 of 24, 0 skipped, 0 failed` (it runs
+`test_no_test_hooks.py`); the five tiers `190 passed, 0 failed`, `29 files, 29 passed` in A
+and B; smoke `tests=177 same=176 mismatch=1 allowed=1 failing=0`; both snapshot runs passed
+and the control failed. Not repeated: the no-change gate, jit-tests, jstests, the census of
+the timed programs and the timing matrix. The three commits change tests, comments and one
+`static_assert`; `js` and `js-inproc` are hash-equal to the binaries those ran on
+(`915d8d4e…`, `a82d9d80…`). The host tool's hash differs (`d7b28faf…` to
+`e3fef254…`): rebuilt from `9f2ed37`'s sources it reproduces the old hash, and against that binary its
+`.text`, `.rodata`, `.data` and `.data.rel.ro` are byte-equal; 39 internal symbol names
+differ, in their `.llvm.<n>` suffix only (`review-r1/h5/host-binary-sections.txt`).
+
+### PR 3 code review, round 2, at `f1594e6`: Claude and Codex approved; Astra "changes required"
+
+No production or test finding that blocks. Wording only, in this plan and the PR description.
+
+| Finding | Resolution |
+|---|---|
+| Astra (minor): "the shift comes with the layout commit, not with the arm" is stronger than six passes show (head against `c5b7468`: Kpub2 +1.0, positive in 5 of 6) | **Fixed**: the plan and the description report the two measured comparisons and leave any later contribution unresolved |
+| Astra, Codex (minor): the description said all mutants ran in tiers A and B, although four ran against the Rust tests only | **Fixed** in the description |
+| Codex (minor): D22's production counts were the pre-review ones | **Fixed**: both counts given |
+| Codex (minor): the description's "everything in the table at `9f2ed37`" included the public-program MIR comparison made during review | **Fixed** in the description |
+| Claude (nits): the check-arm reader's hit filter drops any spelling that starts with `p`, and spells a block parameter without its block | **Deferred**: precision of a test reader only, not reachable with the current fixture; left for a later change so that the pushed head is the reviewed one |

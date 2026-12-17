@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "runtime/NightLayoutTable.h"
+#include "runtime/NightRegionShape.h"
 #include "runtime/NightSiteRows.h"
 
 using namespace js::night;
@@ -1490,6 +1491,45 @@ void private_define_row_holds_truth_table() {
   CHECK(NightPrivateDefineRowHolds(0x1000, 0x3000, 0x1000, 0x3000));
 }
 
+// The host-constant block (runtime/NightRegionShape.h) reserves two words
+// between its named words and the builtin cells, for the private-element
+// hook: every word that was there before them ends at or before +64, the
+// cells start at +72 (8-byte cells: a multiple of 8), and the first block
+// behind the cells is where the cells end, as a literal (a base derived
+// from another constant fails here).
+void host_block_reserves_two_words_before_the_cells() {
+  const struct {
+    const char* name;
+    uint32_t off;
+    uint32_t bytes;
+  } words[] = {
+      {"gen", Night_hostGenOff, 4},
+      {"the two function classes", Night_hostFnClassOff, 8},
+      {"static strings", Night_hostStaticStringsOff, 4},
+      {"atom table", Night_hostAtomTableOff, 4},
+      {"nursery position", Night_hostNurseryPosOff, 4},
+      {"nursery end", Night_hostNurseryEndOff, 4},
+      {"charCodeAt", Night_hostStrCharCodeAtOff, 8},
+      {"charAt", Night_hostStrCharAtOff, 8},
+      {"fromCharCode", Night_hostStrFromCharCodeOff, 8},
+      {"char-ops fuse", Night_hostStrCharOpsFuseOff, 4},
+      {"array class", Night_hostArrayClassOff, 4},
+  };
+  for (const auto& w : words) {
+    if (w.off + w.bytes > 64) {
+      printf("  %s ends at %u\n", w.name, w.off + w.bytes);
+    }
+    CHECK(w.off + w.bytes <= 64);
+  }
+  if (Night_hostBuiltinCellsOff != 72) {
+    printf("  the builtin cells start at %u\n", Night_hostBuiltinCellsOff);
+  }
+  CHECK(Night_hostBuiltinCellsOff == 72);
+  CHECK(Night_hostBuiltinCellsOff % 8 == 0);
+  CHECK(Night_builtinCellBytes == 8 && Night_builtinCellCount == 30);
+  CHECK(NightTaClassBase(0) == 72 + 8 * 30);
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -1604,6 +1644,7 @@ const Case kCases[] = {
     CASE(inproc_reuse_failure_clears_block),
     CASE(site_row_fill_truth_table),
     CASE(private_define_row_holds_truth_table),
+    CASE(host_block_reserves_two_words_before_the_cells),
 };
 #undef CASE
 

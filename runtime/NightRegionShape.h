@@ -95,7 +95,13 @@ namespace night {
   _(hostStrFromCharCodeOff, 48)                                                \
   _(hostStrCharOpsFuseOff, 56)                                                 \
   _(hostArrayClassOff, 60)                                                     \
-  _(hostBuiltinCellsOff, 64)                                                   \
+  /* The private-element hook rule of a presence check's inline arm: the   */  \
+  /* address of the engine's HostEnsureCanAddPrivateElement hook word,     */  \
+  /* then the engine's default callback. The arm answers only while the    */  \
+  /* word at that address holds the default.                               */  \
+  _(hostPrivHookAddrOff, 64)                                                   \
+  _(hostPrivHookDefaultOff, 68)                                                \
+  _(hostBuiltinCellsOff, 72)                                                   \
   /* Builtin callee-identity cells, in translate::BC_* order. The count is */  \
   /* what positions everything after them.                                 */  \
   _(builtinCellCount, 30)                                                      \
@@ -247,6 +253,17 @@ static_assert(Night_strlitPlainClassOff + 4 <= Night_strlitBlockBytes,
               "the plain-object class must fit the strlit block");
 static_assert(Night_strlitMapClassOff + 4 <= Night_strlitStampEpochAddrOff,
               "the strlit host words must not overlap the epoch address");
+static_assert(Night_hostPrivHookAddrOff % 4 == 0 &&
+                  Night_hostPrivHookDefaultOff % 4 == 0 &&
+                  Night_hostPrivHookAddrOff >= Night_hostArrayClassOff + 4 &&
+                  Night_hostPrivHookDefaultOff ==
+                      Night_hostPrivHookAddrOff + 4 &&
+                  Night_hostPrivHookDefaultOff + 4 <=
+                      Night_hostBuiltinCellsOff,
+              "the two private-element hook words are aligned, adjacent, "
+              "past the array class word and before the builtin cells");
+static_assert(Night_hostBuiltinCellsOff % 8 == 0,
+              "the builtin cells are 8-byte cells");
 
 // The three block bases C++ recomputes off propicGenPtr, in one place so the
 // arithmetic exists once. `genBase` is `gEnv.propicGenPtr`.

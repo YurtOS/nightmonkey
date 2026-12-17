@@ -879,6 +879,15 @@ with that define instruction; the define calls the same function for itself. Nei
 to be lowered first. An unpaired check has no arm; since the engine emits none, it can only
 come from a later MIR pass or from MIR text, and is tested at that level (8.3).
 
+**Amended in PR 3 (2026-12-17; plan D21).** "The same receiver and key values" means the
+values, not their ids. Where the receiver is typed (the inlined field form after a public
+field: section 4's dump, read again), the builder gives the check and the define each a
+`box` and `weaken` copy of it, and a pairing that compared ids left that check without an
+arm: W3priv's first check site and Lpriv's only one read all slow in the census of 8.4.
+`paired_define` follows each operand through `box` and `weaken` to the value it is a copy
+of. The fixtures of 8.3 could not see this (their receiver is an untyped `this`), so a
+sixth, in the inlined form, was added.
+
 The pairing carries **no proof**. A hit is sound on any private-define row (6.3), and 5.1
 guarantees that the index is a private-define row and nothing else; pairing only decides
 which one to look at, so a pairing mistake costs a miss. If a later MIR pass breaks the
@@ -1323,6 +1332,19 @@ file changed this way is listed in the PR.
 - Mutants: shape compare dropped; key compare dropped; hook rule dropped; pairing returns
   another define's row (must still be correct: only the slow-call bound changes).
 
+**As built (2026-12-17; plan D18, D19, D21).** Each throwing fixture lists two
+`--allow-exit` values: the helper's throw is an exit of the initializer function and again
+of the constructor that called it. The `-stop` and `-hook` files pass their callbacks and
+classes as arguments, because a function that reads a global binding leaves compiled code
+before its check. A sixth file, `private-check-typed.js`, has the inlined form with a typed
+receiver (`class T { z = 0; #x = 4; #y = -1 }`, 40 constructions, `=40:1..1` for each of
+its two check sites): it is the fixture for the pairing through copies (6.1). "Pairing
+returns another define's row" (as "the first hidden define of the function") was killed at
+`2eba6dc` by the Rust same-site case alone, and none of the five original fixtures' bounds
+changed under it. Corrected in review round 1 (2026-12-17): the sixth file has two hidden
+defines in one constructor, and at `ba4ca0b` the same mutant also fails it in tiers A and B
+(its second check site reads 40 slow calls of 40).
+
 ### 8.4 The census of the timed programs (PR evidence, run by hand)
 
 The timed programs are not in the repository; their census is run with the exact commands
@@ -1368,12 +1390,24 @@ the stop condition for the other six programs. Projection, not run: PR 3's check
 N `ThrowHas` checks are expected to hit that row inline while its N defines stay slow
 calls.
 
+**Read at PR 3's head (2026-12-17).** The projection holds: P5priv's check site reads 2
+slow calls of 14,100,000 and its define 14,100,000. Every check site of the other six
+programs reads 1 or 2 slow calls, after the pairing fix of 6.1 (before it, two sites read
+all slow, which is how the defect was found).
+
 ### 8.5 No-change gates
 
 PR 2 changes no scanner fact: `tools/diff-facts.py --fail-on-diff` over the 1b manifest
 shows no difference, pref on and off; MIR dumps differ only by the hint field on
 private-define sites, and every difference is listed in the PR. PR 3 changes neither facts
 nor MIR text: both diffs are empty.
+
+**As built (PR 3; corrected in review round 1, 2026-12-17).** "Both diffs are empty" holds
+for the scanner facts. The MIR text is equal only after one expected difference is checked
+and masked: PR 3 moves the builtin cells 8 bytes, and a `method.load` prints its cell's
+address. The gate pairs every such line of the two dumps and requires the address to have
+moved by exactly 8 (29 pairs with the preference off, 31 in default mode) before it compares
+the rest. With an expected shift of 0 the same gate fails 7 programs, which is its control.
 
 ### 8.6 Engine suites and the snapshot flow
 
@@ -2018,3 +2052,14 @@ Claude approved; Codex and Astra "changes required". No production finding.
 |---|---|
 | Codex (medium): 5.5 still required the debug assertion on the previous-map count that round 1 deleted (`ad50af7`) | 5.5, "No add side effect": the requirement is replaced by the fixed-slot argument the code states in a comment (`runtime/NightInlineCaches.cpp:197-202`), with a note of the amendment. The entry for Astra 4 in round 2 of this document's own review (above) is history and stays as written |
 | Codex (low): 5.9's "It never holds the refused shape" is true of a dynamic-slot refusal only (a row holding `(S, K1)` stays when a define `(S, K2)` is refused in the collector's prepare phase) | 5.9: the sentence is scoped to dynamic-slot refusals; the general invariant (a refusal writes nothing; a permitted refill reproduces the held transition) is restated beside it |
+
+### PR 3 as built (2026-12-17)
+
+No review round on this document yet; the amendments are reviewed with PR 3.
+
+| Point | Edit |
+|---|---|
+| The pairing compared value ids, and a typed receiver's check was left without an arm (found by the census of 8.4: two sites all slow) | 6.1, "Amended in PR 3"; 8.3, the sixth fixture |
+| Two `--allow-exit` values per throwing fixture; callbacks passed as arguments | 8.3, "As built" |
+| The projection for P5priv's check | 8.4, "Read at PR 3's head": it holds |
+| 8.7's target | Measured: median Priv/Pub 0.995 over six passes at PR 3's head, against 1.25 (the plan's log has the table's summary) |

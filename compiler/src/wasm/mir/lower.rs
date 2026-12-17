@@ -862,20 +862,4 @@ mod tests {
         assert_ne!(d1, d2);
         assert_eq!(src.calls, 2);
     }
-
-    /// For one define D the index does not depend on which of its two
-    /// askers comes first: its check then D itself, or D then its check.
-    /// Both ask with D's instruction.
-    #[test]
-    fn private_rows_either_asker_first() {
-        for order in [["check", "define"], ["define", "check"]] {
-            let (mut rows, mut src) = (PrivateRows::default(), Source { next: 7, calls: 0 });
-            let got: Vec<u32> = order
-                .iter()
-                .map(|_asker| rows.row(inst(5), || src.take()))
-                .collect();
-            assert_eq!(got, [7, 7], "{order:?}");
-            assert_eq!(src.calls, 1, "{order:?}");
-        }
-    }
 }

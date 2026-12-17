@@ -27,6 +27,7 @@
 
 #include "js/CallAndConstruct.h"  // JS_CallFunctionName
 #include "js/CallArgs.h"
+#include "js/Context.h"  // SetHostEnsureCanAddPrivateElementHook
 #include "js/Value.h"
 #include "runtime/Night.h"
 #include "runtime/NightHooks.h"
@@ -230,6 +231,47 @@ static bool NightTestLane(JSContext* cx, unsigned argc, JS::Value* vp) {
   args.rval().setString(s);
   return true;
 }
+
+// The engine's default HostEnsureCanAddPrivateElement callback
+// (proxy/Proxy.cpp), declared as the engine's vm/Runtime.cpp declares it.
+extern bool DefaultHostEnsureCanAddPrivateElementCallback(JSContext* cx,
+                                                          JS::HandleValue val);
+
+// The hook of nightTestPrivateHook("refuse"): its own error, for any value.
+static bool RefusingPrivateElementHook(JSContext* cx, JS::HandleValue val) {
+  JS_ReportErrorASCII(cx, "nightTestPrivateHook: refused");
+  return false;
+}
+
+// nightTestPrivateHook(mode): install a HostEnsureCanAddPrivateElement hook,
+// which the engine runs before a private element is added to an object.
+// "refuse": a hook that throws an Error of its own and fails; "null": no
+// hook; "default": the engine's default callback again. Nothing here reads
+// what the runtime published about the hook.
+static bool NightTestPrivateHook(JSContext* cx, unsigned argc, JS::Value* vp) {
+  JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+  static const struct {
+    const char* mode;
+    JS::EnsureCanAddPrivateElementOp op;
+  } kModes[] = {{"refuse", RefusingPrivateElementHook},
+                {"null", nullptr},
+                {"default", DefaultHostEnsureCanAddPrivateElementCallback}};
+  if (args.get(0).isString()) {
+    for (const auto& m : kModes) {
+      bool match = false;
+      if (!JS_StringEqualsAscii(cx, args[0].toString(), m.mode, &match)) {
+        return false;
+      }
+      if (match) {
+        JS::SetHostEnsureCanAddPrivateElementHook(cx, m.op);
+        args.rval().setUndefined();
+        return true;
+      }
+    }
+  }
+  JS_ReportErrorASCII(cx, "nightTestPrivateHook: \"refuse\", \"null\" or \"default\"");
+  return false;
+}
 #endif
 
 static bool DefineGlobals(JSContext* cx, JS::HandleObject global) {
@@ -239,7 +281,8 @@ static bool DefineGlobals(JSContext* cx, JS::HandleObject global) {
   if (!enableNightSnapshot &&
       (!JS_DefineFunction(cx, global, "nightClassWord", NightClassWord, 1, 0) ||
        !JS_DefineFunction(cx, global, "nightTestStamp", NightTestStamp, 4, 0) ||
-       !JS_DefineFunction(cx, global, "nightTestLane", NightTestLane, 0, 0))) {
+       !JS_DefineFunction(cx, global, "nightTestLane", NightTestLane, 0, 0) ||
+       !JS_DefineFunction(cx, global, "nightTestPrivateHook", NightTestPrivateHook, 1, 0))) {
     return false;
   }
 #endif
