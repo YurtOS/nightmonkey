@@ -6705,6 +6705,43 @@ b2:
         }
     }
 
+    /// Spec 6.1: "the same receiver and key values" is about the values, not
+    /// their ids. Where the receiver is typed, the builder gives the check
+    /// and the define each a `box` and `weaken` copy of it (the inlined
+    /// field form: W3priv's and Lpriv's first check, which read all slow in
+    /// the census of the timed programs while the pairing compared ids). The
+    /// copies of one value pair; copies of two values do not.
+    #[test]
+    fn a_check_pairs_with_its_define_through_copies_of_one_value() {
+        let copies = "  v6 = box v0
+  v7: val{object} = weaken v6
+  v8 = box v0
+  v10: val{object} = weaken v8
+";
+        let check = "  js.rt.checkprivatefield v7, v2 0, 3 -> ok_clean b1(v5: val{boolean}), ok_dirty b1(v5: val{boolean}), err b9
+";
+        let tail = "b2:\n  return v1\n";
+        let on = |recv: &str| {
+            format!(
+                "{copies}{check}b1(v5: val{{boolean}}):
+  js.rt.initelem {recv}, v2, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+{tail}"
+            )
+        };
+        let same = lower_checks(&check_mir(&on("v10")));
+        let [d] = same.define_sites[..] else {
+            panic!("one define: {same:?}");
+        };
+        assert_eq!(same.row_sites, [d, d], "the other copy of v0: {same:?}");
+        assert_eq!(same.slow_counts, 2, "the check and the define: {same:?}");
+        let other = lower_checks(&check_mir(&on("v1")));
+        let [d] = other.define_sites[..] else {
+            panic!("one define: {other:?}");
+        };
+        assert_eq!(other.row_sites, [d], "another value: {other:?}");
+        assert_eq!(other.slow_counts, 2, "the check and the define: {other:?}");
+    }
+
     /// The guards of a paired `ThrowHas` check's inline arm, as the lowered
     /// body has them: the chain of conditional branches around the one that
     /// compares the engine's hook word with the engine's default, each as
