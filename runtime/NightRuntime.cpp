@@ -119,6 +119,15 @@
 // Defined in vm/Interpreter.cpp (reactor build): resolve a global name exactly
 // as the interpreter's CASE(GetGName), against the global lexical environment.
 
+// The engine's default HostEnsureCanAddPrivateElement callback
+// (proxy/Proxy.cpp), declared as the engine's vm/Runtime.cpp declares it.
+// Taken by name, not read from the hook word at install: an embedder's hook
+// installed before the tier would then be recorded as "the default" and
+// skipped by the presence check's inline arm. If a later engine renames it or
+// makes it static, this fails to link.
+extern bool DefaultHostEnsureCanAddPrivateElementCallback(JSContext* cx,
+                                                          JS::HandleValue val);
+
 // The generic call helpers' record of the compiled frame making the call
 // (see night_runtime_call's `callerSp`): 159 only, where the engine can be
 // asked who called a native (ExternalCompilerHooks::innermostFrame).
@@ -288,7 +297,7 @@ struct NightState {
   // (RefreshStringAlloc).
   uint32_t strLitBase = 0;
   // Inline string-method call guard cells (RtEnv(cx).propicGenPtr + 32/40/48) and
-  // the builtin identity cells (+64): the boxed bits of the originals,
+  // the builtin identity cells (+72): the boxed bits of the originals,
   // armed at startup and re-written after every major GC (function objects
   // move under compaction; the PersistentRooted values track them).
   uint32_t strCharCodeAtCell = 0;
@@ -1848,6 +1857,19 @@ bool night_runtime_install_env(JSContext* cx,
     *LinMem<uint32_t>(env.propicGenPtr + js::night::Night_hostArrayClassOff) =
         static_cast<uint32_t>(
             reinterpret_cast<uintptr_t>(&js::ArrayObject::class_));
+    // +64: the ADDRESS of the engine's HostEnsureCanAddPrivateElement hook
+    // word; +68: the engine's default callback. A presence check's inline
+    // arm (ThrowHas) answers only while the word holds the default, whose
+    // call does nothing for a plain object; any other hook, null included,
+    // is run by night_runtime_check_private_field.
+    *LinMem<uint32_t>(env.propicGenPtr +
+                      js::night::Night_hostPrivHookAddrOff) =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
+            &cx->runtime()->canAddPrivateElement.refNoCheck()));
+    *LinMem<uint32_t>(env.propicGenPtr +
+                      js::night::Night_hostPrivHookDefaultOff) =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
+            &DefaultHostEnsureCanAddPrivateElementCallback));
     // TA-clasp table, right after the builtin cells (NightTaClassBase,
     // shared with mod.rs `ta_class_base` through NightRegionShape.h): the
     // fixed-length typed-array class pointer for element kind 1..=9 at index

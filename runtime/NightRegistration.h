@@ -30,7 +30,7 @@ namespace night {
 
 // Bump on any change to the registration block, the layout descriptor, the
 // NIGHT_ENV_REGIONS wire, or what a layout-table entry may be.
-static constexpr uint32_t NightAotAbiVersion = 15;
+static constexpr uint32_t NightAotAbiVersion = 16;
 
 // Every field-offset / size / flag-bit constant the external reader
 // dereferences. Order is the wire order of `NightLayoutDescriptor::fields`;

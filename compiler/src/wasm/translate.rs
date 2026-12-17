@@ -3074,6 +3074,9 @@ mod tests {
     }
 
     fn module_with_helpers() -> (Module<'static>, Helpers) {
+        // Where the builtin cells start in the host-constant block (the
+        // helpers' base, `prop_ic_gen_base`, is 0).
+        use crate::region_shape::HOST_BUILTIN_CELLS_OFF as CELLS;
         let mut m = Module::empty();
         let mem = m.memories.push(MemoryData {
             initial_pages: 1,
@@ -4056,22 +4059,27 @@ mod tests {
             true,
             "night_runtime_optimize_spread_call",
         );
-        let (ta_get_poly, ta_set_poly) = build_ta_poly_helpers(&mut m, mem, 64 + 8 * BC_COUNT);
-        let ic_get_poly =
-            build_ic_get_helper(&mut m, mem, 64 + 8 * BC_COUNT, 64 + 8 * BC_COUNT + 40 + 16);
+        let (ta_get_poly, ta_set_poly) = build_ta_poly_helpers(&mut m, mem, CELLS + 8 * BC_COUNT);
+        let ic_get_poly = build_ic_get_helper(
+            &mut m,
+            mem,
+            CELLS + 8 * BC_COUNT,
+            CELLS + 8 * BC_COUNT + 40 + 16,
+        );
         let ic_set_cold = crate::wasm::build_ic_set_cold_helper(
             &mut m,
             mem,
-            64 + 8 * BC_COUNT + MEGA_GET_SIZE * MEGA_GET_ENTRY_BYTES,
+            CELLS + 8 * BC_COUNT + MEGA_GET_SIZE * MEGA_GET_ENTRY_BYTES,
         );
-        let call_classify = crate::wasm::build_call_classify_helper(&mut m, mem, 64 + 8 * BC_COUNT);
+        let call_classify =
+            crate::wasm::build_call_classify_helper(&mut m, mem, CELLS + 8 * BC_COUNT);
         let elem_append_check =
-            crate::wasm::build_elem_append_helper(&mut m, mem, 64 + 8 * BC_COUNT, false);
+            crate::wasm::build_elem_append_helper(&mut m, mem, CELLS + 8 * BC_COUNT, false);
         let (elem_mega_get, elem_mega_set_probe) = crate::wasm::build_elem_mega_helpers(
             &mut m,
             mem,
-            64 + 8 * BC_COUNT,
-            64 + 8 * BC_COUNT + MEGA_GET_SIZE * MEGA_GET_ENTRY_BYTES,
+            CELLS + 8 * BC_COUNT,
+            CELLS + 8 * BC_COUNT + MEGA_GET_SIZE * MEGA_GET_ENTRY_BYTES,
         );
         (
             m,
@@ -4231,11 +4239,11 @@ mod tests {
                 str_fuse_addr_slot: 56,
                 dda_fuse_addr_slot: 57,
                 array_class_slot: 60,
-                args_class_base: 64 + 8 * BC_COUNT + 40,
-                strlit_slot: 64 + 8 * BC_COUNT + 40 + 16,
-                builtin_cells_base: 64,
+                args_class_base: CELLS + 8 * BC_COUNT + 40,
+                strlit_slot: CELLS + 8 * BC_COUNT + 40 + 16,
+                builtin_cells_base: CELLS,
                 math_natives_base: 4096,
-                ta_class_base: 64 + 8 * BC_COUNT,
+                ta_class_base: CELLS + 8 * BC_COUNT,
                 math_unary,
                 math_pow,
                 fmod,
