@@ -6508,6 +6508,9 @@ b9:
         /// (`ic_addr`, a patched constant: the only way to a row's words),
         /// sorted.
         row_sites: Vec<u32>,
+        /// The calls of the two helpers (`check`, `define`) in the order the
+        /// lowering emitted them: the order it lowered their instructions.
+        helper_order: Vec<String>,
     }
 
     /// Lower the one function of `src` with a census helper and the exit
@@ -6572,6 +6575,10 @@ b9:
                 .map(|c| c[0])
                 .collect(),
             row_sites,
+            helper_order: (body.values.entries())
+                .filter_map(|(v, _)| call(v))
+                .filter(|c| !c.starts_with("census"))
+                .collect(),
         }
     }
 
@@ -6675,26 +6682,32 @@ b2:
         }
     }
 
-    /// Spec 6.1: a paired `ThrowHas` check reads its define's row. With
-    /// another hidden define `D0` before the pair, the body takes three
-    /// row addresses: `D0`'s once and the paired define's twice (its own
-    /// arm and the check's), whichever of the check and its define is
-    /// lowered first (the second function has the define's block before
-    /// the check's).
+    /// Spec 6.1: a paired `ThrowHas` check reads its define's row,
+    /// whichever of the two is lowered first. Blocks are lowered in reverse
+    /// postorder, and the check's success edges lead to the define's block,
+    /// so the check comes first unless those edges are back edges: the
+    /// second function is a loop that enters the define's block first (the
+    /// engine emits no such loop; MIR text can). In both, with another
+    /// hidden define `D0`, the body takes three row addresses: `D0`'s once
+    /// and the paired define's twice (its own arm and the check's).
     #[test]
     fn a_paired_check_and_its_define_use_the_same_site_index() {
-        let other = "  js.rt.initelem v1, v3, v4 1 -> ok_clean b1, ok_dirty b1, err b9\n";
-        let check = "  js.rt.checkprivatefield v1, v2 0, 3 -> ok_clean b2(v5: val{boolean}), ok_dirty b2(v5: val{boolean}), err b9\n";
-        let define = "b2(v5: val{boolean}):
-  js.rt.initelem v1, v2, v4 1 -> ok_clean b3, ok_dirty b3, err b9
-";
-        let ret = "b3:\n  return v1\n";
+        let other = "js.rt.initelem v1, v3, v4 1 -> ok_clean b1, ok_dirty b1, err b9\n";
+        let check = "js.rt.checkprivatefield v1, v2 0, 3 -> ok_clean b2(v5: val{boolean}), ok_dirty b2(v5: val{boolean}), err b9\n";
+        let define = "js.rt.initelem v1, v2, v4 1 -> ok_clean b3, ok_dirty b3, err b9\n";
         let orders = [
-            format!("{other}b1:\n{check}{define}{ret}"),
-            format!("{other}{define}b1:\n{check}{ret}"),
+            (
+                ["define", "check", "define"],
+                format!("  {other}b1:\n  {check}b2(v5: val{{boolean}}):\n  {define}b3:\n  return v1\n"),
+            ),
+            (
+                ["define", "define", "check"],
+                format!("  {other}b1:\n  v6 = const.bool true\n  v7 = box v6\n  jump b2(v7)\nb2(v5: val{{boolean}}):\n  {define}b3:\n  {check}"),
+            ),
         ];
-        for blocks in orders {
+        for (order, blocks) in orders {
             let got = lower_checks(&check_mir(&blocks));
+            assert_eq!(got.helper_order, order, "{blocks}");
             let [d0, paired] = got.define_sites[..] else {
                 panic!("two defines: {got:?}");
             };
