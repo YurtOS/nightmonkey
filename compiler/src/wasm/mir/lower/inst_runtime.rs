@@ -53,7 +53,7 @@ impl<'a> Lower<'a> {
                         let (at, av, sv) = (self.atom(name), self.i32c(attrs), self.i32c(site));
                         (h.init_prop, vec![a[0], at, a[1], av, sv])
                     }
-                    RtOp::InitElem(attrs, duty) => {
+                    RtOp::InitElem(attrs, duty, hint) => {
                         let key = self.f.insts[inst].args[1];
                         let index = match self.f.values[key].def {
                             mir::func::ValueDef::Result(i, _) => match self.f.insts[i].op {
@@ -71,8 +71,25 @@ impl<'a> Lower<'a> {
                             }
                             _ => {}
                         }
-                        let av = self.i32c(attrs);
-                        (h.init_elem, vec![a[0], a[1], a[2], av])
+                        // Only a hidden define has the arm that checks
+                        // and uses a hint (the builder gives one to no
+                        // other define).
+                        if hint.is_some() && attrs != crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
+                            return Err(format!(
+                                "BUG: js.rt.initelem's hint: attrs {attrs} is not a hidden define"
+                            ));
+                        }
+                        // A hidden define: its site's row inline, then the
+                        // helper with the site.
+                        let site = if attrs == crate::wasm::mir::abi::INIT_ATTR_HIDDEN {
+                            let site = self.private_define_inline(inst, a[0], a[1], a[2], hint)?;
+                            self.slow_census(inst);
+                            site
+                        } else {
+                            u32::MAX
+                        };
+                        let (av, sv) = (self.i32c(attrs), self.i32c(site));
+                        (h.init_elem, vec![a[0], a[1], a[2], av, sv])
                     }
                     RtOp::ToPropertyKey => (h.to_property_key, vec![a[0]]),
                     RtOp::RegExp(idx) => {

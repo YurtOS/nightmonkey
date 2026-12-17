@@ -265,8 +265,11 @@ pub enum RtOp {
     /// Define own element `key` of `obj` to `v`, with the attributes.
     /// Its attrs, and whether the store owes the array stamp's RANGES
     /// claim a clear (`ranges`: a claim applies and the value is not
-    /// proven inside it).
-    InitElem(u32, bool),
+    /// proven inside it). For a private field's define, optionally the
+    /// layout and the entry of its row the define is predicted to add
+    /// (`, entry L<K>, <i>`): a prediction about the receiver, and a fact
+    /// about the module that the lowering checks.
+    InitElem(u32, bool, Option<(LayoutKey, u32)>),
     /// ToPropertyKey (a string, a symbol or an int32) -> val.
     ToPropertyKey,
     /// The regexp literal the script's gcthing `index` names, cloned ->

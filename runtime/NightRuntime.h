@@ -755,7 +755,8 @@ bool night_runtime_init_prop(JSContext* cx, uint32_t top, uint64_t obj,
                              uint32_t cacheIdx);
 NIGHT_RUNTIME_EXPORT(night_runtime_init_elem)
 bool night_runtime_init_elem(JSContext* cx, uint32_t top, uint64_t obj,
-                             uint64_t key, uint64_t val, uint32_t attrs);
+                             uint64_t key, uint64_t val, uint32_t attrs,
+                             uint32_t cacheIdx);
 
 // `InitElemGetter`/`InitElemSetter` (+Hidden forms): define the accessor with a
 // computed key `key` on `obj` with callable `fn`. `kind` bit0 = setter, bit1 =
@@ -958,5 +959,13 @@ bool night_runtime_resume(JSContext* cx, uint32_t top, uint64_t gen,
                           uint64_t val, uint64_t kind);
 
 }  // extern "C"
+
+namespace js {
+namespace night {
+// Not part of the C ABI: empty every per-site cache row and move the site
+// generation. The one owner of both; safe while the heap is busy.
+void NightInvalidateSiteRows(JSContext* cx);
+}  // namespace night
+}  // namespace js
 
 #endif  // night_runtime_NightRuntime_h

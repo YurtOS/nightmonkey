@@ -14,7 +14,10 @@
 
 #include "mozilla/Maybe.h"
 
+#include "js/GCAPI.h"  // JS::IsIncrementalGCInProgress, JS::AutoCheckCannotGC
 #include "runtime/Night.h"  // js::night::NightAddPropCheck
+#include "runtime/NightRegionShape.h"  // Night_inlineIcTrans*
+#include "runtime/NightSiteRows.h"  // the fill rule and the holds predicate
 #include "vm/JSContext.h"
 #include "vm/JSFunction.h"
 #include "vm/JSObject.h"
@@ -145,6 +148,83 @@ bool NightPopulateAddTransition(JSContext* cx, JSObject* obj, jsid id,
   *newShapeOut = uint32_t(reinterpret_cast<uintptr_t>(nobj->shape()));
   *slotOut = prop->slot();
   return true;
+}
+
+// The single owner of what a private-define row holds and when it is written.
+// The row's shapes and key are raw addresses that keep nothing alive: they
+// may be written only across an idle collector (NightSiteRowFillAllowed), and
+// the rows are emptied at the start of marking (NightInvalidateSiteRows), so
+// an address in a row is never reused while the row names it. The compiled
+// arm (private_define_inline, compiler/src/wasm/mir/lower/props.rs) replays
+// the row on another object of the old shape: one fixed slot and the shape
+// word, with no collector test of its own.
+void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
+                                JS::HandleId id, uint32_t oldShape,
+                                uint32_t oldSpan, bool busyBefore,
+                                uint32_t genBefore, const uint32_t* genWord,
+                                uint32_t* row) {
+  // A symbol's address is stable and never a nursery address.
+  static_assert(!gc::IsNurseryAllocable(gc::AllocKind::SYMBOL) &&
+                    !gc::IsCompactingKind(gc::AllocKind::SYMBOL),
+                "a row's key is a symbol's address");
+  // From here to the last store nothing can collect.
+  JS::AutoCheckCannotGC nogc;
+  if (!NightSiteRowFillAllowed(busyBefore, genBefore, *genWord,
+                               JS::IsIncrementalGCInProgress(cx))) {
+    return;
+  }
+  if (!id.isPrivateName() || !obj->is<NativeObject>()) {
+    return;
+  }
+  NativeObject* nobj = &obj->as<NativeObject>();
+  if (nobj->shape()->isDictionary() || nobj->getClass()->getAddProperty() ||
+      js::Watchtower::watchesPropertyAdd(nobj)) {
+    return;
+  }
+  // Exactly one property was appended, and it is this key in a fixed slot:
+  // the replay initializes that slot and nothing else.
+  SharedShape& ns = nobj->shape()->asShared();
+  if (oldSpan == UINT32_MAX || ns.propMapLength() == 0 ||
+      ns.slotSpan() != oldSpan + 1) {
+    return;
+  }
+  PropertyInfoWithKey last = ns.lastProperty();
+  if (last.key() != id || !last.isDataProperty() || !last.hasSlot() ||
+      last.slot() != oldSpan || last.slot() >= nobj->numFixedSlots() ||
+      !last.writable() || !last.configurable() || last.enumerable()) {
+    return;
+  }
+  // The engine's dictionary-conversion heuristic (SharedPropMap::
+  // shouldConvertToDictionaryForAdd) cannot apply to the old shape: a shared
+  // map holds one property per slot of the span, plus at most the slotless
+  // custom data properties of an array or arguments object, and the new slot
+  // is a fixed slot, so the span is below 16 and the map is far short of the
+  // 32 previous maps (256 properties) at which the engine first considers it.
+  // The row (NightRegionShape.h, inlineIcTrans*): new shape, the slot's byte
+  // offset, the absolute slot, the key, zeroes; the old shape LAST, as the
+  // row's validity marker (FillTransRow's order).
+  row[1] = uint32_t(reinterpret_cast<uintptr_t>(nobj->shape()));
+  row[2] = uint32_t(sizeof(NativeObject) + last.slot() * sizeof(JS::Value));
+  row[3] = last.slot();
+  for (uint32_t i = 4; i < Night_inlineIcTransBytes / 4; i++) {
+    row[i] = 0;
+  }
+  row[Night_inlineIcTransKeyOff / 4] =
+      uint32_t(reinterpret_cast<uintptr_t>(id.toSymbol()));
+  row[0] = oldShape;
+}
+
+// Whether `row` already holds the define of `id` on `obj` as it stands before
+// the define (NightPrivateDefineRowHolds). The helper asks before it samples
+// anything: skipping the populate writes nothing, as a populate that refuses
+// does, and any refill the fill rule permits for this shape and key would
+// reproduce the transition the row holds (the same old shape and key give
+// the same add). Reads two words; the addresses are compared, not followed.
+bool NightPrivateDefineRowHeld(const uint32_t* row, JSObject* obj, jsid id) {
+  MOZ_ASSERT(id.isPrivateName());
+  return NightPrivateDefineRowHolds(
+      row[0], row[Night_inlineIcTransKeyOff / 4], NightObjectShape(obj),
+      uint32_t(reinterpret_cast<uintptr_t>(id.toSymbol())));
 }
 
 // The slots of an add-transition replay onto `nobj` (still of the old

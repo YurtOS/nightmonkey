@@ -66,6 +66,19 @@ bool NightTryAddPropTransition(JSContext* cx, uint64_t recvBits,
                                uint32_t slot, const uint32_t* protoPtrs,
                                const uint32_t* protoShapes, uint32_t numProtos,
                                uint64_t valBits);
+// Fill site row `row` for the private define that just succeeded on `obj`,
+// if the fill rule (NightSiteRows.h) and the exact fixed-slot append hold.
+// `genWord` is the live generation word; the samples were taken before the
+// define. Makes no call that can collect.
+void NightPopulatePrivateDefine(JSContext* cx, JS::HandleObject obj,
+                                JS::HandleId id, uint32_t oldShape,
+                                uint32_t oldSpan, bool busyBefore,
+                                uint32_t genBefore, const uint32_t* genWord,
+                                uint32_t* row);
+// Whether site row `row` already holds the private define of `id` about to
+// run on `obj` (its shape now, and the key): nothing is then offered to the
+// populate.
+bool NightPrivateDefineRowHeld(const uint32_t* row, JSObject* obj, jsid id);
 // Define-flavor replay (an own definition: no proto guards).
 bool NightTryInitAddTransition(JSContext* cx, uint64_t objBits,
                                uint32_t oldShapeW, uint32_t newShapeW,

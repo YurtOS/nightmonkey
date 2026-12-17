@@ -11,7 +11,7 @@ use super::*;
 fn slow_record(op: &Opcode, name: &str) -> String {
     use crate::mir::ops::RtOp;
     let record = match op {
-        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, _)) => {
+        Opcode::JsRt(RtOp::InitElem(crate::wasm::mir::abi::INIT_ATTR_HIDDEN, ..)) => {
             "js.rt.initelem:hidden".into()
         }
         Opcode::JsRt(RtOp::CheckPrivateField(0, _)) => "js.rt.checkprivatefield:throwhas".into(),
@@ -762,6 +762,163 @@ impl<'a> Lower<'a> {
         self.cond_br(ok, t, f);
         Ok(())
     }
+
+    /// The site index of the hidden define `define` (a `js.rt.initelem`
+    /// with `INIT_ATTR_HIDDEN`): its own, taken from `next_prop_cache` when
+    /// the instruction is first asked for. The only source of an index for
+    /// a hidden define: the key word of its row holds a symbol where a
+    /// named row holds a prototype, so no other site may share the row.
+    pub(super) fn private_define_row(&mut self, define: mir::Inst) -> u32 {
+        let Self {
+            private_rows,
+            atoms,
+            ..
+        } = self;
+        private_rows.row(define, || atoms.next_prop_cache())
+    }
+
+    /// The inline arm of a hidden define `obj[key] = val` (a private
+    /// field's): replay the site's private-define row, which the helper
+    /// fills, where the receiver is an object with the row's old shape,
+    /// the key is the row's symbol and the class word is one of two cases.
+    /// Then store the value in the row's fixed slot and swap in the new
+    /// shape, taking `ok_clean`. Nothing is stored before the last
+    /// compare, so a miss leaves the object as the helper expects it.
+    /// Returns the site's index, with `cur` on the miss.
+    ///
+    /// The class-word rule restates, for this one transition, what the
+    /// helper path's two owners do; a change to either must be made here
+    /// too (the word fixtures, `private-define-word-*.js`, compare the
+    /// two): `NightAddPropCheck`'s rule for a private name at an opaque
+    /// entry (D6: SLOTS kept, the entry's bit set) and `AutoVouchedStore`'s
+    /// mask (RANGES cleared, nothing else), both in
+    /// runtime/NightRuntime.cpp.
+    /// 1. The word holds none of SLOTS, CLOSED and RANGES: it stays as it
+    ///    is (the add check does nothing without SLOTS, and the vouched
+    ///    store has no RANGES to clear).
+    /// 2. With a hint `(K, i)`: the word is under construction for `K`,
+    ///    with SLOTS, and the row's slot is entry `i`'s: RANGES cleared
+    ///    and bit `i` set, the word `init_field` writes. The hint's fact
+    ///    about the module (K has an early key and holds entry `i` opaque,
+    ///    within the word's field bits) is checked here: no compare at run
+    ///    time can tell an opaque entry from a named one, for which the
+    ///    add check would clear SLOTS.
+    pub(super) fn private_define_inline(
+        &mut self,
+        inst: mir::Inst,
+        objv: Value,
+        keyv: Value,
+        val: Value,
+        hint: Option<(crate::ids::LayoutKey, u32)>,
+    ) -> R<u32> {
+        let case2 = match hint {
+            None => None,
+            Some((k, i)) => {
+                let bug = |why: String| format!("BUG: js.rt.initelem's hint: {why}");
+                let l = (self.mm.layouts.get(&k))
+                    .ok_or_else(|| bug(format!("L{k} names no layout")))?;
+                let key =
+                    early_key(k.get()).ok_or_else(|| bug(format!("L{k} has no early key")))?;
+                if i >= mir::types::FieldSet::WORD_BITS {
+                    return Err(bug(format!(
+                        "entry {i} is past the class word's field bits"
+                    )));
+                }
+                if !l.is_opaque(i as usize) {
+                    return Err(bug(format!(
+                        "entry {i} of L{k} is not a private name's slot"
+                    )));
+                }
+                Some((key, i))
+            }
+        };
+        let num = matches!(
+            self.ty(self.f.insts[inst].args[2]),
+            MType::Val(s) if s.tags.subset_of(TagSet::NUMBER)
+        );
+        let cache = self.private_define_row(inst);
+        let miss = self.body.add_block();
+        let ot = self.tag_of(objv);
+        let is_obj = self.tag_is(ot, TAG_OBJECT as u32);
+        self.check(is_obj, miss);
+        let kt = self.tag_of(keyv);
+        let is_sym = self.tag_is(kt, TAG_SYMBOL as u32);
+        self.check(is_sym, miss);
+        let obj = self.un(Operator::I32WrapI64, objv, Type::I32);
+        let key = self.un(Operator::I32WrapI64, keyv, Type::I32);
+        let way = self.ic_addr(cache * INLINE_IC_STRIDE);
+        let row = self.add_off(way, IC_TRANS_ROW_OFF);
+        let shape = self.load_i32(obj, SHAPE_OFFSET);
+        let old = self.load_i32(row, IC_TRANS_OLDSHAPE);
+        let m_old = self.bin(Operator::I32Eq, old, shape, Type::I32);
+        self.check(m_old, miss);
+        let row_key = self.load_i32(row, IC_TRANS_KEY);
+        let m_key = self.bin(Operator::I32Eq, row_key, key, Type::I32);
+        self.check(m_key, miss);
+        let w = self.load_i32(obj, OBJ_CLASS_IDX_OFFSET);
+        let mask = self.i32c(CLASS_WORD_SLOTS | CLASS_WORD_CLOSED | CLASS_WORD_RANGES);
+        let held = self.bin(Operator::I32And, w, mask, Type::I32);
+        let zero = self.i32c(0);
+        let none = self.bin(Operator::I32Eq, held, zero, Type::I32);
+        let Some((k, i)) = case2 else {
+            self.check(none, miss);
+            self.private_define_store(inst, obj, row, val, num, None)?;
+            self.cur = miss;
+            return Ok(cache);
+        };
+        // Every compare of both cases comes before either case's stores.
+        let (first, second) = (self.body.add_block(), self.body.add_block());
+        self.cond_br(none, Self::to(first), Self::to(second));
+        self.cur = second;
+        let live = CLASS_WORD_SENTINEL | CLASS_WORD_SLOTS;
+        let m = self.i32c(live | (EARLY_KEY_MAX << EARLY_KEY_SHIFT));
+        let wm = self.bin(Operator::I32And, w, m, Type::I32);
+        let want = self.i32c(live | (k << EARLY_KEY_SHIFT));
+        let keyed = self.bin(Operator::I32Eq, wm, want, Type::I32);
+        self.check(keyed, miss);
+        let slot_off = self.load_i32(row, IC_TRANS_SLOTOFF);
+        let entry = self.i32c(FIXED_SLOTS_BASE + 8 * i);
+        let at_slot = self.bin(Operator::I32Eq, slot_off, entry, Type::I32);
+        self.check(at_slot, miss);
+        self.private_define_store(inst, obj, row, val, num, Some((w, i)))?;
+        self.cur = first;
+        self.private_define_store(inst, obj, row, val, num, None)?;
+        self.cur = miss;
+        Ok(cache)
+    }
+
+    /// The stores of `private_define_inline`'s hit, and its `ok_clean`
+    /// edge: the value, the shape, the post barrier, and for the second
+    /// word case (`word`: the word read, the entry) the new word.
+    fn private_define_store(
+        &mut self,
+        inst: mir::Inst,
+        obj: Value,
+        row: Value,
+        val: Value,
+        num: bool,
+        word: Option<(Value, u32)>,
+    ) -> R<()> {
+        let slot_off = self.load_i32(row, IC_TRANS_SLOTOFF);
+        let addr = self.bin(Operator::I32Add, obj, slot_off, Type::I32);
+        self.store_i64(addr, 0, val);
+        let new_s = self.load_i32(row, IC_TRANS_NEWSHAPE);
+        self.store_i32(obj, SHAPE_OFFSET, new_s);
+        if !num {
+            let abs = self.load_i32(row, IC_TRANS_ABSSLOT);
+            self.post_barrier(self.h.post_write_barrier, obj, abs, val);
+        }
+        if let Some((w, i)) = word {
+            let keep = self.i32c(!CLASS_WORD_RANGES);
+            let w = self.bin(Operator::I32And, w, keep, Type::I32);
+            let bit = self.i32c(1 << i);
+            let w = self.bin(Operator::I32Or, w, bit, Type::I32);
+            self.store_i32(obj, OBJ_CLASS_IDX_OFFSET, w);
+        }
+        let t = self.edge(inst, 0, &[])?;
+        self.terminate(Terminator::Br { target: t });
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -778,9 +935,9 @@ mod tests {
         let got = [
             // One record for every hidden define, with or without the
             // RANGES duty.
-            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false)),
-            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true)),
-            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, false, None)),
+            rt(RtOp::InitElem(INIT_ATTR_HIDDEN, true, None)),
+            rt(RtOp::InitElem(INIT_ATTR_ENUMERATE, true, None)),
             // Condition 0 is ThrowHas; the second operand is the message kind.
             rt(RtOp::CheckPrivateField(0, 3)),
             rt(RtOp::CheckPrivateField(1, 5)),

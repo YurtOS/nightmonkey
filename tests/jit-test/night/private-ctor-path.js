@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1 --site js.rt.initelem:hidden=600:1..1 --site js.rt.initelem:hidden=600:1..1 --site js.rt.initelem:hidden=600:1..1 --site js.rt.initelem:hidden=600:1..1
+// |night-test| census=--allow-exit 72:462 --allow-exit 99:46 --allow-exit 131:3
 //
 // End to end on the constructor path: a class with private fields is
 // stamped like its public twin. Its finished object has a nonzero id, the
@@ -7,6 +9,10 @@
 // whenever the twin has TYPES (under --pipeline baseline the private class
 // can have TYPES where the twin has not: an implication, not an equality).
 // A class whose fields are all private has no row: word 0.
+//
+// The census directives: the five hidden define sites (Only's, PrivLast's,
+// PrivMid's and Priv's two) each made one slow call, the cold one, so every
+// object asserted below, the last of its loop, was built by the inline arm.
 const SENTINEL = 0x80000000, SLOTS = 0x20000, CLOSED = 0x80000, TYPES = 0x10000;
 const id = w => w & 0xffff;
 const constructing = w => (w & SENTINEL) !== 0;

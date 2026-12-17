@@ -1,5 +1,7 @@
 // |night-test| setpref=experimental.inline_simple_field_initializers=true
 // |night-test| lane-marker=required
+// |night-test| census=--site js.rt.initelem:hidden=300:1..1
+// |night-test| census=--allow-exit 79:8 --allow-exit 57:38 --allow-exit 87:14 --allow-exit 104:49 --allow-exit 113:0
 //
 // Issue #83 (restamp-slot-names.js, shape 3) with a private-bearing row as
 // the extension that keeps SLOTS. Rows [a], [a,c,d] (T through its init
@@ -9,6 +11,10 @@
 // returns without d. The prefix-advance restamp to [a,c,d] must see that
 // slot 2 holds b, not d (NightSlotsHoldRow): no SLOTS on [a,c,d], and the
 // compiled read of d is the interpreter's `undefined`.
+//
+// The census directives: X's define site ran 300 times with one slow call,
+// the cold one, so `x`, whose word is asserted below, was built by the
+// inline arm.
 
 const SLOTS = 0x20000, CONSTRUCTING = 0x80000000;
 const id = w => w & 0xffff;

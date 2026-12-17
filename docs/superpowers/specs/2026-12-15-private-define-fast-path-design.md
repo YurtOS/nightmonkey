@@ -11,7 +11,10 @@ revision 4 at `6748e27`** (Gate 1 again, after review). Two decisions made after
 approval, on 2026-12-15 and 2026-12-16, are recorded in section 12 (items 12 and 13) and
 in the sections they touch (3, 5.6, 6.2, 8.2, 9, 11); "After the approval" at the end of
 the review log lists the edits. Item 14 of section 12 is not a decision of the user's but
-a default of the coordinating session, reported to the user (section 9, PR 3 task 2). The work is now **three
+a default of the coordinating session, reported to the user (section 9, PR 3 task 2). Two
+more decisions of the user, made on 2026-12-16 after PR 2's first measurement, are items 15
+and 16 of section 12; each edit for them (5.2, 5.5, 5.9, 8.4) is marked "Amended after
+approval (2026-12-16, user decision)". The work is now **three
 PRs**: a small census-tooling PR, then PR 2, then PR 3. Base: `yurt` at `3a3e6b6` (steps H,
 K, T, 1a, 1b and the #83 fix); every `file:line` is to that tree, paths relative to the
 repository root.
@@ -313,6 +316,38 @@ because it runs after the op's fence (`:256-258`). The field is set only when th
 `private_inits` id is entry `i` of K as ids, the module layout holds entry `i` opaque, the
 receiver is predicted with exactly the first `i` fields, and `early_key(K)` exists.
 
+**Amended after approval (2026-12-16, user decision; section 12 item 16): the typed form
+(`Ty::Ctor`) of the function above produces no hint with today's builder, and stays.** Paths
+are under `compiler/src/wasm/mir/`, lines at PR 2's head. The arm is
+`build/ctors.rs:260`; the hint is taken from the function on the receiver as it stands
+before the op (`build/op_objects.rs:108-112`). Read:
+
+- A class constructor is never inlined, at a `new` or at a call
+  (`build/calls/inline.rs:484-485`), so a constructor's own field sequence is always built
+  in a standalone body (`inline_depth == 0`).
+- In a standalone body the check that precedes every define keeps typed facts across its
+  call only if the frame holds a published typed object (`Ty::Obj`); otherwise it keeps
+  nothing (`js_keep`, `build/calls/emit.rs:162-169`) and the op is a fence. A constructor's
+  `this` is never such an object: it is typed at entry only as what an inlining `new` or
+  call passed (`build/entry.rs:349-374`; the formals and locals that follow, `:375-411`,
+  start as plain values), and in a constructor it is left unguarded
+  (`build/guards.rs:198-206`).
+- A fence demotes a `Ty::Ctor` receiver to a boxed value with a recorded hint, the
+  `Ty::Val` form (`demote`, `build/exits.rs:9-25`).
+
+So the define of a private field that is an entry of a row always sees its receiver in the
+`Ty::Val` form. The `Ty::Ctor` form does reach the function, through an initializer
+function inlined into its constructor (`inline_depth > 0`, so the check keeps), but there
+the site's private is no entry of the receiver's row and the function returns `None` with
+or without the arm. Observed, not proved: seven fixture attempts
+(`/home/user/nm-logs/slice2/pr2/task6/ctor-form/NOTES.txt`, c1 to c7), none of which
+reaches a hinted define in that form. The mutant "the prediction ignores the `Ty::Ctor`
+form" therefore survives every test. **The user decided to keep the arm and record why**:
+it is the same two-form contract as `ctor_set`, it costs one match arm, and a builder that
+later inlines class constructors, or keeps across the check in a standalone body, would
+reach it with a row entry; dropping it then would lose the hint silently (a slow call, not
+a wrong word). It is listed in the PR as a mutant survivor, covered by review.
+
 ### 5.3 The arm
 
 Emitted for every `InitElem` whose attrs are `INIT_ATTR_HIDDEN` (`abi.rs:440`), before the
@@ -421,6 +456,25 @@ a general gap, filed as **#103**; this spec does not add a check for two helpers
    beside the others in `runtime/NightInlineCaches.cpp`) with the rooted receiver, the
    rooted key, `g0`, `busy0` and the two values of step 1.
 
+**Amended after approval (2026-12-16, user decision; section 12 item 15): a step 0, the
+pre-check.** Before step 1 the helper asks whether the site's row already holds this
+define: `row.old == shape(receiver)` and `row.key ==` the key's cell address, the arm's two
+compares (5.3 steps 2 and 3). If it does, the helper **takes no sample and does not call
+the populate**; step 2 runs as before. The predicate is a pure function,
+`NightPrivateDefineRowHolds` (`runtime/NightSiteRows.h`, beside the fill rule, with a
+truth-table unit case); `NightPrivateDefineRowHeld`, beside the populate in
+`runtime/NightInlineCaches.cpp`, reads the two row words for it, so what identifies a
+row's content stays with the row's owner. Soundness, as corrected in code review round 1
+(2026-12-16): **a refusal writes nothing, and any permitted refill for this shape and key
+would reproduce the held transition.** The skip is a refusal: it changes no row. The
+populate it skips is not always a fill (if a collection starts during the define, the hook
+empties the row and the populate would have refused), and a fill it would have made stores
+the words the row has, because the same old shape and key give the same add (5.8) and the
+populate writes nothing that does not follow from them (the new shape; the slot, which is
+the old shape's span; zeroes). The fill rule, what a row may hold, the arm and the word
+rule are unchanged. The reason is the failure mode "a
+row that fills and never hits" of 5.9.
+
 The populate writes the row only if **all** of the following hold; anything else leaves the
 row as it was.
 
@@ -435,10 +489,15 @@ row as it was.
 - *No add side effect.* No `addProperty` class hook; not watched for property adds
   (`ff:vm/Watchtower.h:66-70`). No condition is needed for the engine's
   dictionary-conversion heuristic: the two conditions above exclude it (5.8). The populate
-  asserts that in debug builds, in the engine's own null-safe form:
-  `!map || map->numPreviousMaps() < NumPrevMapsConsiderDictionary`, where `map` is the old
-  shape's property map, which is null for an object with no property yet
-  (`ff:vm/Shape.cpp:199-202`).
+  neither tests nor asserts it; a comment at the append test states the fixed-slot
+  argument (`runtime/NightInlineCaches.cpp:197-202`): a shared map holds one property per
+  slot of the span, plus at most the slotless custom data properties of an array or
+  arguments object, and the new slot is a fixed slot, so the span is below 16 and the map
+  is far short of the 32 previous maps (256 properties) at which the engine first
+  considers a conversion. (Amended in PR 2's code review, round 2: this item asked for a
+  debug assertion on the old map's previous-map count. Round 1 deleted the one that was
+  written: it named a member of the wrong class, and no build of this repository defines
+  `DEBUG`, so it was never compiled.)
 
 The shapes and the key are read from the rooted receiver and id after the define; the old
 shape's address is the one read in step 1, which the collector rule proves is still that
@@ -746,8 +805,42 @@ calls, or Priv/Pub is above 1.50, the work stops and returns to the user with th
   shapes) whose instances alternate on a hot site misses every time: each construction pays
   today's cost plus one populate (guessed under 10 ns; not measured). The same holds for a
   megamorphic site, for example a mixin's field initializer. Neither is worse than head by
-  more than the populate and the failed compares. Option B's table behind the arm would cap
+  more than the populate and the failed compares. **Amended after approval (2026-12-16):
+  the guess "under 10 ns; not measured" was wrong.** Measured at `da1062e` against the base,
+  6 passes, noisy: a define that misses the arm and whose populate is refused or stores
+  what the row already holds costs about 35 to 45 ns more than the base's define (P5priv,
+  about 38 to 44 ns slower than the base with every one of its defines such a call; the
+  probe with a dynamic slot the same;
+  `/home/user/nm-logs/slice2/pr2/p5priv-investigation/timing-t1.log`,
+  `/home/user/nm-logs/slice2/pr2/task7/analysisS-pr2-da1062e.log`). A thrashing site pays
+  that on every construction; the pre-check of 5.5 does not help it, since its row holds
+  the other key each time. Option B's table behind the arm would cap
   the miss at about 60 ns over a hit; it is left out until a program needs it.
+- **A row that fills and never hits. Added after approval (2026-12-16, user decision;
+  section 12 item 15).** Not foreseen by revision 4, and measured in P5priv: a class with
+  only private fields of its own whose constructor sets its public state through a method
+  (`this.init()`). The class has a slot count and no layout row, so its objects are
+  allocated with the keyless construct-time word `c0030000` (SENTINEL, RANGES, SLOTS and
+  TYPES, no key; `compiler/src/wasm/mir/stamp.rs:93-98`, where the TYPES bit is named
+  `CLASS_WORD_SHALLOW`) and its define gets no hint. Case 1
+  declines that word (SLOTS and RANGES are set) and case 2 is not emitted, so **every**
+  define calls the helper, although the site's row holds its shape and key from the first
+  call on. Before the amendment each call also sampled the collector and ran the populate,
+  which stored the same row again: the 35 to 45 ns above. With the pre-check of 5.5 such a
+  call pays the arm's failed compares and two word compares in the helper, and nothing
+  else; the figure at the head is in the PR's measurement. The define stays a slow call in
+  PR 2 (8.4). No new word case was added for it (the user's decision: skip the refill,
+  nothing else). A populate that is *refused* (a dynamic slot, for example) writes
+  nothing: the row stays as it was, empty or as a fixed-slot receiver of another shape
+  left it. After a dynamic-slot refusal it never holds the refused shape (no populate
+  accepts a transition from it: its next slot is dynamic whatever the key), so the
+  pre-check does not apply and that define still pays the samples and the populate's tests each time. That is a fact about
+  that refusal, not about every one: a refusal for the collector's state (5.7) can leave
+  a row that holds the refused define's old shape with another key (the row held
+  `(S, K1)` and the define `(S, K2)` was refused in the collector's prepare phase, before
+  marking empties the row). The general invariant is the one of 5.5: a refusal writes
+  nothing, and a permitted refill for a shape and key the row holds reproduces the held
+  transition.
 - **A program that is always collecting.** While a collection is in progress every private
   define takes the helper (5.7): head's speed plus the failed compares. To be measured.
 - **A site that never hits.** A computed-key method (`[k]() {}`) is also an
@@ -1262,6 +1355,19 @@ known yet. A site that can never fill fails its own line; none is expected in th
 programs. The PR reports the actual counts; a
 count near B is reported to the user even though it passes.
 
+**Amended after approval (2026-12-16, user decision; section 12 item 15).** "None is
+expected in these programs" was false: **P5priv**'s one define site fails its line at
+PR 2's head with N executions and N slow calls. Its row fills at the first call, but the
+arm declines every receiver by its class word (5.9, "A row that fills and never hits"),
+so the line can never pass. The user saw the counts and decided that PR 2 keeps this
+behaviour. P5priv's line in PR 2 is therefore restated as **expected all slow**:
+`--site js.rt.initelem:hidden=14100000:14100000..14100000`, with 0 exits taken and no stamp
+block, as in the table; it is reported in the PR and is not a stop. The 1% bound B stays
+the stop condition for the other six programs. Projection, not run: PR 3's check arm
+(6.1) compares only the row's old shape and key, which this site's row holds, so P5priv's
+N `ThrowHas` checks are expected to hit that row inline while its N defines stay slow
+calls.
+
 ### 8.5 No-change gates
 
 PR 2 changes no scanner fact: `tools/diff-facts.py --fail-on-diff` over the 1b manifest
@@ -1607,6 +1713,19 @@ is not the user's decision and says so.
     always-compiled runtime accessor and a `"state"` mode of the test-only shell function
     (the plan's D10 has its size).
 
+**After PR 2's first measurement (2026-12-16).** PR 2 at `da1062e` measured Priv/Pub at
+1.418 and found P5priv all slow and about 38 to 44 ns slower than the base
+(`/home/user/nm-logs/slice2/pr2/p5priv-investigation/`). The user was asked and chose, in
+each case, the recommended option.
+
+15. **"Skip the refill."** The helper, before it samples, tests whether the site's row
+    already holds (the receiver's shape, the key) and then neither samples nor calls the
+    populate (5.5, step 0). Nothing else changes: no new word case, no layout change, the
+    fill rule G1 and what a row may hold are as approved. P5priv's define stays a slow
+    call in PR 2 and its census line is expected all slow (8.4, 5.9).
+16. **"Keep, record why."** The `Ty::Ctor` arm of `ctor_private_entry` stays, as a recorded
+    mutant survivor (5.2).
+
 **Proposed here and not yet put to the user.** None needs a decision before planning. One
 alternative is reported for the user to see: keeping the hint and also letting the populate
 certify the word change into the row (section 7), which would make the C++ owners the only
@@ -1869,3 +1988,33 @@ had raised against this document, and the user decided both (section 12).
 | The test-only switch (plan D3): the flag does not reach the runtime, and the JavaScript route does not exist | 8.2 row "A collection inside the fill" replaced by the record of the probes and the survivor; sections 3 (T2), 11 and 12 item 9 follow |
 
 Nothing else in the design changed. Sizes and task counts are unchanged: 2, 7, 4.
+
+### After PR 2's first measurement: decisions 15 and 16 (2026-12-16)
+
+No review round on this document; the edits are reviewed with PR 2. Each is marked
+"Amended after approval (2026-12-16, user decision)" where it stands.
+
+| Point | Edit |
+|---|---|
+| P5priv is all slow and slower than the base: its row fills and never hits, and every call repeated the populate | 5.5: step 0, the pre-check, with its soundness; 5.9: the measured cost (about 35 to 45 ns) replaces "under 10 ns; not measured", and the failure mode "a row that fills and never hits" is added; 8.4: "none is expected" withdrawn, P5priv's line restated as expected all slow, PR 3's check arm projected to hit that row; section 12 item 15 |
+| The mutant "the prediction ignores the `Ty::Ctor` form" survives every test | 5.2: why no hint can come from that form today, with the lines read, and the user's decision to keep the arm; section 12 item 16 |
+
+PR 2 grows by one task (the plan's Task 8: about 20 production lines, one unit case, one
+fixture extended by 12 lines added and 8 removed); PR T and PR 3 are unchanged, except
+that PR 3's unit-case count starts one higher.
+
+### PR 2 code review, round 1, at `f3090ae` (2026-12-16)
+
+| Point | Edit |
+|---|---|
+| Astra 5: the pre-check's soundness and "a refused populate leaves the row empty" overstate the refusal case | 5.5 and 5.9: a refusal writes nothing (a row warmed by another receiver stays), and any permitted refill for this shape and key would reproduce the held transition; the skipped populate may itself have been a refusal (a collection started during the define) |
+| Codex 5: "one fixture line" | the size line above: 12 lines added, 8 removed |
+
+### PR 2 code review, round 2, at `6ea7b55` (2026-12-16)
+
+Claude approved; Codex and Astra "changes required". No production finding.
+
+| Point | Edit |
+|---|---|
+| Codex (medium): 5.5 still required the debug assertion on the previous-map count that round 1 deleted (`ad50af7`) | 5.5, "No add side effect": the requirement is replaced by the fixed-slot argument the code states in a comment (`runtime/NightInlineCaches.cpp:197-202`), with a note of the amendment. The entry for Astra 4 in round 2 of this document's own review (above) is history and stays as written |
+| Codex (low): 5.9's "It never holds the refused shape" is true of a dynamic-slot refusal only (a row holding `(S, K1)` stays when a define `(S, K2)` is refused in the collector's prepare phase) | 5.9: the sentence is scoped to dynamic-slot refusals; the general invariant (a refusal writes nothing; a permitted refill reproduces the held transition) is restated beside it |

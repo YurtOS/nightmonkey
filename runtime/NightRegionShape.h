@@ -50,6 +50,10 @@ namespace night {
   _(inlineIcWays, 4)                                                           \
   _(inlineIcWayBytes, 20)                                                      \
   _(inlineIcTransBytes, 48)                                                    \
+  /* The key word of a transition row: in a private-define row (a hidden  */   \
+  /* define's site) a private-name symbol's cell address; in a named      */   \
+  /* row the first prototype pointer.                                     */   \
+  _(inlineIcTransKeyOff, 16)                                                   \
   _(inlineIcStride, 128)                                                       \
   /* Global megamorphic GET table (gEnv.megaGetPtr): direct-mapped         */  \
   /* [shape, atomId, holderPtr, holderShape, slotEnc, pad].                */  \
@@ -211,6 +215,9 @@ static_assert(Night_inlineIcStride ==
                   Night_inlineIcWays * Night_inlineIcWayBytes +
                       Night_inlineIcTransBytes,
               "IC stride must be ways x way bytes plus the transition row");
+static_assert(Night_inlineIcTransKeyOff % 4 == 0 &&
+                  Night_inlineIcTransKeyOff + 4 <= Night_inlineIcTransBytes,
+              "a transition row's key word is aligned and inside the row");
 static_assert(Night_taClassDdaFuseOff + 4 <= Night_taClassBlockBytes,
               "the emulates-undefined fuse address must fit the TA pad");
 static_assert(Night_argsDynCodeFuseOff + 4 <= Night_argsClassBlockBytes,

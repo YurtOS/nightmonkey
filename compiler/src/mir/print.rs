@@ -417,8 +417,8 @@ pub fn mnemonic(op: &Opcode) -> String {
             RtOp::NewObject(_) => "js.rt.newobject",
             RtOp::NewArray(_) => "js.rt.newarray",
             RtOp::InitProp(..) => "js.rt.initprop",
-            RtOp::InitElem(_, false) => "js.rt.initelem",
-            RtOp::InitElem(_, true) => "js.rt.initelem.ranges",
+            RtOp::InitElem(_, false, _) => "js.rt.initelem",
+            RtOp::InitElem(_, true, _) => "js.rt.initelem.ranges",
             RtOp::ToPropertyKey => "js.rt.topropertykey",
             RtOp::RegExp(_) => "js.rt.regexp",
             RtOp::InitPropGetSet(..) => "js.rt.initgetset",
@@ -639,7 +639,6 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
         | JsRt(RtOp::NewPrivateName(a)) => atom(Some(m), *a),
         JsRt(RtOp::NewArray(n))
         | JsRt(RtOp::NewObject(n))
-        | JsRt(RtOp::InitElem(n, _))
         | JsRt(RtOp::Symbol(n))
         | JsRt(RtOp::BuiltinObject(n))
         | JsRt(RtOp::Check(n))
@@ -657,6 +656,8 @@ fn immediates(m: &Module, op: &Opcode) -> Option<String> {
         | JsRt(RtOp::SpreadEval(n))
         | JsRt(RtOp::EnterWith(n))
         | JsRt(RtOp::FreshenEnv(n)) => n.to_string(),
+        JsRt(RtOp::InitElem(attrs, _, None)) => attrs.to_string(),
+        JsRt(RtOp::InitElem(attrs, _, Some((key, i)))) => format!("{attrs}, entry L{key}, {i}"),
         JsRt(RtOp::InitProp(a, attrs)) => format!("{}, {attrs}", atom(Some(m), *a)),
         Construct(n, w) | CreateThis(n, w) | NewThis(n, w) => format!("{n}, {w}"),
         NewThisInit {
