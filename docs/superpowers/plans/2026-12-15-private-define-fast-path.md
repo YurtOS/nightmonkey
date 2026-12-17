@@ -2184,8 +2184,9 @@ reported to the user by the coordinating session and are not user decisions.
   **Task 4 therefore has two code commits**, and spec 6.1 and 8.3 are amended. None of the
   plan's fixtures could see it: all five use the initializer-function form, whose receiver
   is an untyped `this`.
-- **D22. PR 3's size.** 121 lines of code among 192 added production lines (65 are
-  comments), against the estimate's 70 to 95: 1.3x by code lines, inside org.md's 2x. The
+- **D22. PR 3's size.** Before review, 121 lines of code among 192 added production lines
+  (65 comments); after review round 1, 123 among 197 (68 comments). Against the estimate's
+  70 to 95 that is 1.3x by code lines, inside org.md's 2x. The
   excess is the shared helpers' signatures and documentation (D20), the copy-following
   closure (D21, 10 lines) and four `const` assertions in two languages.
   **The tests grew far more, and that was not reported when it happened.** The plan
@@ -2561,12 +2562,13 @@ base, the ten read between -2.4 (Kpub1) and +1.3 (W3pub) by paired median. None 
 a private name, so none runs a check, and `--dump-mir` of all twelve is byte-equal between
 PR 2's build and this one (26 or 27 functions each, no `method.load`;
 `review-r1/h4-public-mir/`; the no-change gate's manifest does not contain the timed
-programs). **The shift comes with the layout commit, not with the arm.** `c5b7468` alone
+programs). **The shift is already there at the layout commit.** `c5b7468` alone
 (the two words, the cells 8 bytes further, no check arm), built from its sources in this
 build directory and timed with the two heads (6 passes, 216 cells, `review-r1/h6/`), is
 slower than PR 2's head in 6 of 6 for PubSum +4.9 [+3.3..+6.4], Kpub1 +3.9, Kpub2 +2.7,
 Kpub4 +3.6 and P5pub +2.7, while this head against `c5b7468` is positive in 6 of 6 for no
-program (medians -1.5 to +2.7). That places the cost in the layout change; it does not
+program (medians -1.5 to +2.7; Kpub2 +1.0 and positive in 5 of 6). Six passes do not show
+that the later commits add nothing: what they add, if anything, is unresolved. It does not
 separate the moved addresses from the binary's own layout, which changes with any rebuild
 of the runtime. Cause not isolated further.
 
@@ -2600,3 +2602,15 @@ the timed programs and the timing matrix. The three commits change tests, commen
 `e3fef254…`): rebuilt from `9f2ed37`'s sources it reproduces the old hash, and against that binary its
 `.text`, `.rodata`, `.data` and `.data.rel.ro` are byte-equal; 39 internal symbol names
 differ, in their `.llvm.<n>` suffix only (`review-r1/h5/host-binary-sections.txt`).
+
+### PR 3 code review, round 2, at `f1594e6`: Claude and Codex approved; Astra "changes required"
+
+No production or test finding that blocks. Wording only, in this plan and the PR description.
+
+| Finding | Resolution |
+|---|---|
+| Astra (minor): "the shift comes with the layout commit, not with the arm" is stronger than six passes show (head against `c5b7468`: Kpub2 +1.0, positive in 5 of 6) | **Fixed**: the plan and the description report the two measured comparisons and leave any later contribution unresolved |
+| Astra, Codex (minor): the description said all mutants ran in tiers A and B, although four ran against the Rust tests only | **Fixed** in the description |
+| Codex (minor): D22's production counts were the pre-review ones | **Fixed**: both counts given |
+| Codex (minor): the description's "everything in the table at `9f2ed37`" included the public-program MIR comparison made during review | **Fixed** in the description |
+| Claude (nits): the check-arm reader's hit filter drops any spelling that starts with `p`, and spells a block parameter without its block | **Deferred**: precision of a test reader only, not reachable with the current fixture; left for a later change so that the pushed head is the reviewed one |
