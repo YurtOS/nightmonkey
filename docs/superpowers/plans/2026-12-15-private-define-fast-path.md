@@ -1598,7 +1598,8 @@ bound (`-key`, `-shape`, `-stop`, `-hook`) and one control (`-in`).
 | Task 3 | `N2 + 5 passed, 0 failed` | `c2 + 4 files, c2 + 4 passed` | `N2 + 5 passed, 0 failed` |
 
 **As run (2026-12-17).** `N2` = 184 and `c2` = 24. Task 1 and Task 2: A and B
-`185 passed, 4 failed`, `census-checked 28 files, 24 passed`; C, D, E `189 passed, 0 failed`.
+`185 passed, 4 failed`, `census-checked 28 files, 24 passed`; C, D, E
+`189 passed, 0 failed`.
 Task 3: `189 passed, 0 failed` in all five, `census-checked 28 files, 28 passed` in A and
 B. After Task 4's pairing fix (D21) there is a sixth file with a fifth bound
 (`private-check-typed.js`): red `189 passed, 1 failed`, `29 files, 28 passed` in A and B;
@@ -1981,8 +1982,9 @@ checker and runner logic, 160 tests), against the spec's "about 10 + 170": 1.6x,
 2x (D7). PR 2 about 307 to 354 production lines over eight tasks: 287 to 334 for Tasks 1
 to 7 (spec 240 to 320; rev 1 had 282 to 327) and about 20 for Task 8, added after approval
 (D15). PR 3 about 70 to 95 (spec 70 to 100); as built 121 lines of code among 192 added
-lines, 1.3x the estimate's upper end by code lines (D22). Task counts: 2, 8, 4 (the spec's 2, 7, 4 and
-Task 8). Task 5 has four commits and two red steps; it is still one task (D12).
+lines, 1.3x the estimate's upper end by code lines (D22). Task counts: 2, 8, 4 (the
+spec's 2, 7, 4 and Task 8). Task 5 has four commits and two red steps; it is still one
+task (D12).
 
 ## Deviations and open points
 
