@@ -1339,8 +1339,11 @@ classes as arguments, because a function that reads a global binding leaves comp
 before its check. A sixth file, `private-check-typed.js`, has the inlined form with a typed
 receiver (`class T { z = 0; #x = 4; #y = -1 }`, 40 constructions, `=40:1..1` for each of
 its two check sites): it is the fixture for the pairing through copies (6.1). "Pairing
-returns another define's row" is killed by the Rust same-site case; no fixture's bound
-changed under it.
+returns another define's row" (as "the first hidden define of the function") was killed at
+`2eba6dc` by the Rust same-site case alone, and none of the five original fixtures' bounds
+changed under it. Corrected in review round 1 (2026-12-17): the sixth file has two hidden
+defines in one constructor, and at `ba4ca0b` the same mutant also fails it in tiers A and B
+(its second check site reads 40 slow calls of 40).
 
 ### 8.4 The census of the timed programs (PR evidence, run by hand)
 
@@ -1398,6 +1401,13 @@ PR 2 changes no scanner fact: `tools/diff-facts.py --fail-on-diff` over the 1b m
 shows no difference, pref on and off; MIR dumps differ only by the hint field on
 private-define sites, and every difference is listed in the PR. PR 3 changes neither facts
 nor MIR text: both diffs are empty.
+
+**As built (PR 3; corrected in review round 1, 2026-12-17).** "Both diffs are empty" holds
+for the scanner facts. The MIR text is equal only after one expected difference is checked
+and masked: PR 3 moves the builtin cells 8 bytes, and a `method.load` prints its cell's
+address. The gate pairs every such line of the two dumps and requires the address to have
+moved by exactly 8 (29 pairs with the preference off, 31 in default mode) before it compares
+the rest. With an expected shift of 0 the same gate fails 7 programs, which is its control.
 
 ### 8.6 Engine suites and the snapshot flow
 
