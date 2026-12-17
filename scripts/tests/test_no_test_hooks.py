@@ -144,7 +144,7 @@ class NoTestHooksTests(unittest.TestCase):
 
     def test_the_runners_question_needs_every_hook(self):
         """The script scripts/run-night-tests.sh asks the shell with, run in
-        the real shell: yes with all three globals, no with any one gone."""
+        the real shell: yes with all four globals, no with any one gone."""
         if not hooks_on():
             self.skipTest("NIGHT_TEST_HOOKS is OFF in this build: no hook to check")
         question = re.search(r"^hooks='(.*)'$", (REPO / "scripts/run-night-tests.sh").read_text(), re.M)[1]

@@ -6721,9 +6721,8 @@ b2:
     /// Spec 6.1: "the same receiver and key values" is about the values, not
     /// their ids. Where the receiver is typed, the builder gives the check
     /// and the define each a `box` and `weaken` copy of it (the inlined
-    /// field form: W3priv's and Lpriv's first check, which read all slow in
-    /// the census of the timed programs while the pairing compared ids). The
-    /// copies of one value pair; copies of two values do not.
+    /// field form). The copies of one value pair; copies of two values do
+    /// not.
     #[test]
     fn a_check_pairs_with_its_define_through_copies_of_one_value() {
         let copies = "  v6 = box v0

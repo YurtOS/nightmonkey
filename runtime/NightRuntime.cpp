@@ -1860,8 +1860,9 @@ bool night_runtime_install_env(JSContext* cx,
     // +64: the ADDRESS of the engine's HostEnsureCanAddPrivateElement hook
     // word; +68: the engine's default callback. A presence check's inline
     // arm (ThrowHas) answers only while the word holds the default, whose
-    // call does nothing for a plain object; any other hook, null included,
-    // is run by night_runtime_check_private_field.
+    // call does nothing for a plain object; every other value, null
+    // included, takes night_runtime_check_private_field, which invokes a
+    // hook that is not null.
     *LinMem<uint32_t>(env.propicGenPtr +
                       js::night::Night_hostPrivHookAddrOff) =
         static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
@@ -6706,6 +6707,10 @@ bool night_runtime_init_elem_getset(JSContext* cx, uint32_t top, uint64_t obj,
 // CheckPrivateFieldOperation). `cond`/`kind` are the ThrowCondition and
 // ThrowMsgKind immediate bytes. Writes the presence bool to the out-slot;
 // throws per the ThrowCondition. May GC.
+// The compiler gives a ThrowHas check its inline arm by this number
+// (CHECK_THROW_HAS, compiler/src/wasm/mir/lower/props.rs).
+static_assert(uint8_t(js::ThrowCondition::ThrowHas) == 0,
+              "CHECK_THROW_HAS in the compiler is ThrowCondition::ThrowHas");
 bool night_runtime_check_private_field(JSContext* cx, uint32_t top,
                                        uint64_t obj, uint64_t key,
                                        uint32_t cond, uint32_t kind) {

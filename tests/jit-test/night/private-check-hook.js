@@ -73,3 +73,5 @@ for (var p = 0; p < phases.length; p++) {
     }
   }
 }
+// The hook belongs to the runtime: leave the engine's default installed.
+nightTestPrivateHook("default");
