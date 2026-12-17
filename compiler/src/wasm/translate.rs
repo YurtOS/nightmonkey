@@ -6295,6 +6295,17 @@ b9:
         helpers: Helpers,
         mm: &crate::mir::Module,
     ) -> Result<waffle::FunctionBody, String> {
+        lower_mir_opts(m, helpers, mm, Default::default()).map(|l| l.body)
+    }
+
+    /// `lower_mir_into` with the lowering's options, and everything the
+    /// lowering returns.
+    fn lower_mir_opts(
+        m: &mut Module<'static>,
+        helpers: Helpers,
+        mm: &crate::mir::Module,
+        opts: crate::wasm::mir::lower::LowerOpts,
+    ) -> Result<crate::wasm::mir::lower::Lowered, String> {
         use crate::wasm::baseline::layout::FrameLayout;
         let f = &mm.funcs[0];
         let layout = FrameLayout::full(f.frame.formals, f.frame.locals);
@@ -6306,12 +6317,11 @@ b9:
             &mut atoms,
             f,
             layout,
-            Default::default(),
+            opts,
             Default::default(),
             Default::default(),
             Default::default(),
         )
-        .map(|l| l.body)
     }
 
     fn i32_const(body: &waffle::FunctionBody, v: Value) -> Option<u32> {
@@ -6471,6 +6481,243 @@ b9:
             [0, 0, 0],
             "the first case of the class-word rule, once per hidden define"
         );
+    }
+
+    /// What the lowering of a function with private-field checks emitted,
+    /// under `--mir-exit-census`.
+    #[derive(Debug, PartialEq)]
+    struct CheckLowering {
+        /// Per block that calls `night_runtime_check_private_field`, the
+        /// block's calls in order: `census K` (the census helper with the
+        /// constant kind K), `check` and `define` (the two helpers).
+        check_blocks: Vec<Vec<String>>,
+        /// How many slow-call counts (`census 97`) the whole body has.
+        slow_counts: usize,
+        /// The site index (`cacheIdx`) of every call of
+        /// `night_runtime_init_elem`, in the body's value order.
+        define_sites: Vec<u32>,
+        /// The site index of every site-row address the body takes
+        /// (`ic_addr`, a patched constant: the only way to a row's words),
+        /// sorted.
+        row_sites: Vec<u32>,
+    }
+
+    /// Lower the one function of `src` with a census helper and the exit
+    /// census on (`module_with_helpers` has no census helper, and
+    /// `slow_census` emits nothing without both).
+    fn lower_checks(src: &str) -> CheckLowering {
+        use crate::wasm::mir::lower::LowerOpts;
+        let (mut m, mut h) = module_with_helpers();
+        let sig = m.signatures.push(SignatureData {
+            params: vec![Type::I32, Type::I32],
+            returns: vec![Type::I32],
+        });
+        let census = stub(&mut m, sig, true, "night_runtime_census");
+        h.census = Some(census);
+        let mm = crate::mir::parse(src).expect("parse");
+        let opts = LowerOpts {
+            exit_census: true,
+            ..Default::default()
+        };
+        let l = lower_mir_opts(&mut m, h, &mm, opts).expect("the body lowers");
+        let body = &l.body;
+        let call = |v: Value| -> Option<String> {
+            let waffle::ValueDef::Operator(Operator::Call { function_index }, args, _) =
+                &body.values[v]
+            else {
+                return None;
+            };
+            let f = *function_index;
+            if f == census {
+                let kind = i32_const(body, body.arg_pool[*args][0]).expect("a constant kind");
+                Some(format!("census {kind}"))
+            } else if f == h.check_private_field {
+                Some("check".into())
+            } else if f == h.init_elem {
+                Some("define".into())
+            } else {
+                None
+            }
+        };
+        let mut check_blocks = Vec::new();
+        let mut slow_counts = 0;
+        for (_, data) in body.blocks.entries() {
+            let calls: Vec<String> = data.insts.iter().filter_map(|&v| call(v)).collect();
+            slow_counts += calls.iter().filter(|c| *c == "census 97").count();
+            if calls.iter().any(|c| c == "check") {
+                check_blocks.push(calls);
+            }
+        }
+        let stride = crate::region_shape::INLINE_IC_STRIDE;
+        let mut row_sites: Vec<u32> = (l.prop_ic_patches.iter())
+            .map(|&(_, off)| {
+                assert_eq!(off % stride, 0, "a site's address: {off}");
+                off / stride
+            })
+            .collect();
+        row_sites.sort_unstable();
+        CheckLowering {
+            check_blocks,
+            slow_counts,
+            define_sites: call_consts(body, h.init_elem, &[0])
+                .into_iter()
+                .map(|c| c[0])
+                .collect(),
+            row_sites,
+        }
+    }
+
+    /// A function whose blocks are `blocks`, on `this` (v1) and three
+    /// formals (v2, v3, v4), with a throw block `b9`.
+    fn check_mir(blocks: &str) -> String {
+        format!(
+            "func @s1 (formals=3, locals=0, depths={{0:0}}) {{
+  root entry b0
+b0(v0: obj{{Function(s1)}}, v1: val, v2: val, v3: val, v4: val):
+{blocks}b9:
+  v9 = const.val dead
+  exit.throw pc=0 this=v9 args=[v9, v9, v9] locals=[] rval=v9 stack=[]
+}}
+"
+        )
+    }
+
+    /// Spec 6.1, 8.3: a `ThrowHas` check (condition 0) whose success block
+    /// does not end in a hidden define on the same receiver and key has no
+    /// arm: it lowers to the helper's call, counted under the census (kind
+    /// 97, `MIR_SLOW_CENSUS_KIND`) in the helper's own block, and takes no
+    /// site row's address. The engine emits no such check, so no JavaScript
+    /// reaches this.
+    #[test]
+    fn an_unpaired_throwhas_check_has_no_arm_and_is_counted() {
+        let check = "  js.rt.checkprivatefield v1, v2 0, 3 -> ";
+        let cases: [(&str, String, usize); 5] = [
+            (
+                "the success block returns",
+                format!(
+                    "{check}ok_clean b1(v5: val{{boolean}}), ok_dirty b1(v5: val{{boolean}}), err b9
+b1(v5: val{{boolean}}):
+  return v1
+"
+                ),
+                0,
+            ),
+            (
+                "the define is not hidden",
+                format!(
+                    "{check}ok_clean b1(v5: val{{boolean}}), ok_dirty b1(v5: val{{boolean}}), err b9
+b1(v5: val{{boolean}}):
+  js.rt.initelem v1, v2, v4 0 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  return v1
+"
+                ),
+                0,
+            ),
+            (
+                "the define has another key",
+                format!(
+                    "{check}ok_clean b1(v5: val{{boolean}}), ok_dirty b1(v5: val{{boolean}}), err b9
+b1(v5: val{{boolean}}):
+  js.rt.initelem v1, v3, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  return v1
+"
+                ),
+                1,
+            ),
+            (
+                "the define has another receiver",
+                format!(
+                    "{check}ok_clean b1(v5: val{{boolean}}), ok_dirty b1(v5: val{{boolean}}), err b9
+b1(v5: val{{boolean}}):
+  js.rt.initelem v3, v2, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  return v1
+"
+                ),
+                1,
+            ),
+            (
+                "the two success edges lead to two blocks",
+                format!(
+                    "{check}ok_clean b1(v5: val{{boolean}}), ok_dirty b3(v6: val{{boolean}}), err b9
+b1(v5: val{{boolean}}):
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b3(v6: val{{boolean}}):
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  return v1
+"
+                ),
+                2,
+            ),
+        ];
+        for (what, blocks, defines) in cases {
+            let got = lower_checks(&check_mir(&blocks));
+            assert_eq!(
+                got.check_blocks,
+                [["census 97", "check"]],
+                "{what}: the helper's call is counted, in its block"
+            );
+            // Each hidden define counts its own helper call and takes its
+            // own row; the check takes none.
+            assert_eq!(got.slow_counts, 1 + defines, "{what}");
+            assert_eq!(got.row_sites.len(), defines, "{what}: {:?}", got.row_sites);
+        }
+    }
+
+    /// Spec 6.1: a paired `ThrowHas` check reads its define's row. With
+    /// another hidden define `D0` before the pair, the body takes three
+    /// row addresses: `D0`'s once and the paired define's twice (its own
+    /// arm and the check's), whichever of the check and its define is
+    /// lowered first (the second function has the define's block before
+    /// the check's).
+    #[test]
+    fn a_paired_check_and_its_define_use_the_same_site_index() {
+        let other = "  js.rt.initelem v1, v3, v4 1 -> ok_clean b1, ok_dirty b1, err b9\n";
+        let check = "  js.rt.checkprivatefield v1, v2 0, 3 -> ok_clean b2(v5: val{boolean}), ok_dirty b2(v5: val{boolean}), err b9\n";
+        let define = "b2(v5: val{boolean}):
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b3, ok_dirty b3, err b9
+";
+        let ret = "b3:\n  return v1\n";
+        let orders = [
+            format!("{other}b1:\n{check}{define}{ret}"),
+            format!("{other}{define}b1:\n{check}{ret}"),
+        ];
+        for blocks in orders {
+            let got = lower_checks(&check_mir(&blocks));
+            let [d0, paired] = got.define_sites[..] else {
+                panic!("two defines: {got:?}");
+            };
+            assert_ne!(d0, paired, "{got:?}");
+            let mut want = vec![d0, paired, paired];
+            want.sort_unstable();
+            assert_eq!(got.row_sites, want, "{blocks}");
+        }
+    }
+
+    /// `ThrowHasNot` (condition 1) and `OnlyCheckRhs` (condition 2) checks
+    /// have no arm and no census record, also where a hidden define on the
+    /// same receiver and key follows: the helper's call alone, and the only
+    /// row addresses and slow-call counts are the two defines' own.
+    #[test]
+    fn other_private_checks_lower_to_the_helper_alone() {
+        let blocks = "  js.rt.checkprivatefield v1, v2 1, 3 -> ok_clean b1(v5: val{boolean}), ok_dirty b1(v5: val{boolean}), err b9
+b1(v5: val{boolean}):
+  js.rt.initelem v1, v2, v4 1 -> ok_clean b2, ok_dirty b2, err b9
+b2:
+  js.rt.checkprivatefield v1, v3 2, 3 -> ok_clean b3(v6: val{boolean}), ok_dirty b3(v6: val{boolean}), err b9
+b3(v6: val{boolean}):
+  js.rt.initelem v1, v3, v4 1 -> ok_clean b4, ok_dirty b4, err b9
+b4:
+  return v1
+";
+        let got = lower_checks(&check_mir(blocks));
+        assert_eq!(got.check_blocks, [["check"], ["check"]]);
+        assert_eq!(got.slow_counts, 2, "the two defines' own");
+        assert_eq!(got.define_sites.len(), 2);
+        assert_eq!(got.row_sites, got.define_sites, "the two defines' own");
     }
 
     /// A hidden define with the immediates `imm` (its attrs, then its hint)

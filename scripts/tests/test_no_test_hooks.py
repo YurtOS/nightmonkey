@@ -34,8 +34,8 @@ BUILD = os.environ.get("NIGHT_TEST_BUILD")
 BIN = Path(BUILD).resolve() / "bin" if BUILD else None
 
 # The globals, and their natives as the linker's name section spells them.
-GLOBALS = ("nightClassWord", "nightTestStamp", "nightTestLane")
-NATIVES = ("NightClassWord", "NightTestStamp", "NightTestLane")
+GLOBALS = ("nightClassWord", "nightTestStamp", "nightTestLane", "nightTestPrivateHook")
+NATIVES = ("NightClassWord", "NightTestStamp", "NightTestLane", "NightTestPrivateHook")
 # A global every shell has: shows that the probe and the scan can see one.
 CONTROL = ("nightTierEnabled", "NightTierEnabled")
 
