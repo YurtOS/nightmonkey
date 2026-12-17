@@ -6748,8 +6748,11 @@ b2:
     /// `CONDITION else MISS`, then `hit: ...`.
     /// - CONDITION is the branch's compare, spelled from its operands: a
     ///   constant as its number, `load+OFF(ADDRESS)` for an `i32.load`,
-    ///   `site` for a site row's patched address, `ptr` for the pointer
-    ///   unboxed from a value (`i32.wrap_i64`), `tag` for a value's tag.
+    ///   `site` for a site row's patched address, `ptr(V)` for the pointer
+    ///   unboxed from the value V (`i32.wrap_i64`), `tag(V)` for V's tag. V
+    ///   is `pK`, the K-th parameter of its block: the body's first block
+    ///   passes on the callee, `this` and the formals in that order, so
+    ///   `check_mir`'s receiver v1 is `p1` and its key v2 is `p2`.
     /// - MISS is what the false edge's one path does, block by block
     ///   through unconditional branches, up to the helper's call: its calls
     ///   (`census K`, `check`). A terminator of any other kind before the
@@ -6757,8 +6760,12 @@ b2:
     /// - The chain starts at the first branch whose true edge leads, branch
     ///   by branch, to the hook compare, and whose false edge is such a
     ///   miss; it ends where a true edge reaches a block that does not
-    ///   branch on a compare: `hit: ` with that block's calls, then `br` and
-    ///   the constants among the values it passes on.
+    ///   branch on a compare: `hit: br` and the constants among the values
+    ///   it passes on.
+    /// - Every instruction of the chain's blocks and of the hit block that
+    ///   does more than read memory (a store of any width, a call, a write
+    ///   of a global) is an entry of its own before its block's, the
+    ///   operator's name: the arm's way to its answer is all of them.
     /// Without a hook compare in the body the list is empty.
     fn check_arm_guards(src: &str) -> Vec<String> {
         use crate::region_shape::{HOST_PRIV_HOOK_ADDR_OFF, HOST_PRIV_HOOK_DEFAULT_OFF};
@@ -6780,22 +6787,23 @@ b2:
             .expect("the body lowers")
             .body;
         fn spell(body: &waffle::FunctionBody, v: Value) -> String {
-            let waffle::ValueDef::Operator(op, args, _) = &body.values[body.resolve_alias(v)]
-            else {
-                return "?".into();
+            let (op, args) = match &body.values[body.resolve_alias(v)] {
+                waffle::ValueDef::Operator(op, args, _) => (op, &body.arg_pool[*args]),
+                waffle::ValueDef::BlockParam(_, k, _) => return format!("p{k}"),
+                _ => return "?".into(),
             };
-            let a = |k: usize| spell(body, body.arg_pool[*args][k]);
+            let a = |k: usize| spell(body, args[k]);
             match op {
                 Operator::I32Const { value } if *value == IC_WAY_ADDR_PLACEHOLDER => "site".into(),
                 Operator::I32Const { value } => value.to_string(),
                 Operator::I64Const { value } => format!("{value:#x}"),
                 Operator::I32Load { memory } => format!("load+{}({})", memory.offset, a(0)),
-                Operator::I32WrapI64 => {
-                    match &body.values[body.resolve_alias(body.arg_pool[*args][0])] {
-                        waffle::ValueDef::Operator(Operator::I64ShrU, ..) => "tag".into(),
-                        _ => "ptr".into(),
+                Operator::I32WrapI64 => match &body.values[body.resolve_alias(args[0])] {
+                    waffle::ValueDef::Operator(Operator::I64ShrU, hi, _) => {
+                        format!("tag({})", spell(body, body.arg_pool[*hi][0]))
                     }
-                }
+                    _ => format!("ptr({})", a(0)),
+                },
                 Operator::I32Add => format!("{} + {}", a(0), a(1)),
                 Operator::I32Eq => format!("{} == {}", a(0), a(1)),
                 _ => "?".into(),
@@ -6818,6 +6826,22 @@ b2:
                 }
             }
             out
+        };
+        // What a block does besides reading memory.
+        let writes = |b: Block| -> Vec<String> {
+            let ops = body.blocks[b]
+                .insts
+                .iter()
+                .filter_map(|&v| match &body.values[v] {
+                    waffle::ValueDef::Operator(op, ..) => Some(op),
+                    _ => None,
+                });
+            ops.filter(|op| {
+                use waffle::SideEffect::{ReadMem, Trap};
+                op.effects().iter().any(|e| !matches!(e, ReadMem | Trap))
+            })
+            .map(|op| op.to_string())
+            .collect()
         };
         // A false edge's one path, up to the helper's call.
         let miss = |from: Block| -> String {
@@ -6896,17 +6920,19 @@ b2:
         let mut out = Vec::new();
         let mut at = first;
         while let Some((c, t, f)) = guard(at) {
+            out.extend(writes(at));
             out.push(format!("{c} else {}", miss(f)));
             at = t;
         }
-        let mut hit = calls(at);
+        out.extend(writes(at));
+        let mut hit = Vec::new();
         match &body.blocks[at].terminator {
             Terminator::Br { target } => {
-                hit.push("br".into());
+                hit.push("br".to_string());
                 hit.extend(
                     (target.args.iter())
                         .map(|&v| spell(&body, v))
-                        .filter(|s| s != "?"),
+                        .filter(|s| !s.starts_with(['?', 'p'])),
                 );
             }
             Terminator::CondBr { .. } => hit.push("cond_br".into()),
@@ -6924,7 +6950,9 @@ b2:
     /// `HOST_PRIV_HOOK_DEFAULT_OFF`; the helpers' base is 0, so the two
     /// offsets are the addresses); the row's old shape is the receiver's
     /// shape; the row's key is the key. Then `ok_clean` with the boxed
-    /// `false`, and no call. An unpaired check has no hook compare.
+    /// `false`. The arm is read-only (6.2): from its first guard to that
+    /// branch it stores nothing and calls nothing. An unpaired check has no
+    /// hook compare.
     #[test]
     fn a_paired_check_answers_past_the_hook_and_row_guards() {
         use crate::region_shape::{HOST_PRIV_HOOK_ADDR_OFF, HOST_PRIV_HOOK_DEFAULT_OFF};
@@ -6940,13 +6968,13 @@ b2:
         let slow = "census 97, check";
         let row = format!("site + {IC_TRANS_ROW_OFF}");
         let want = [
-            format!("tag == {TAG_OBJECT} else {slow}"),
-            format!("tag == {TAG_SYMBOL} else {slow}"),
+            format!("tag(p1) == {TAG_OBJECT} else {slow}"),
+            format!("tag(p2) == {TAG_SYMBOL} else {slow}"),
             format!(
                 "load+0(load+0({HOST_PRIV_HOOK_ADDR_OFF})) == load+0({HOST_PRIV_HOOK_DEFAULT_OFF}) else {slow}"
             ),
-            format!("load+{IC_TRANS_OLDSHAPE}({row}) == load+{SHAPE_OFFSET}(ptr) else {slow}"),
-            format!("load+{IC_TRANS_KEY}({row}) == ptr else {slow}"),
+            format!("load+{IC_TRANS_OLDSHAPE}({row}) == load+{SHAPE_OFFSET}(ptr(p1)) else {slow}"),
+            format!("load+{IC_TRANS_KEY}({row}) == ptr(p2) else {slow}"),
             format!("hit: br, {:#x}", TAG_BOOLEAN << 32),
         ];
         assert_eq!(check_arm_guards(&check_mir(&paired)), want);
