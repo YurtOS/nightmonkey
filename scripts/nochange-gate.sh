@@ -54,9 +54,10 @@ for f in "$manifest" "$nomir" "$tables"; do
   { [ -f "$f" ] || [ "$f" = /dev/null ]; } && [ -r "$f" ] || { echo "nochange: cannot read $f (a regular file, or /dev/null)" >&2; exit 2; }
   [ ! -s "$f" ] || [ "$(tail -c1 "$f" | od -An -tx1 | tr -d ' \n')" = 0a ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
 done
-# OUT_DIR and the program's path go into NIGHT_OPTIONS, which is split on whitespace.
-[[ $out != *[[:space:]]* ]] || { echo "nochange: OUT_DIR contains whitespace (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
-! grep -q '[[:space:]]' "$manifest" || { echo "nochange: a MANIFEST line contains whitespace (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
+# OUT_DIR and the program's path go into NIGHT_OPTIONS, which the compiler splits on
+# (Unicode) whitespace: each must be printable ASCII without a space.
+[ "$(printf %s "$out" | LC_ALL=C tr -d '[:graph:]' | wc -c)" = 0 ] || { echo "nochange: OUT_DIR has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
+! LC_ALL=C grep -q '[^[:graph:]]' "$manifest" || { echo "nochange: a MANIFEST line has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
 mkdir -p "$out" || exit 2
 export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
 unset NIGHT_WASM_SHELL NIGHT_RUNNER  # inproc-shell.sh would run these over each build's own
