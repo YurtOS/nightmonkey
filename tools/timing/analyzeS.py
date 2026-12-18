@@ -7,8 +7,10 @@
 # Where the matrix has Priv and Pub (and PrivSum and PubSum), also prints, per variant, the
 # per-pass ratio r_p = best_p(Priv) / best_p(Pub), its median and range (spec 8.7). With
 # VARIANT and THRESHOLD: a verdict line for that variant's median Priv/Pub, and exit status
-# 1 when the median is above THRESHOLD (3 when the matrix has no Priv/Pub for it).
-import re, sys, statistics as st
+# 1 when the median is above THRESHOLD (3 when the matrix has no Priv/Pub for it; 2 when
+# THRESHOLD is not a finite number).
+import math, re, sys, statistics as st
+if len(sys.argv) > 3 and not math.isfinite(float(sys.argv[3])): print(f'analyzeS: THRESHOLD {sys.argv[3]} is not a finite number', file=sys.stderr); sys.exit(2)
 log = open(sys.argv[1]).read().splitlines()
 ident = {}; cells = {}; matrix = None; done = False
 for l in log:
