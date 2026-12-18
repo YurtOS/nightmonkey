@@ -196,6 +196,13 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is ABOVE the threshold", out)
 
+    def test_11_a_variant_without_a_threshold_is_a_usage_error(self):
+        rc, out = run("python3", ANALYZE, self.matrix(), "b")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("usage: analyzeS.py LOG [VARIANT THRESHOLD]", out)
+        self.assertNotIn("Traceback", out)
+        self.assertNotIn("OK:", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveTimingTests(unittest.TestCase):
