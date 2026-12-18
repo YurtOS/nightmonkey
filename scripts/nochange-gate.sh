@@ -18,7 +18,8 @@
 #     but its address still fails as "MIR differs". With EXPECT_SHIFT unset the script
 #     refuses to run.
 # Facts are compared whole, per program, with
-# `python3 tools/diff-facts.py --fail-on-diff OLD.facts NEW.facts`.
+# `python3 tools/diff-facts.py --fail-on-diff OLD.facts NEW.facts`, which does not compare
+# `meta` rows: those are compared here, as text.
 # Program output (stdout) is compared verbatim.
 #   MANIFEST: the night tests of the old build's commit, one path per line
 #             (git ls-tree -r --name-only <the old build's commit> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort).
@@ -129,6 +130,7 @@ while IFS= read -r t; do
     facts=$(python3 tools/diff-facts.py --fail-on-diff "$out/$b.old.facts" "$out/$b.new.facts" 2>&1); fst=$?
     { [ "$fst" = 0 ] && grep -q '^diff-facts: ok: ' <<< "$facts"; } ||
       why="$why facts differ (diff-facts status $fst): $(grep -m1 '^diff-facts: FAIL' <<< "$facts");"
+    cmp -s <(grep '^meta ' "$out/$b.old.facts") <(grep '^meta ' "$out/$b.new.facts") || why="$why facts meta differs;"
     cmp -s "$out/$b.old.stdout" "$out/$b.new.stdout" ||
       why="$why program output differs: $(cmp "$out/$b.old.stdout" "$out/$b.new.stdout" 2>&1);"
     cmp -s "$out/$b.old.out" "$out/$b.new.out" ||
