@@ -192,14 +192,15 @@ After the fix, the whole measurement that fired is run again. Every site and
 program inside its bound: the pull request description records the firing, the
 red test and both measurements. Any outside its bound: stop.
 
-In every other case the work stops: nothing is committed to that branch until
-the user answers. That covers a condition that says `any firing`, a cause that
-is not identified (diagnosis that commits nothing may go on, and a second
-notice that quotes the code and the spec then allows the four conditions to be
-checked), the premise itself being wrong (the code does what the approved spec
-says and the measurement is still outside its bound), and any of the four
-conditions not holding. The growth rule of the shared org rules ("Proportion")
-applies to the repair as to any other change.
+In every other case the work stops: nothing is committed to that branch, or to
+any branch for the same work, until the user answers. Diagnosis that commits
+nothing may go on. The one release before the user's answer: where the cause was
+not identified, a second notice that quotes the code and the spec and shows
+all four conditions hold lets the work go on as above. The other stop cases are
+a condition that says `any firing`, the premise itself being wrong (the code
+does what the approved spec says and the measurement is still outside its
+bound), and any of the four conditions not holding. The growth rule of the
+shared org rules ("Proportion") applies to the repair as to any other change.
 
 ## Correctness and integration rules
 
