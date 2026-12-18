@@ -21,18 +21,25 @@ GATE = REPO / "scripts/nochange-gate.sh"
 BUILD = os.environ.get("NIGHT_TEST_BUILD")
 PROP = "tests/jit-test/night/mir-ctor-init-prop.js"  # sets the pref itself
 EQ = "tests/jit-test/night/constant-strict-eq.js"  # sets no pref
+# The gate's inputs from the environment, cleared so a caller's do not leak into a case.
+CLEARED = ("EXPECT_SHIFT", "NOCHANGE_DOCTOR", "NIGHT_WASM_SHELL", "NIGHT_RUNNER", "NIGHT_OPTIONS")
 PREF_OFF = "--setpref=experimental.inline_simple_field_initializers=false"
 
 STUB = """\
 #!/usr/bin/env bash
 # A stub build: replays canned/NAME.{facts,mir,stdout,status} and records its arguments.
+# Like scripts/inproc-shell.sh.in it honours NIGHT_WASM_SHELL and NIGHT_RUNNER: the run
+# replayed is that of the build whose shell (or, when it is another build's, runner) ran.
 here=$(cd "$(dirname "$0")/.." && pwd)
+shell=${NIGHT_WASM_SHELL:-$here/bin/js-inproc} runner=${NIGHT_RUNNER:-$here/bin/wasm-jit-runner}
+src=$(cd "$(dirname "$shell")/.." && pwd)
+[ "$(cd "$(dirname "$runner")/.." && pwd)" = "$here" ] || src=$(cd "$(dirname "$runner")/.." && pwd)
 for a in "$@"; do last=$a; done
 name=$(basename "$last" .js)
 echo "$name $*" >> "$here/args.log"
 set -- $NIGHT_OPTIONS
 while [ $# -gt 0 ]; do [ "$1" = --dump-facts ] && { facts=$2; shift; }; shift; done
-c=$here/canned/$name
+c=$src/canned/$name
 if [ -f "$c.facts" ]; then cp "$c.facts" "$facts"; echo "likelier: facts dump written to $facts" >&2; fi
 [ -f "$c.mir" ] && cat "$c.mir" >&2
 [ -f "$c.stdout" ] && cat "$c.stdout"
@@ -63,6 +70,8 @@ class GateTests(unittest.TestCase):
             shell = self.tmp / side / "bin/inproc-shell.sh"
             shell.write_text(STUB)
             shell.chmod(0o755)
+            for f in ("js-inproc", "wasm-jit-runner"):
+                (self.tmp / side / "bin" / f).write_text(f"{f} of {side}\n")
         # The green pair: equal facts and output, both cells moved by 8.
         self.canned("old", "mir-ctor-init-prop", mir=mir())
         self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024))
@@ -82,8 +91,10 @@ class GateTests(unittest.TestCase):
         f.write_text(text)
         return str(f)
 
-    def gate(self, progs=(PROP,), mode="default", shift="8", nomir=None, tables=None, doctor=None, args=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("EXPECT_SHIFT", "NOCHANGE_DOCTOR")}
+    def gate(self, progs=(PROP,), mode="default", shift="8", nomir=None, tables=None, doctor=None, args=None,
+             extra_env=None):
+        env = {k: v for k, v in os.environ.items() if k not in CLEARED}
+        env.update(extra_env or {})
         if shift is not None:
             env["EXPECT_SHIFT"] = shift
         if doctor is not None:
@@ -225,6 +236,16 @@ class GateTests(unittest.TestCase):
         rc, out = self.gate(doctor="night/mir-ctor-init-prop|facts|s/0x9999/0x8001/")
         self.assertEqual(rc, 2, out)
         self.assertIn("changed nothing", out)
+
+    def test_22_a_shell_or_runner_from_the_environment_does_not_replace_a_build(self):
+        # scripts/inproc-shell.sh.in runs NIGHT_WASM_SHELL and NIGHT_RUNNER over its own
+        # build's binaries: exported to the old build's, both sides would run the old build.
+        for var, binary in (("NIGHT_WASM_SHELL", "js-inproc"), ("NIGHT_RUNNER", "wasm-jit-runner")):
+            with self.subTest(var):
+                shutil.rmtree(self.out, ignore_errors=True)
+                rc, out = self.gate(extra_env={var: str(self.tmp / "old/bin" / binary)})
+                self.assertEqual(rc, 0, out)
+                self.assertIn("2 method.load cell pairs checked, each moved by 8", out)
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
