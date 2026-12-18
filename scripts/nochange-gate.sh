@@ -52,7 +52,7 @@ case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; ex
 # would drop it), is an error before any program runs.
 for f in "$manifest" "$nomir" "$tables"; do
   { [ -f "$f" ] || [ "$f" = /dev/null ]; } && [ -r "$f" ] || { echo "nochange: cannot read $f (a regular file, or /dev/null)" >&2; exit 2; }
-  [ -z "$(tail -c1 "$f")" ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
+  [ ! -s "$f" ] || [ "$(tail -c1 "$f" | od -An -tx1 | tr -d ' \n')" = 0a ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
 done
 # OUT_DIR and the program's path go into NIGHT_OPTIONS, which is split on whitespace.
 [[ $out != *[[:space:]]* ]] || { echo "nochange: OUT_DIR contains whitespace (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
