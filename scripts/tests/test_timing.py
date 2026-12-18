@@ -25,6 +25,7 @@ STUB = """\
 here=$(cd "$(dirname "$0")" && pwd); name=$(basename "$1" .js)
 ns=$(grep "^$name " "$here/ns" | cut -d' ' -f2); [ -n "$ns" ] || exit 4
 echo "$name ms 1.00 best_ns $ns median_ns $ns"
+exit "$(grep "^$name " "$here/ns" | cut -d' ' -f3 | grep . || echo 0)"
 """
 
 
@@ -52,7 +53,7 @@ class TimingTests(unittest.TestCase):
         d = self.tmp / name
         d.mkdir()
         (d / "inproc-shell.sh").write_text(STUB)
-        (d / "ns").write_text("".join(f"{p} {x}\n" for p, x in ns.items()))
+        (d / "ns").write_text("".join(f"{p} {x}\n" for p, x in ns.items()))  # x: "NS" or "NS STATUS"
         (d / "js-inproc").write_text(f"shell of {name}\n")
         (d / "wasm-jit-runner").write_text("runner\n")
         for f in ("inproc-shell.sh", "js-inproc", "wasm-jit-runner"):
@@ -153,6 +154,18 @@ class TimingTests(unittest.TestCase):
             ("1", "a", "Priv"), ("1", "b", "Priv"), ("1", "a", "Pub"), ("1", "b", "Pub"),
             ("2", "b", "Pub"), ("2", "a", "Pub"), ("2", "b", "Priv"), ("2", "a", "Priv"),
         ])
+
+    def test_8_a_failing_run_is_a_cell_the_analyzer_rejects(self):
+        # c prints a valid result line for Pub and exits 3: the matrix still runs to its end.
+        self.variant("c", {"Priv": 100.0, "Pub": "100.0 3"})
+        log = self.matrix(variants=("a", "c"))
+        text = log.read_text()
+        self.assertEqual(len(re.findall(r"^pass \d+ build c prog Pub rc 3 load \S+ :: Pub ms ", text, re.M)), 2, text)
+        self.assertEqual(len(re.findall(r"^pass \d+ build \S+ prog \S+ rc 0 ", text, re.M)), 6, text)
+        self.assertRegex(text, r"\nDONE passes 2 vars a c progs Priv Pub\n$")
+        rc, out = run("python3", ANALYZE, log)
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"^REJECT cell \('Pub', 'c', \d\): rc 3 line ")
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")

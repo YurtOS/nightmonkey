@@ -298,6 +298,13 @@ class GateTests(unittest.TestCase):
                 self.assertIn(message, out)
                 self.assertFalse((d / out_name).exists())
 
+    def test_25_the_doctor_changes_the_new_mir_text_in_out_mode(self):
+        out = self.assert_fails("FAIL night/mir-ctor-init-prop: MIR differs",
+                                doctor="night/mir-ctor-init-prop|out|s/formals=0/formals=1/")
+        self.assertIn("DOCTORED night/mir-ctor-init-prop (out): s/formals=0/formals=1/", out)
+        self.assertNotIn("program output differs", out)
+        self.assertNotIn("facts differ", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
