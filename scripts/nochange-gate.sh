@@ -54,6 +54,7 @@ for f in "$nomir" "$tables"; do
 done
 mkdir -p "$out" || exit 2
 export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
+unset NIGHT_WASM_SHELL NIGHT_RUNNER  # inproc-shell.sh would run these over each build's own
 pref=experimental.inline_simple_field_initializers
 n=0 bad=0 cells=0 funcs=0 nofunc=0 forced=0 owntrue=0 ownfalse=0 pairs=0
 while IFS= read -r t; do
