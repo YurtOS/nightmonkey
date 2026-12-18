@@ -247,6 +247,31 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(rc, 0, out)
                 self.assertIn("2 method.load cell pairs checked, each moved by 8", out)
 
+    def test_23_an_unterminated_last_record_is_a_usage_error(self):
+        # `read` and `wc -l` both drop a last line with no newline: refused, not ignored.
+        old, new = str(self.tmp / "old"), str(self.tmp / "new")
+        cases = {
+            "MANIFEST": (PROP, "/dev/null", "/dev/null"),
+            "NOMIR": (PROP + "\n", "night/constant-strict-eq", "/dev/null"),
+            "TABLES": (PROP + "\n", "/dev/null", "ctor_layouts"),
+        }
+        for kind, (manifest, nomir, tables) in cases.items():
+            with self.subTest(kind):
+                d = self.tmp / kind
+                d.mkdir()
+                paths = []
+                for name, text in (("manifest", manifest), ("nomir", nomir), ("tables", tables)):
+                    if text == "/dev/null":
+                        paths.append(text)
+                    else:
+                        (d / name).write_text(text)
+                        paths.append(str(d / name))
+                rc, out = self.gate(args=[old, new, str(d / "out"), "default", *paths])
+                self.assertEqual(rc, 2, out)
+                self.assertIn(f"nochange: {paths[('MANIFEST', 'NOMIR', 'TABLES').index(kind)]} does not end in a "
+                              "newline", out)
+                self.assertFalse((d / "out").exists())
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
