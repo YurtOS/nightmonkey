@@ -113,13 +113,13 @@ while IFS= read -r t; do
     if [ "$co" != "$cn" ]; then
       why="$why method.load lines $co -> $cn;"
     else
-      paste "$out/$b.old.cells" "$out/$b.new.cells" > "$out/$b.cells"
+      paste "$out/$b.old.cells" "$out/$b.new.cells" > "$out/$b.cells" || why="$why pairing the method.load cells failed (paste status $?);"
       while IFS=$'\t' read -r ao an; do
         [ -n "$ao" ] || continue
+        pairs=$((pairs + 1))
         d=$((an - ao))
         [ "$d" = "$shift_want" ] || why="$why method.load cell $ao -> $an, moved by $d, expected $shift_want;"
       done < "$out/$b.cells"
-      pairs=$((pairs + cn))
     fi
     # Only then the mask, on both sides, and only on a line that is that instruction.
     for side in old new; do
