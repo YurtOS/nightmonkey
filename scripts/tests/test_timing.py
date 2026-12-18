@@ -100,6 +100,10 @@ class TimingTests(unittest.TestCase):
             "an end identity changed": (text.replace(end_a, end_a.replace(shell["a"], "0" * 16)),
                                         "REJECT identity of a"),
             "two variants with one shell": (text.replace(shell["b"], shell["a"]), "REJECT equal shells among variants"),
+            # A one-pass MATRIX, its cells, and a DONE line that says two passes ran.
+            "DONE says more passes than MATRIX": (
+                re.sub(r"^pass 2 .*\n", "", text, flags=re.M).replace("MATRIX passes 2 ", "MATRIX passes 1 "),
+                "REJECT DONE line does not repeat the MATRIX line"),
         }
         for name, (damaged, reason) in cases.items():
             with self.subTest(name):
@@ -170,7 +174,6 @@ class TimingTests(unittest.TestCase):
         rc, out = run("python3", ANALYZE, log)
         self.assertEqual(rc, 1, out)
         self.assertRegex(out, r"^REJECT cell \('Pub', 'c', \d\): rc 3 line ")
-
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveTimingTests(unittest.TestCase):
