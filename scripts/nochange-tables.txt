@@ -1,0 +1,12 @@
+ctor_layouts
+ctor_layout_masks
+ctor_stamps
+ctor_nslots
+ctor_publish
+deleg_restamps
+deleg_inits
+local_restamp
+this_layouts
+class_layout_masks
+class_layout_types
+lit_stamps
