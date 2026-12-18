@@ -175,9 +175,9 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertRegex(out, r"^REJECT cell \('Pub', 'c', \d\): rc 3 line ")
 
-    def test_9_a_threshold_that_is_not_finite_is_a_usage_error(self):
+    def test_9_a_threshold_that_is_not_a_finite_number_is_a_usage_error(self):
         log = self.matrix()
-        for thr in ("nan", "inf", "-inf"):
+        for thr in ("nan", "inf", "-inf", "abc"):
             with self.subTest(thr):
                 rc, out = run("python3", ANALYZE, log, "b", thr)
                 self.assertEqual(rc, 2, out)
