@@ -152,7 +152,7 @@ want=$(wc -l < "$manifest")
 uncovered=0
 while IFS= read -r tb; do
   [ -n "$tb" ] || continue
-  who=$(grep -rl --include='*.old.facts' -m1 "^$tb " "$out" | head -1)
+  who=$(find "$out" -type f -name '*.old.facts' -print0 | LC_ALL=C sort -z | T=$tb xargs -0 awk '$1 == ENVIRON["T"] { print FILENAME; exit }' | head -1)
   if [ -n "$who" ]; then who=${who#"$out"/}; echo "table $tb: ${who%.old.facts}"; else uncovered=$((uncovered + 1)); echo "FAIL table $tb: no row in any old dump of the manifest"; fi
 done < "$tables"
 echo "no-change gate ($mode): $n of $want manifest programs, $((n - bad)) equal, $bad failed; pref cohorts: forced off $forced, own true $owntrue, own false $ownfalse; $funcs MIR functions compared; $pairs method.load cell pairs checked, each moved by $shift_want ($cells addresses masked on the new side); $nofunc programs with none (each must be listed in NOMIR); $uncovered required tables uncovered"
