@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# usage: EXPECT_SHIFT=N nochange-s3.sh OLD_BUILD NEW_BUILD OUT_DIR MODE MANIFEST [NOMIR [TABLES]]
-# The no-change gate of PR 3 (presence check from the define's row, spec 8.5; plan PR 3
-# Task 4): PR 2's gate (nochange-s2.sh) with exactly these differences. Run from the
-# repository root.
-# (1) No hint mask: both builds print the hint of PR 2, so nothing is removed from either
-#     side and the MIR text is compared with its hints.
-# (2) The method cell of `method.load` is a run-time address behind the host-constant
-#     block, which PR 3 moves by 8 bytes. Per program, BEFORE the address is masked: the
+# usage: EXPECT_SHIFT=N scripts/nochange-gate.sh OLD_BUILD NEW_BUILD OUT_DIR MODE MANIFEST [NOMIR [TABLES]]
+# The no-change gate: every program of MANIFEST runs on two builds, and its facts dump,
+# its output and its --dump-mir text must be equal. Run from the repository root.
+# Exit 0: every program equal and every required table covered. 1: a difference. 2: usage.
+# EXPECT_SHIFT: the method cell of `method.load` is a run-time address behind the
+#     host-constant block. N is the number of bytes the change under test is designed to
+#     move that region: 0 unless its spec says otherwise (#108 moved it by 8). A uniform
+#     displacement the design did not predict is a finding to explain in the PR, not a
+#     new N. Per program, BEFORE the address is masked: the
 #     address token of every `method.load` line is extracted from the old and the new MIR
 #     text in line order with one anchored pattern; both sides must have the same number of
 #     tokens; paired by position, every pair must satisfy new - old == EXPECT_SHIFT. A pair
@@ -20,7 +21,7 @@
 # `python3 tools/diff-facts.py --fail-on-diff OLD.facts NEW.facts`.
 # Program output (stdout) is compared verbatim.
 #   MANIFEST: the night tests of the old build's commit, one path per line
-#             (git ls-tree -r --name-only <PR 2's head> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort).
+#             (git ls-tree -r --name-only <the old build's commit> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort).
 #             Only these are compared: tests added by the PR never run on the old build here.
 #   MODE=off: a test that sets no inline_simple_field_initializers pref runs with it forced
 #             off. MODE=default: prefs as the test sets them.
@@ -38,6 +39,7 @@
 #             "PROGRAM|nomir|" empties the MIR text of BOTH sides of that program instead
 #             (the control for "a program with no MIR that is not listed fails").
 set -u
+[ $# -ge 5 ] && [ $# -le 7 ] || { echo "usage: EXPECT_SHIFT=N nochange-gate.sh OLD_BUILD NEW_BUILD OUT_DIR MODE MANIFEST [NOMIR [TABLES]]" >&2; exit 2; }
 old=$1 new=$2 out=$3 mode=$4 manifest=$5 nomir=${6:-/dev/null} tables=${7:-/dev/null}
 doctor=${NOCHANGE_DOCTOR:-}
 shift_want=${EXPECT_SHIFT:-}
@@ -144,5 +146,5 @@ while IFS= read -r tb; do
   who=$(grep -rl --include='*.old.facts' -m1 "^$tb " "$out" | head -1)
   if [ -n "$who" ]; then who=${who#"$out"/}; echo "table $tb: ${who%.old.facts}"; else uncovered=$((uncovered + 1)); echo "FAIL table $tb: no row in any old dump of the manifest"; fi
 done < "$tables"
-echo "no-change gate ($mode): $n of $want manifest programs, $((n - bad)) equal, $bad failed; pref cohorts: forced off $forced, own true $owntrue, own false $ownfalse; $funcs MIR functions compared; $pairs method.load cell pairs checked, each moved by $shift_want ($cells addresses masked on the new side); $nofunc programs with none (each must be listed in NOMIR); no hint mask; $uncovered required tables uncovered"
+echo "no-change gate ($mode): $n of $want manifest programs, $((n - bad)) equal, $bad failed; pref cohorts: forced off $forced, own true $owntrue, own false $ownfalse; $funcs MIR functions compared; $pairs method.load cell pairs checked, each moved by $shift_want ($cells addresses masked on the new side); $nofunc programs with none (each must be listed in NOMIR); $uncovered required tables uncovered"
 [ "$bad" = 0 ] && [ "$n" = "$want" ] && [ "$funcs" -gt 0 ] && [ "$uncovered" = 0 ] && [ "$pairs" = "$cells" ]
