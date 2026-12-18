@@ -47,10 +47,11 @@ shift_want=${EXPECT_SHIFT:-}
 case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; exit 2 ;; esac
 [ -e "$out" ] && { echo "nochange: $out exists; give a fresh directory" >&2; exit 2; }
 [ -s "$manifest" ] || { echo "nochange: MANIFEST missing" >&2; exit 2; }
-# Fail closed: an input that was named and cannot be read, or whose last line has no
-# newline (`read` and `wc -l` would drop it), is an error before any program runs.
+# Fail closed: an input that was named and is not a readable regular file (a pipe would be
+# drained by the check below), or whose last line has no newline (`read` and `wc -l`
+# would drop it), is an error before any program runs.
 for f in "$manifest" "$nomir" "$tables"; do
-  [ -r "$f" ] && [ ! -d "$f" ] || { echo "nochange: cannot read $f" >&2; exit 2; }
+  { [ -f "$f" ] || [ "$f" = /dev/null ]; } && [ -r "$f" ] || { echo "nochange: cannot read $f (a regular file, or /dev/null)" >&2; exit 2; }
   [ -z "$(tail -c1 "$f")" ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
 done
 # OUT_DIR and the program's path go into NIGHT_OPTIONS, which is split on whitespace.
