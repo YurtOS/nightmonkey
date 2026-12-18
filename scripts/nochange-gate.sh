@@ -47,10 +47,11 @@ shift_want=${EXPECT_SHIFT:-}
 case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; exit 2 ;; esac
 [ -e "$out" ] && { echo "nochange: $out exists; give a fresh directory" >&2; exit 2; }
 [ -s "$manifest" ] || { echo "nochange: MANIFEST missing" >&2; exit 2; }
-# Fail closed: a coverage input that was named and cannot be read is an error before any
-# program runs, not an empty list.
-for f in "$nomir" "$tables"; do
+# Fail closed: an input that was named and cannot be read, or whose last line has no
+# newline (`read` and `wc -l` would drop it), is an error before any program runs.
+for f in "$manifest" "$nomir" "$tables"; do
   [ -r "$f" ] && [ ! -d "$f" ] || { echo "nochange: cannot read $f" >&2; exit 2; }
+  [ -z "$(tail -c1 "$f")" ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
 done
 mkdir -p "$out" || exit 2
 export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
