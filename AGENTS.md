@@ -156,7 +156,8 @@ base-reproduced failures explicitly.
 
 A change that must leave the compiled output of existing programs alone is
 shown with `scripts/nochange-gate.sh`, run from the repository root on two
-builds, once per mode:
+builds, once per mode (`$M` is the path of a new file, `OUT1` and `OUT2` new
+directories):
 
     git ls-tree -r --name-only <old commit> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort > "$M"
     EXPECT_SHIFT=0 scripts/nochange-gate.sh OLD_BUILD NEW_BUILD OUT1 off     "$M" /dev/null scripts/nochange-tables.txt
