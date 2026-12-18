@@ -152,6 +152,27 @@ Check live branch protection before describing any hosted job as required.
 Report skipped lanes, missing prerequisites, test exclusions and
 base-reproduced failures explicitly.
 
+### No-change gate and timing harness
+
+A change that must leave the compiled output of existing programs alone is
+shown with `scripts/nochange-gate.sh`, run from the repository root on two
+builds, once per mode:
+
+    git ls-tree -r --name-only <old commit> -- tests/jit-test | grep '\.js$' | LC_ALL=C sort > "$M"
+    EXPECT_SHIFT=0 scripts/nochange-gate.sh OLD_BUILD NEW_BUILD OUT1 off     "$M" /dev/null scripts/nochange-tables.txt
+    EXPECT_SHIFT=0 scripts/nochange-gate.sh OLD_BUILD NEW_BUILD OUT2 default "$M" /dev/null scripts/nochange-tables.txt
+
+Exit 0 is a pass, 1 a difference, 2 a usage error. `EXPECT_SHIFT` is the
+number of bytes the change is designed to move the regions behind the
+host-constant block: 0 unless the spec says otherwise. The PR records the
+summary line of both modes and one red control (`NOCHANGE_DOCTOR`, see the
+script).
+
+Timing comparisons use `tools/timing/timeS.sh` and `tools/timing/analyzeS.py`
+on the programs of `tools/timing/progs/`; the plan names the programs, the
+passes and the threshold. A new timed program is added there in the PR that
+first measures it.
+
 ## Correctness and integration rules
 
 - Analysis predictions are speculative. Every specialization must be guarded,
