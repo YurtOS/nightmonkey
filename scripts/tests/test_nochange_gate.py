@@ -305,6 +305,22 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("program output differs", out)
         self.assertNotIn("facts differ", out)
 
+    def test_26_an_input_that_is_not_a_regular_file_is_a_usage_error(self):
+        # A pipe is read once: a check that reads it first leaves the TABLES loop nothing,
+        # and the gate would pass with no table required.
+        d = self.tmp / "stdin"
+        d.mkdir()
+        (d / "manifest").write_text(PROP + "\n")
+        env = {k: v for k, v in os.environ.items() if k not in CLEARED}
+        env["EXPECT_SHIFT"] = "8"
+        r = subprocess.run(["bash", str(GATE), str(self.tmp / "old"), str(self.tmp / "new"), str(d / "out"),
+                            "default", str(d / "manifest"), "/dev/null", "/dev/stdin"],
+                           cwd=REPO, env=env, input="local_restamp\n", capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 2, out)
+        self.assertIn("nochange: cannot read /dev/stdin (a regular file, or /dev/null)", out)
+        self.assertFalse((d / "out").exists())
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
