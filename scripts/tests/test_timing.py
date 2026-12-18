@@ -185,6 +185,17 @@ class TimingTests(unittest.TestCase):
                 self.assertNotIn("VERDICT", out)
                 self.assertNotIn("OK:", out)
 
+    def test_10_the_verdict_compares_the_recorded_decimals_exactly(self):
+        # 150.9 / 100.6 is 1.5 exactly; in binary floating point it is 1.5000000000000002.
+        self.variant("e", {"Priv": "150.9", "Pub": "100.6"})
+        log = self.matrix(variants=("a", "e"))
+        rc, out = run("python3", ANALYZE, log, "e", "1.50")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is not above the threshold 1.50: pass", out)
+        rc, out = run("python3", ANALYZE, log, "e", "1.4999999")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is ABOVE the threshold", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveTimingTests(unittest.TestCase):
