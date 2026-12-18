@@ -258,27 +258,36 @@ class GateTests(unittest.TestCase):
 
     def test_23_an_unterminated_last_record_is_a_usage_error(self):
         # `read` and `wc -l` both drop a last line with no newline: refused, not ignored.
+        # A NUL after the last newline is such a line too (command substitution drops NUL).
+        # An empty optional input is no record at all and is accepted.
         old, new = str(self.tmp / "old"), str(self.tmp / "new")
+        row = PROP + "\n"
         cases = {
-            "MANIFEST": (PROP, "/dev/null", "/dev/null"),
-            "NOMIR": (PROP + "\n", "night/constant-strict-eq", "/dev/null"),
-            "TABLES": (PROP + "\n", "/dev/null", "ctor_layouts"),
+            "MANIFEST": ((PROP, "/dev/null", "/dev/null"), 0),
+            "NOMIR": ((row, "night/constant-strict-eq", "/dev/null"), 1),
+            "TABLES": ((row, "/dev/null", "ctor_layouts"), 2),
+            "MANIFEST ends in NUL": ((row + "\0", "/dev/null", "/dev/null"), 0),
+            "NOMIR ends in NUL": ((row, "night/constant-strict-eq\n\0", "/dev/null"), 1),
+            "TABLES ends in NUL": ((row, "/dev/null", "ctor_layouts\n\0"), 2),
+            "empty NOMIR and TABLES": ((row, "", ""), None),
         }
-        for kind, (manifest, nomir, tables) in cases.items():
+        for kind, (texts, bad) in cases.items():
             with self.subTest(kind):
-                d = self.tmp / kind
+                d = self.tmp / kind.replace(" ", "-")
                 d.mkdir()
                 paths = []
-                for name, text in (("manifest", manifest), ("nomir", nomir), ("tables", tables)):
+                for name, text in zip(("manifest", "nomir", "tables"), texts):
                     if text == "/dev/null":
                         paths.append(text)
                     else:
                         (d / name).write_text(text)
                         paths.append(str(d / name))
                 rc, out = self.gate(args=[old, new, str(d / "out"), "default", *paths])
+                if bad is None:
+                    self.assertEqual(rc, 0, out)
+                    continue
                 self.assertEqual(rc, 2, out)
-                self.assertIn(f"nochange: {paths[('MANIFEST', 'NOMIR', 'TABLES').index(kind)]} does not end in a "
-                              "newline", out)
+                self.assertIn(f"nochange: {paths[bad]} does not end in a newline", out)
                 self.assertFalse((d / "out").exists())
 
     def test_24_whitespace_in_a_path_put_into_night_options_is_a_usage_error(self):
