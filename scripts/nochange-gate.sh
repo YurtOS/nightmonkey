@@ -53,6 +53,9 @@ for f in "$manifest" "$nomir" "$tables"; do
   [ -r "$f" ] && [ ! -d "$f" ] || { echo "nochange: cannot read $f" >&2; exit 2; }
   [ -z "$(tail -c1 "$f")" ] || { echo "nochange: $f does not end in a newline" >&2; exit 2; }
 done
+# OUT_DIR and the program's path go into NIGHT_OPTIONS, which is split on whitespace.
+[[ $out != *[[:space:]]* ]] || { echo "nochange: OUT_DIR contains whitespace (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
+! grep -q '[[:space:]]' "$manifest" || { echo "nochange: a MANIFEST line contains whitespace (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
 mkdir -p "$out" || exit 2
 export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
 unset NIGHT_WASM_SHELL NIGHT_RUNNER  # inproc-shell.sh would run these over each build's own
