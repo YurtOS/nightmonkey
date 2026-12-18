@@ -10,9 +10,10 @@
 # 1 when the median is above THRESHOLD (3 when the matrix has no Priv/Pub for it; 2 when
 # THRESHOLD is not a finite number).
 import math, re, sys, statistics as st
+from fractions import Fraction
 if len(sys.argv) > 3 and not math.isfinite(float(sys.argv[3])): print(f'analyzeS: THRESHOLD {sys.argv[3]} is not a finite number', file=sys.stderr); sys.exit(2)
 log = open(sys.argv[1]).read().splitlines()
-ident = {}; cells = {}; matrix = None; done = False
+ident = {}; cells = {}; raw = {}; matrix = None; done = False
 for l in log:
     m = re.match(r'(build|end) (\S+) shell (\S+) runner (\S+)', l)
     if m:
@@ -26,7 +27,7 @@ for l in log:
         if k in cells: sys.exit(f'REJECT duplicate cell {k}')
         b = re.search(r'best_ns ([\d.]+)', m.group(6))
         if m.group(4) != '0' or not b: sys.exit(f'REJECT cell {k}: rc {m.group(4)} line {m.group(6)!r}')
-        cells[k] = float(b.group(1))
+        cells[k] = float(b.group(1)); raw[k] = b.group(1)
 if not matrix or not done: sys.exit('REJECT no MATRIX or DONE line')
 if done != 'DONE' + mline[len('MATRIX'):]: sys.exit(f'REJECT DONE line does not repeat the MATRIX line: {done!r}')
 passes, vars_, progs = matrix
@@ -62,9 +63,10 @@ for num, den in (('Priv', 'Pub'), ('PrivSum', 'PubSum')):
               + f' | median {st.median(rs):.3f} range [{min(rs):.3f}..{max(rs):.3f}] over {passes} passes')
 print(f'OK: {len(cells)} cells')
 if len(sys.argv) > 2:
-    v, thr = sys.argv[2], float(sys.argv[3])
+    v, thr = sys.argv[2], Fraction(sys.argv[3])
     if ('Priv', v) not in ratio_med: print(f'VERDICT: no Priv/Pub ratio for variant {v}'); sys.exit(3)
-    m = ratio_med[('Priv', v)]
+    # Exact, from the recorded decimals: a float ratio can land just above an equal threshold.
+    m = st.median([Fraction(raw[('Priv', v, i)]) / Fraction(raw[('Pub', v, i)]) for i in range(1, passes + 1)])
     above = m > thr
-    print(f'VERDICT: variant {v} median Priv/Pub {m:.3f} is {"ABOVE" if above else "not above"} the threshold {thr:.2f}: {"STOP" if above else "pass"}')
+    print(f'VERDICT: variant {v} median Priv/Pub {float(m):.3f} is {"ABOVE" if above else "not above"} the threshold {float(thr):.2f}: {"STOP" if above else "pass"}')
     sys.exit(1 if above else 0)
