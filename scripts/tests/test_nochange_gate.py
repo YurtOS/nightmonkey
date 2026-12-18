@@ -342,6 +342,13 @@ class GateTests(unittest.TestCase):
                     mir=mir(1008, 1024))
         self.assert_fails("FAIL night/mir-ctor-init-prop: facts meta differs;")
 
+    def test_28_a_required_table_name_is_matched_literally(self):
+        # As a regex, ctor.layouts would be covered by the dump's ctor_layouts row.
+        out = self.assert_fails("FAIL table ctor.layouts: no row in any old dump of the manifest",
+                                tables=("ctor_layouts", "ctor.layouts"))
+        self.assertIn("table ctor_layouts: night/mir-ctor-init-prop", out)
+        self.assertIn("1 required tables uncovered", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
