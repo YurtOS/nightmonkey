@@ -28,8 +28,14 @@ echo "$name ms 1.00 best_ns $ns median_ns $ns"
 """
 
 
-def run(*args):
-    r = subprocess.run([str(a) for a in args], capture_output=True, text=True)
+# The harness's inputs from the environment, cleared so a caller's do not leak into a case.
+CLEARED = ("S2_CPU", "NIGHT_WASM_SHELL", "NIGHT_RUNNER", "NIGHT_CACHE_DIR", "NIGHT_OPTIONS")
+
+
+def run(*args, env=None):
+    e = {k: v for k, v in os.environ.items() if k not in CLEARED}
+    e.update(env or {})
+    r = subprocess.run([str(a) for a in args], capture_output=True, text=True, env=e)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -103,27 +109,40 @@ class TimingTests(unittest.TestCase):
                 self.assertIn("REJECT", out)
 
     def test_5_times_usage_errors_exit_2(self):
-        exists = self.tmp / "exists.log"
-        exists.write_text("")
-        bare = self.tmp / "bare"
-        bare.mkdir()
-        for f in ("inproc-shell.sh", "wasm-jit-runner"):
-            (bare / f).write_text("")
-            (bare / f).chmod(0o755)
-        log = self.tmp / "new.log"
+        # Each case in a fresh directory; none may create or touch a log.
+        a = f"a={self.a}"
         cases = {
-            "LOG exists": [exists, 1, f"a={self.a}", "Priv"],
-            "unknown program": [log, 1, f"a={self.a}", "NoSuchProgram"],
-            "variant not NAME=DIR": [log, 1, str(self.a), "Priv"],
-            "DIR without js-inproc": [log, 1, f"bare={bare}", "Priv"],
-            "3 arguments": [log, 1, f"a={self.a}"],
+            "LOG exists": ([1, a, "Priv"], {}, "exists"),
+            "unknown program": ([1, a, "NoSuchProgram"], {}, "no program NoSuchProgram in"),
+            "variant not NAME=DIR": ([1, str(self.a), "Priv"], {}, "is not NAME=DIR"),
+            "DIR without js-inproc": ([1, "bare=BARE", "Priv"], {}, "/js-inproc is missing"),
+            "3 arguments": ([1, a], {}, "usage: timeS.sh LOG PASSES VARIANTS PROG..."),
+            "PASSES not a positive integer": ([0, a, "Priv"], {}, "PASSES is a positive integer"),
+            "no variants": ([1, "", "Priv"], {}, "VARIANTS is empty"),
+            "an empty entry": ([1, a + ",", "Priv"], {}, "VARIANTS has an empty entry"),
+            "a name given twice": ([1, f"{a},a={self.b}", "Priv"], {}, "variant name 'a' given twice"),
+            "a name with whitespace": ([1, f"a b={self.a}", "Priv"], {}, "variant name 'a b' contains whitespace"),
+            "S2_CPU not a CPU number": ([1, a, "Priv"], {"S2_CPU": "0,1"}, "S2_CPU is a CPU number"),
         }
-        for name, args in cases.items():
+        for name, (args, env, message) in cases.items():
             with self.subTest(name):
-                rc, out = run("bash", TIMES, *args)
+                d = self.tmp / f"usage-{len(list(self.tmp.glob('usage-*')))}"
+                d.mkdir()
+                bare = d / "bare"
+                bare.mkdir()
+                for f in ("inproc-shell.sh", "wasm-jit-runner"):
+                    (bare / f).write_text("")
+                    (bare / f).chmod(0o755)
+                log = d / "new.log"
+                if name == "LOG exists":
+                    log.write_text("sentinel\n")
+                args = [str(x).replace("BARE", str(bare)) for x in args]
+                rc, out = run("bash", TIMES, log, *args, env=env)
                 self.assertEqual(rc, 2, out)
-                self.assertFalse(log.exists())
-                self.assertEqual(exists.read_text(), "")
+                self.assertIn(message, out)
+                if name == "LOG exists":
+                    self.assertEqual(log.read_text(), "sentinel\n")
+                self.assertEqual(sorted(d.iterdir()), sorted([bare] + [log] * (name == "LOG exists")))
 
     def test_6_program_and_variant_order_rotate_per_pass(self):
         text = self.matrix().read_text()
