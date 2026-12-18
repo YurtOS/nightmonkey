@@ -175,6 +175,17 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertRegex(out, r"^REJECT cell \('Pub', 'c', \d\): rc 3 line ")
 
+    def test_9_a_threshold_that_is_not_finite_is_a_usage_error(self):
+        log = self.matrix()
+        for thr in ("nan", "inf", "-inf"):
+            with self.subTest(thr):
+                rc, out = run("python3", ANALYZE, log, "b", thr)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(f"analyzeS: THRESHOLD {thr} is not a finite number", out)
+                self.assertNotIn("VERDICT", out)
+                self.assertNotIn("OK:", out)
+
+
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveTimingTests(unittest.TestCase):
     def test_7_one_pass_on_the_build_is_accepted(self):
