@@ -379,6 +379,15 @@ class GateTests(unittest.TestCase):
         self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
         self.assertIn("0 required tables uncovered", out)
 
+    def test_31_only_fact_rows_cover_a_required_table(self):
+        # The dump's `# night-facts-dump v1` header and its meta rows are not tables.
+        for name in ("#", "meta"):
+            with self.subTest(name):
+                shutil.rmtree(self.out, ignore_errors=True)
+                out = self.assert_fails(f"FAIL table {name}: no row in any old dump of the manifest",
+                                        tables=("ctor_layouts", name))
+                self.assertIn("1 required tables uncovered", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
