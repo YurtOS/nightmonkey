@@ -19,7 +19,7 @@ from pathlib import Path
 
 MODULES = ["scripts.tests.test_no_test_hooks", "scripts.tests.test_census_check",
            "scripts.tests.test_nochange_gate", "scripts.tests.test_timing"]
-EXPECTED = 62
+EXPECTED = 65
 
 
 def main():
