@@ -161,35 +161,45 @@ threshold) in three parts:
 - **Premise:** in one sentence, the design assumption the bound protects.
 - **Stops on:** `premise` or `any firing`.
 
-A stop condition written without these parts stops on any firing. A failing
-committed test, a night fixture's census directive included, is not a stop
-condition: fix it red first like any defect.
+A stop condition written without these parts stops on any firing. A committed
+test that fails (a night fixture's census directive included) is a defect to
+fix like any other (shared rules, "Red test first"); it does not start this
+process by itself, and a stop condition the plan declares for the same
+measurement still applies.
 
 When a stop condition fires, the agent that ran the measurement posts a notice
-before its next commit to that branch: on the pull request, or on the issue
-while no pull request is open, and tells the user (through the coordinating
-session when there is one). The notice gives the condition as the plan words
-it, the program or site with the measured value and the bound, the head SHA and
-the log path, the cause or "not identified", and what happens next.
+as soon as it sees the firing, before anyone commits to that branch (or to any
+branch for the same work) and before it ends its turn. The notice goes on the
+pull request, or on the issue while no pull request is open, and tells the
+user, through the coordinating session when there is one. It gives the
+condition as the plan words it, the program or site with the measured value and
+the bound, the head SHA and the log path, the cause or "not identified", and
+what happens next.
 
 Work continues without waiting for an answer only when all four hold:
 
 1. the condition says `premise`;
 2. the cause is a defect in this plan's own change: the code does not do what
    the approved spec says, and the notice quotes both;
-3. a test that fails for that cause is committed before the fix;
+3. the repair is test-first: once the notice is posted, the failing test for
+   that cause is committed first, then the fix;
 4. the repair changes no decision recorded in the spec, no bound or threshold,
-   no ABI and no owner.
+   no ABI and no owner. A spec amendment that only states the meaning of the
+   spec's existing words more exactly is not a changed decision; the notice
+   names the amendment.
 
-After the fix, the whole measurement that fired is run again. Inside its bound:
-the pull request description records the firing, the red test and both
-measurements. Still outside: stop.
+After the fix, the whole measurement that fired is run again. Every site and
+program inside its bound: the pull request description records the firing, the
+red test and both measurements. Any outside its bound: stop.
 
-In every other case (the condition says `any firing`, the cause is not
-identified, the cause is the premise itself, or one of the four does not hold)
-the work stops: nothing is committed to that branch until the user answers.
-Diagnosis that commits nothing may go on. The growth rule of the shared org
-rules ("Proportion") applies to the repair as to any other change.
+In every other case the work stops: nothing is committed to that branch until
+the user answers. That covers a condition that says `any firing`, a cause that
+is not identified (diagnosis that commits nothing may go on, and a second
+notice that quotes the code and the spec then allows the four conditions to be
+checked), the premise itself being wrong (the code does what the approved spec
+says and the measurement is still outside its bound), and any of the four
+conditions not holding. The growth rule of the shared org rules ("Proportion")
+applies to the repair as to any other change.
 
 ## Correctness and integration rules
 
