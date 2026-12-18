@@ -12,14 +12,20 @@
 set -u
 [ $# -ge 4 ] || { echo "usage: timeS.sh LOG PASSES VARIANTS PROG..." >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
-log=$1 passes=$2; IFS=, read -ra specs <<< "$3"; shift 3; progs=("$@")
+log=$1 passes=$2 vlist=$3; IFS=, read -ra specs <<< "$vlist"; shift 3; progs=("$@")
 case $log in /*) ;; *) log=$PWD/$log ;; esac
 [ -e "$log" ] && { echo "timeS: $log exists" >&2; exit 2; }
 [[ $passes =~ ^[1-9][0-9]*$ ]] || { echo "timeS: PASSES is a positive integer" >&2; exit 2; }
+[ -n "$vlist" ] || { echo "timeS: VARIANTS is empty" >&2; exit 2; }
+[[ ,$vlist, != *,,* ]] || { echo "timeS: VARIANTS has an empty entry" >&2; exit 2; }
+[[ ${S2_CPU:-0} =~ ^[0-9]+$ ]] || { echo "timeS: S2_CPU is a CPU number" >&2; exit 2; }
+pin=(); [ -z "${S2_CPU:-}" ] || pin=(taskset -c "$S2_CPU")
 vars=(); dirs=()
 for s in "${specs[@]}"; do
   v=${s%%=*} d=${s#*=}
   [ "$v" != "$s" ] && [ -n "$v" ] || { echo "timeS: variant '$s' is not NAME=DIR" >&2; exit 2; }
+  [[ $v != *[[:space:]]* ]] || { echo "timeS: variant name '$v' contains whitespace" >&2; exit 2; }
+  [[ " ${vars[*]} " != *" $v "* ]] || { echo "timeS: variant name '$v' given twice" >&2; exit 2; }
   for f in inproc-shell.sh js-inproc wasm-jit-runner; do
     [ -x "$d/$f" ] || { echo "timeS: $d/$f is missing" >&2; exit 2; }
   done
@@ -37,7 +43,7 @@ for ((pass = 1; pass <= passes; pass++)); do
     p=${progs[$(( (j + pass - 1) % n ))]}
     for ((i = 0; i < m; i++)); do
       k=$(( (i + pass - 1) % m ))
-      line=$(${S2_CPU:+taskset -c $S2_CPU} "${dirs[$k]}/inproc-shell.sh" "$here/progs/$p.js" 2>&1); rc=$?
+      line=$(${pin[@]+"${pin[@]}"} "${dirs[$k]}/inproc-shell.sh" "$here/progs/$p.js" 2>&1); rc=$?
       echo "pass $pass build ${vars[$k]} prog $p rc $rc load $(cut -d' ' -f1 /proc/loadavg) :: $line" >> "$log"
     done
   done
