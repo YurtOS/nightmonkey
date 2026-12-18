@@ -349,6 +349,16 @@ class GateTests(unittest.TestCase):
         self.assertIn("table ctor_layouts: night/mir-ctor-init-prop", out)
         self.assertIn("1 required tables uncovered", out)
 
+    def test_29_a_failed_pairing_fails_and_counts_only_the_pairs_checked(self):
+        # A paste that writes the first pair and fails: the second pair is never checked.
+        fake = self.tmp / "fakebin"
+        fake.mkdir()
+        (fake / "paste").write_text(f'#!/usr/bin/env bash\n{shutil.which("paste")} "$@" | head -1\nexit 1\n')
+        (fake / "paste").chmod(0o755)
+        out = self.assert_fails("FAIL night/mir-ctor-init-prop: pairing the method.load cells failed (paste status 1);",
+                                extra_env={"PATH": f"{fake}:{os.environ['PATH']}"})
+        self.assertIn("1 method.load cell pairs checked", out)
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
