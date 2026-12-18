@@ -123,6 +123,7 @@ class TimingTests(unittest.TestCase):
             "PASSES not a positive integer": ([0, a, "Priv"], {}, "PASSES is a positive integer"),
             "no variants": ([1, "", "Priv"], {}, "VARIANTS is empty"),
             "an empty entry": ([1, a + ",", "Priv"], {}, "VARIANTS has an empty entry"),
+            "a newline in VARIANTS": ([1, f"{a}\nb={self.b}", "Priv"], {}, "timeS: VARIANTS contains a newline"),
             "a name given twice": ([1, f"{a},a={self.b}", "Priv"], {}, "variant name 'a' given twice"),
             "a name with whitespace": ([1, f"a b={self.a}", "Priv"], {}, "variant name 'a b' contains whitespace"),
             "S2_CPU not a CPU number": ([1, a, "Priv"], {"S2_CPU": "0,1"}, "S2_CPU is a CPU number"),
