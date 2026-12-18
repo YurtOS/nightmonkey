@@ -58,7 +58,7 @@ done
 # OUT_DIR and the program's path go into NIGHT_OPTIONS, which the compiler splits on
 # (Unicode) whitespace: each must be printable ASCII without a space.
 [ "$(printf %s "$out" | LC_ALL=C tr -d '[:graph:]' | wc -c)" = 0 ] || { echo "nochange: OUT_DIR has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
-! LC_ALL=C grep -q '[^[:graph:]]' "$manifest" || { echo "nochange: a MANIFEST line has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
+! LC_ALL=C grep -aq '[^[:graph:]]' "$manifest" || { echo "nochange: a MANIFEST line has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)" >&2; exit 2; }
 mkdir -p "$out" || exit 2
 export NIGHT_TEST_LANE=aot NIGHT_INPROCESS_OFF=0 NIGHT_WARMUP=0
 unset NIGHT_WASM_SHELL NIGHT_RUNNER  # inproc-shell.sh would run these over each build's own
