@@ -181,7 +181,7 @@ class TimingTests(unittest.TestCase):
             with self.subTest(thr):
                 rc, out = run("python3", ANALYZE, log, "b", thr)
                 self.assertEqual(rc, 2, out)
-                self.assertIn(f"analyzeS: THRESHOLD {thr} is not a finite number", out)
+                self.assertIn(f"analyzeS: THRESHOLD {thr} is not a decimal number such as 1.25", out)
                 self.assertNotIn("VERDICT", out)
                 self.assertNotIn("OK:", out)
 
@@ -194,7 +194,7 @@ class TimingTests(unittest.TestCase):
         self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is not above the threshold 1.50: pass", out)
         rc, out = run("python3", ANALYZE, log, "e", "1.4999999")
         self.assertEqual(rc, 1, out)
-        self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is ABOVE the threshold", out)
+        self.assertIn("VERDICT: variant e median Priv/Pub 1.500 is ABOVE the threshold 1.4999999: STOP", out)
 
     def test_11_a_variant_without_a_threshold_is_a_usage_error(self):
         rc, out = run("python3", ANALYZE, self.matrix(), "b")

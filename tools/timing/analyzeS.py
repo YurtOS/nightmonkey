@@ -12,7 +12,7 @@
 import re, sys, statistics as st
 from fractions import Fraction
 if len(sys.argv) not in (2, 4): print('usage: analyzeS.py LOG [VARIANT THRESHOLD]', file=sys.stderr); sys.exit(2)
-if len(sys.argv) > 3 and not re.fullmatch(r'[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)', sys.argv[3]): print(f'analyzeS: THRESHOLD {sys.argv[3]} is not a finite number', file=sys.stderr); sys.exit(2)
+if len(sys.argv) > 3 and not re.fullmatch(r'[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)', sys.argv[3]): print(f'analyzeS: THRESHOLD {sys.argv[3]} is not a decimal number such as 1.25', file=sys.stderr); sys.exit(2)
 log = open(sys.argv[1]).read().splitlines()
 ident = {}; cells = {}; raw = {}; matrix = None; done = False
 for l in log:
@@ -69,5 +69,5 @@ if len(sys.argv) > 2:
     # Exact, from the recorded decimals: a float ratio can land just above an equal threshold.
     m = st.median([Fraction(raw[('Priv', v, i)]) / Fraction(raw[('Pub', v, i)]) for i in range(1, passes + 1)])
     above = m > thr
-    print(f'VERDICT: variant {v} median Priv/Pub {float(m):.3f} is {"ABOVE" if above else "not above"} the threshold {float(thr):.2f}: {"STOP" if above else "pass"}')
+    print(f'VERDICT: variant {v} median Priv/Pub {float(m):.3f} is {"ABOVE" if above else "not above"} the threshold {sys.argv[3]}: {"STOP" if above else "pass"}')
     sys.exit(1 if above else 0)
