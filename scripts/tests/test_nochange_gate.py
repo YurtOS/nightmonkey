@@ -302,6 +302,8 @@ class GateTests(unittest.TestCase):
             "OUT_DIR NBSP": ("out\u00a0dir", PROP + "\n", out_msg),
             "MANIFEST line space": ("out", "tests/jit-test/night/a b.js\n", line_msg),
             "MANIFEST line NBSP": ("out", "tests/jit-test/night/a\u00a0b.js\n", line_msg),
+            # `read` drops the NUL and would run mir-ctor-init-prop; grep without -a ends the line there.
+            "MANIFEST line NUL": ("out", "tests/jit-test/night/mir-ctor\0-init-prop.js\n", line_msg),
         }
         for kind, (out_name, manifest, message) in cases.items():
             with self.subTest(kind):
