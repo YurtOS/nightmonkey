@@ -1,0 +1,13 @@
+class W3pub { z = 0; x = 0; y = -1 }
+function run(C, n) { var o; for (var i = 0; i < n; i++) o = new C(); return o; }
+var WARM = 5, WARM_N = 20000, REPS = 7, N = 2000000;
+for (var k = 0; k < WARM; k++) run(W3pub, WARM_N);
+var t = [];
+for (var r = 0; r < REPS; r++) {
+  var t0 = dateNow();
+  run(W3pub, N);
+  t.push(dateNow() - t0);
+}
+var ms = t.slice().sort(function (a, b) { return a - b; });
+print("W3pub ms " + t.map(function (x) { return x.toFixed(2); }).join(" ") +
+      " best_ns " + (ms[0] * 1e6 / N).toFixed(1) + " median_ns " + (ms[REPS >> 1] * 1e6 / N).toFixed(1));
