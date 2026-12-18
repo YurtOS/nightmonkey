@@ -152,6 +152,45 @@ Check live branch protection before describing any hosted job as required.
 Report skipped lanes, missing prerequisites, test exclusions and
 base-reproduced failures explicitly.
 
+## Stop conditions in plans
+
+A plan states each measured stop condition (a census bound, a timing
+threshold) in three parts:
+
+- **Trigger:** the measurement and its bound.
+- **Premise:** in one sentence, the design assumption the bound protects.
+- **Stops on:** `premise` or `any firing`.
+
+A stop condition written without these parts stops on any firing. A failing
+committed test, a night fixture's census directive included, is not a stop
+condition: fix it red first like any defect.
+
+When a stop condition fires, the agent that ran the measurement posts a notice
+before its next commit to that branch: on the pull request, or on the issue
+while no pull request is open, and tells the user (through the coordinating
+session when there is one). The notice gives the condition as the plan words
+it, the program or site with the measured value and the bound, the head SHA and
+the log path, the cause or "not identified", and what happens next.
+
+Work continues without waiting for an answer only when all four hold:
+
+1. the condition says `premise`;
+2. the cause is a defect in this plan's own change: the code does not do what
+   the approved spec says, and the notice quotes both;
+3. a test that fails for that cause is committed before the fix;
+4. the repair changes no decision recorded in the spec, no bound or threshold,
+   no ABI and no owner.
+
+After the fix, the whole measurement that fired is run again. Inside its bound:
+the pull request description records the firing, the red test and both
+measurements. Still outside: stop.
+
+In every other case (the condition says `any firing`, the cause is not
+identified, the cause is the premise itself, or one of the four does not hold)
+the work stops: nothing is committed to that branch until the user answers.
+Diagnosis that commits nothing may go on. The growth rule of the shared org
+rules ("Proportion") applies to the repair as to any other change.
+
 ## Correctness and integration rules
 
 - Analysis predictions are speculative. Every specialization must be guarded,

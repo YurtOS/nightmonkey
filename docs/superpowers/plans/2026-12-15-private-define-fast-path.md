@@ -2177,8 +2177,13 @@ reported to the user by the coordinating session and are not user decisions.
   proves nothing, spec 6.1). **What followed departs from the plan's stop rule.** The rule
   says a site above 1% stops the work and goes to the user. The work did not stop: the
   cause was this PR's own defect against spec 6.1 ("the same receiver and key values"), it
-  was fixed in the PR, red first, and the user was told afterwards, with the counts. Whether
-  that handling is accepted is the user's to say. The fix: a Rust case and a
+  was fixed in the PR, red first, and the user was told afterwards, with the counts. **Ruling
+  (2026-12-18).** The fix stays. The handling was a breach of this plan as written: the
+  rule had no exception, and a notice with the counts and the cause was owed before
+  `946d510`, the first commit after the firing. No rework follows: the cause was this PR's
+  own defect against spec 6.1, a red test preceded the fix, and the census was run again
+  in full with every site inside its bound. Later plans write their stop conditions as
+  `AGENTS.md` "Stop conditions in plans" says. The fix: a Rust case and a
   sixth night file, `private-check-typed.js` (`=40:1..1` twice; red: 40 slow calls at the
   first site), then `paired_define` follows each operand through `box` and `weaken`.
   **Task 4 therefore has two code commits**, and spec 6.1 and 8.3 are amended. None of the
