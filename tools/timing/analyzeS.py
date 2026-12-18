@@ -11,6 +11,7 @@
 # THRESHOLD is not a decimal number such as 1.25).
 import re, sys, statistics as st
 from fractions import Fraction
+if len(sys.argv) not in (2, 4): print('usage: analyzeS.py LOG [VARIANT THRESHOLD]', file=sys.stderr); sys.exit(2)
 if len(sys.argv) > 3 and not re.fullmatch(r'[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)', sys.argv[3]): print(f'analyzeS: THRESHOLD {sys.argv[3]} is not a finite number', file=sys.stderr); sys.exit(2)
 log = open(sys.argv[1]).read().splitlines()
 ident = {}; cells = {}; raw = {}; matrix = None; done = False
