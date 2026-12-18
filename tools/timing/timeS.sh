@@ -25,7 +25,7 @@ vars=(); dirs=()
 for s in "${specs[@]}"; do
   v=${s%%=*} d=${s#*=}
   [ "$v" != "$s" ] && [ -n "$v" ] || { echo "timeS: variant '$s' is not NAME=DIR" >&2; exit 2; }
-  [[ $v != *[[:space:]]* ]] || { echo "timeS: variant name '$v' contains whitespace" >&2; exit 2; }
+  [[ $v =~ ^[A-Za-z0-9._-]+$ ]] || { echo "timeS: variant name '$v' has a character outside [A-Za-z0-9._-]" >&2; exit 2; }
   [[ " ${vars[*]} " != *" $v "* ]] || { echo "timeS: variant name '$v' given twice" >&2; exit 2; }
   for f in inproc-shell.sh js-inproc wasm-jit-runner; do
     [ -x "$d/$f" ] || { echo "timeS: $d/$f is missing" >&2; exit 2; }
