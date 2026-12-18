@@ -11,6 +11,7 @@
 # which analyzeS.py rejects). Exit 2: usage.
 set -u
 [ $# -ge 4 ] || { echo "usage: timeS.sh LOG PASSES VARIANTS PROG..." >&2; exit 2; }
+[[ $3 != *$'\n'* ]] || { echo "timeS: VARIANTS contains a newline" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 log=$1 passes=$2 vlist=$3; IFS=, read -ra specs <<< "$vlist"; shift 3; progs=("$@")
 case $log in /*) ;; *) log=$PWD/$log ;; esac
