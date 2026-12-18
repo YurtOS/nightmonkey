@@ -272,6 +272,23 @@ class GateTests(unittest.TestCase):
                               "newline", out)
                 self.assertFalse((d / "out").exists())
 
+    def test_24_whitespace_in_a_path_put_into_night_options_is_a_usage_error(self):
+        # The compiler splits NIGHT_OPTIONS on whitespace: --dump-facts OUT_DIR/PROGRAM.facts.
+        old, new = str(self.tmp / "old"), str(self.tmp / "new")
+        cases = {
+            "OUT_DIR": ("out dir", PROP + "\n", "nochange: OUT_DIR contains whitespace"),
+            "MANIFEST line": ("out", "tests/jit-test/night/a b.js\n", "nochange: a MANIFEST line contains whitespace"),
+        }
+        for kind, (out_name, manifest, message) in cases.items():
+            with self.subTest(kind):
+                d = self.tmp / kind.replace(" ", "-")
+                d.mkdir()
+                (d / "manifest").write_text(manifest)
+                rc, out = self.gate(args=[old, new, str(d / out_name), "default", str(d / "manifest")])
+                self.assertEqual(rc, 2, out)
+                self.assertIn(message, out)
+                self.assertFalse((d / out_name).exists())
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
