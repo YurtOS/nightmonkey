@@ -1,0 +1,252 @@
+"""scripts/nochange-gate.sh: each check passes on equal builds and fails alone.
+
+The hermetic class runs the gate on two stub builds whose inproc-shell.sh
+replays canned text in the recorded formats (a facts dump, the --dump-mir
+text on stderr, the program output on stdout) and records its arguments.
+Each failing case is the green pair with one defect. With NIGHT_TEST_BUILD
+(a built CMake build directory) the live class runs the gate on that build
+against itself, so a change of the MIR text format is a failure here and not
+a gate that silently compares nothing.
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+GATE = REPO / "scripts/nochange-gate.sh"
+BUILD = os.environ.get("NIGHT_TEST_BUILD")
+PROP = "tests/jit-test/night/mir-ctor-init-prop.js"  # sets the pref itself
+EQ = "tests/jit-test/night/constant-strict-eq.js"  # sets no pref
+PREF_OFF = "--setpref=experimental.inline_simple_field_initializers=false"
+
+STUB = """\
+#!/usr/bin/env bash
+# A stub build: replays canned/NAME.{facts,mir,stdout,status} and records its arguments.
+here=$(cd "$(dirname "$0")/.." && pwd)
+for a in "$@"; do last=$a; done
+name=$(basename "$last" .js)
+echo "$name $*" >> "$here/args.log"
+set -- $NIGHT_OPTIONS
+while [ $# -gt 0 ]; do [ "$1" = --dump-facts ] && { facts=$2; shift; }; shift; done
+c=$here/canned/$name
+if [ -f "$c.facts" ]; then cp "$c.facts" "$facts"; echo "likelier: facts dump written to $facts" >&2; fi
+[ -f "$c.mir" ] && cat "$c.mir" >&2
+[ -f "$c.stdout" ] && cat "$c.stdout"
+exit "$(cat "$c.status" 2>/dev/null || echo 0)"
+"""
+
+FACTS = "# night-facts-dump v1\nmeta n_classes = 1\nctor_layouts 1 = 0x1\narg_types 43:0 = 0x8000\n"
+MIR = """\
+func @s43 (formals=0) {
+    method.load v54 A_CELL, get, s43 -> ok b1(v55: obj{Function(s43)}), fail b2
+    v9 = method.load v54 B_CELL, get, s43 -> ok b1, fail b2
+}
+"""
+
+
+def mir(a=1000, b=1016):
+    return MIR.replace("A_CELL", str(a)).replace("B_CELL", str(b))
+
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = Path(d.name)
+        for side in ("old", "new"):
+            (self.tmp / side / "bin").mkdir(parents=True)
+            (self.tmp / side / "canned").mkdir()
+            shell = self.tmp / side / "bin/inproc-shell.sh"
+            shell.write_text(STUB)
+            shell.chmod(0o755)
+        # The green pair: equal facts and output, both cells moved by 8.
+        self.canned("old", "mir-ctor-init-prop", mir=mir())
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024))
+        self.out = self.tmp / "out"
+
+    def canned(self, side, name, facts=FACTS, mir=None, stdout="ok\n", status=None):
+        d = self.tmp / side / "canned"
+        for ext, text in (("facts", facts), ("mir", mir), ("stdout", stdout), ("status", status)):
+            f = d / f"{name}.{ext}"
+            if text is None:
+                f.unlink(missing_ok=True)
+            else:
+                f.write_text(text)
+
+    def write(self, name, text):
+        f = self.tmp / name
+        f.write_text(text)
+        return str(f)
+
+    def gate(self, progs=(PROP,), mode="default", shift="8", nomir=None, tables=None, doctor=None, args=None):
+        env = {k: v for k, v in os.environ.items() if k not in ("EXPECT_SHIFT", "NOCHANGE_DOCTOR")}
+        if shift is not None:
+            env["EXPECT_SHIFT"] = shift
+        if doctor is not None:
+            env["NOCHANGE_DOCTOR"] = doctor
+        if args is None:
+            args = [str(self.tmp / "old"), str(self.tmp / "new"), str(self.out), mode,
+                    self.write("manifest", "".join(p + "\n" for p in progs))]
+            if nomir is not None or tables is not None:
+                args.append(self.write("nomir", "".join(p + "\n" for p in nomir or ())))
+            if tables is not None:
+                args.append(self.write("tables", "".join(t + "\n" for t in tables)))
+        r = subprocess.run(["bash", str(GATE), *args], cwd=REPO, env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def assert_fails(self, text, **kw):
+        rc, out = self.gate(**kw)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(text, out)
+        return out
+
+    def test_01_equal_builds_with_the_expected_shift_pass(self):
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 of 1 manifest programs, 1 equal, 0 failed", out)
+        self.assertIn("2 method.load cell pairs checked, each moved by 8", out)
+
+    def test_02_refuses_without_expect_shift(self):
+        rc, out = self.gate(shift=None)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("refusing to run", out)
+        self.assertFalse(self.out.exists())
+
+    def test_03_a_wrong_expected_shift_fails(self):
+        self.assert_fails("moved by 8, expected 0", shift="0")
+
+    def test_04_one_cell_moved_by_another_amount_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1032))
+        self.assert_fails("method.load cell 1016 -> 1032, moved by 16, expected 8")
+
+    def test_05_a_different_number_of_method_load_lines_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir="".join(mir(1008, 1024).splitlines(True)[:2]) + "}\n")
+        self.assert_fails("method.load lines 2 -> 1")
+
+    def test_06_a_method_load_line_that_differs_past_its_address_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024).replace("ok b1, fail b2", "ok b1, fail b3"))
+        out = self.assert_fails("MIR differs")
+        self.assertNotIn("moved by", out.split("no-change gate")[0])
+
+    def test_07_another_mir_line_that_differs_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024).replace("formals=0", "formals=1"))
+        self.assert_fails("MIR differs")
+
+    def test_08_a_different_function_count_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024) + "func @s44 (formals=0) {\n}\n")
+        self.assert_fails("MIR function count 1 -> 2")
+
+    def test_09_facts_that_differ_fail(self):
+        self.canned("new", "mir-ctor-init-prop", facts=FACTS.replace("0x8000", "0x8001"), mir=mir(1008, 1024))
+        self.assert_fails("facts differ (diff-facts status 1)")
+
+    def test_10_program_output_that_differs_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024), stdout="not ok\n")
+        self.assert_fails("program output differs")
+
+    def test_11_a_run_that_exits_nonzero_fails(self):
+        self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1024), status="3")
+        out = self.assert_fails("the new run exited 3")
+        self.assertNotIn("the old run exited", out)
+
+    def test_12_a_run_that_leaves_no_facts_dump_fails(self):
+        self.canned("old", "mir-ctor-init-prop", facts=None, mir=mir())
+        self.assert_fails("the old run left no facts dump")
+
+    def test_13_a_program_with_no_mir_must_be_listed(self):
+        for side in ("old", "new"):
+            self.canned(side, "constant-strict-eq")
+        self.assert_fails("no MIR function (0 old, 0 new) and not listed in NOMIR", progs=(EQ,))
+        shutil.rmtree(self.out)
+        rc, out = self.gate(progs=(EQ, PROP), nomir=("night/constant-strict-eq",))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 of 2 manifest programs, 2 equal, 0 failed", out)
+
+    def test_14_a_listed_program_that_compiles_fails(self):
+        self.assert_fails("listed in NOMIR but compiles", nomir=("night/mir-ctor-init-prop",))
+
+    def test_15_a_manifest_with_no_mir_function_at_all_fails(self):
+        for side in ("old", "new"):
+            self.canned(side, "constant-strict-eq")
+        out = self.assert_fails("0 MIR functions compared", progs=(EQ,), nomir=("night/constant-strict-eq",))
+        self.assertNotIn("FAIL", out)
+
+    def test_16_a_required_table_with_no_row_fails(self):
+        out = self.assert_fails("FAIL table local_restamp: no row in any old dump of the manifest",
+                                tables=("ctor_layouts", "local_restamp"))
+        self.assertIn("table ctor_layouts: night/mir-ctor-init-prop", out)
+
+    def test_17_a_manifest_program_missing_from_the_tree_fails(self):
+        self.assert_fails("FAIL night/no-such-test: not in the working tree",
+                          progs=("tests/jit-test/night/no-such-test.js", PROP))
+
+    def test_18_usage_errors_exit_2(self):
+        old, new, out = str(self.tmp / "old"), str(self.tmp / "new"), str(self.out)
+        manifest = self.write("manifest", PROP + "\n")
+        self.tmp.joinpath("exists").mkdir()
+        cases = {
+            "4 arguments": [old, new, out, "default"],
+            "MODE on": [old, new, out, "on", manifest],
+            "OUT_DIR exists": [old, new, str(self.tmp / "exists"), "default", manifest],
+            "MANIFEST missing": [old, new, out, "default", str(self.tmp / "no-manifest")],
+            "TABLES unreadable": [old, new, out, "default", manifest, "/dev/null", str(self.tmp / "no-tables")],
+        }
+        for name, args in cases.items():
+            with self.subTest(name):
+                rc, text = self.gate(args=args)
+                self.assertEqual(rc, 2, text)
+                self.assertFalse(self.out.exists())
+
+    def test_19_mode_off_forces_the_pref_only_where_the_test_sets_none(self):
+        for side in ("old", "new"):
+            self.canned(side, "constant-strict-eq", mir=mir(1000, 1000))
+        self.canned("new", "constant-strict-eq", mir=mir(1008, 1008))
+        log = self.tmp / "new/args.log"
+        for mode, forced in (("off", True), ("default", False)):
+            with self.subTest(mode):
+                log.unlink(missing_ok=True)
+                shutil.rmtree(self.out, ignore_errors=True)
+                rc, out = self.gate(progs=(EQ, PROP), mode=mode)
+                self.assertEqual(rc, 0, out)
+                runs = dict(line.split(" ", 1) for line in log.read_text().splitlines())
+                self.assertEqual(PREF_OFF in runs["constant-strict-eq"], forced, runs)
+                self.assertNotIn(PREF_OFF, runs["mir-ctor-init-prop"])
+                self.assertIn("--setpref=experimental.inline_simple_field_initializers=true",
+                              runs["mir-ctor-init-prop"])
+
+    def test_20_the_doctor_turns_a_green_run_red(self):
+        out = self.assert_fails("DOCTORED", doctor="night/mir-ctor-init-prop|facts|s/0x8000/0x8001/")
+        self.assertIn("facts differ", out)
+        shutil.rmtree(self.out)
+        rc, out = self.gate(doctor="night/mir-ctor-init-prop|facts|s/0x9999/0x8001/")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("changed nothing", out)
+
+
+@unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
+class LiveGateTests(unittest.TestCase):
+    def test_21_a_build_against_itself_moves_no_cell(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            manifest = tmp / "manifest"
+            manifest.write_text(PROP + "\n")
+            for shift, rc_want in (("0", 0), ("8", 1)):
+                env = dict(os.environ, EXPECT_SHIFT=shift)
+                env.pop("NOCHANGE_DOCTOR", None)
+                r = subprocess.run(["bash", str(GATE), BUILD, BUILD, str(tmp / f"out{shift}"), "default",
+                                    str(manifest)], cwd=REPO, env=env, capture_output=True, text=True)
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, rc_want, out)
+                if shift == "0":
+                    pairs = int(out.split(" method.load cell pairs checked")[0].rsplit(" ", 1)[1])
+                    self.assertGreaterEqual(pairs, 1, out)
+                else:
+                    self.assertIn("moved by 0, expected 8", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
