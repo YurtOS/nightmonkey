@@ -2,7 +2,8 @@
 # usage: analyzeS.py LOG [VARIANT THRESHOLD]
 #   -- median over passes of per-pass best_ns, per (program, variant).
 # Rejects a log with a missing/duplicate cell, a nonzero status, a missing DONE line,
-# or identities that changed between start and end.
+# a DONE line that does not repeat the MATRIX line, or identities that changed between start
+# and end.
 # Where the matrix has Priv and Pub (and PrivSum and PubSum), also prints, per variant, the
 # per-pass ratio r_p = best_p(Priv) / best_p(Pub), its median and range (spec 8.7). With
 # VARIANT and THRESHOLD: a verdict line for that variant's median Priv/Pub, and exit status
@@ -15,8 +16,8 @@ for l in log:
     if m:
         ident.setdefault(m.group(2), {})[m.group(1)] = (m.group(3), m.group(4)); continue
     m = re.match(r'MATRIX passes (\d+) vars (.*) progs (.*)', l)
-    if m: matrix = (int(m.group(1)), m.group(2).split(), m.group(3).split()); continue
-    if l.startswith('DONE'): done = True; continue
+    if m: matrix = (int(m.group(1)), m.group(2).split(), m.group(3).split()); mline = l; continue
+    if l.startswith('DONE'): done = l; continue
     m = re.match(r'pass (\d+) build (\S+) prog (\S+) rc (\d+) load (\S+) :: (.*)', l)
     if m:
         k = (m.group(3), m.group(2), int(m.group(1)))
@@ -25,6 +26,7 @@ for l in log:
         if m.group(4) != '0' or not b: sys.exit(f'REJECT cell {k}: rc {m.group(4)} line {m.group(6)!r}')
         cells[k] = float(b.group(1))
 if not matrix or not done: sys.exit('REJECT no MATRIX or DONE line')
+if done != 'DONE' + mline[len('MATRIX'):]: sys.exit(f'REJECT DONE line does not repeat the MATRIX line: {done!r}')
 passes, vars_, progs = matrix
 for v in vars_:
     if v not in ident or ident[v].get('build') != ident[v].get('end'): sys.exit(f'REJECT identity of {v}')
