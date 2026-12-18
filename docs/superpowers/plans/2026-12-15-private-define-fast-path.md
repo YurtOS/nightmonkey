@@ -2186,8 +2186,8 @@ reported to the user by the coordinating session and are not user decisions.
   its bound (the census record above). Later plans write their stop conditions as
   `AGENTS.md` "Stop conditions in plans" says; a plan that marks such a condition `premise`
   lets a defect like this one go on after the notice, and one that does not stops. The fix:
-  a Rust case and a sixth night file, `private-check-typed.js` (`=40:1..1` twice; red: 40 slow calls at the
-  first site), then `paired_define` follows each operand through `box` and `weaken`.
+  a Rust case and a sixth night file, `private-check-typed.js` (`=40:1..1` twice; red: 40
+  slow calls at the first site), then `paired_define` follows each operand through `box` and `weaken`.
   **Task 4 therefore has two code commits**, and spec 6.1 and 8.3 are amended. None of the
   plan's fixtures could see it: all five use the initializer-function form, whose receiver
   is an untyped `this`.
