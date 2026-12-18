@@ -336,6 +336,12 @@ class GateTests(unittest.TestCase):
         self.assertIn("nochange: cannot read /dev/stdin (a regular file, or /dev/null)", out)
         self.assertFalse((d / "out").exists())
 
+    def test_27_facts_meta_rows_that_differ_fail(self):
+        # tools/diff-facts.py shows meta rows but does not compare them: the gate does.
+        self.canned("new", "mir-ctor-init-prop", facts=FACTS.replace("n_classes = 1", "n_classes = 2"),
+                    mir=mir(1008, 1024))
+        self.assert_fails("FAIL night/mir-ctor-init-prop: facts meta differs;")
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
