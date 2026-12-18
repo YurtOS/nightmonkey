@@ -92,21 +92,23 @@ class TimingTests(unittest.TestCase):
         shell = dict(re.findall(r"^build (\S+) shell (\S+)", text, re.M))
         end_a = re.search(r"^end a shell .*\n", text, re.M).group(0)
         cases = {
-            "a cell line removed": text.replace(cell, ""),
-            "a cell line duplicated": text.replace(cell, cell + cell),
-            "rc 1": text.replace(cell, cell.replace(" rc 0 ", " rc 1 ")),
-            "no DONE line": re.sub(r"^DONE .*\n", "", text, flags=re.M),
-            "an end identity changed": text.replace(end_a, end_a.replace(shell["a"], "0" * 16)),
-            "two variants with one shell": text.replace(shell["b"], shell["a"]),
+            "a cell line removed": (text.replace(cell, ""), "REJECT cells differ: missing [("),
+            "a cell line duplicated": (text.replace(cell, cell + cell), "REJECT duplicate cell ("),
+            "rc 1": (text.replace(cell, cell.replace(" rc 0 ", " rc 1 ")), ": rc 1 line "),
+            "no DONE line": (re.sub(r"^DONE .*\n", "", text, flags=re.M), "REJECT no MATRIX or DONE line"),
+            "an end identity changed": (text.replace(end_a, end_a.replace(shell["a"], "0" * 16)),
+                                        "REJECT identity of a"),
+            "two variants with one shell": (text.replace(shell["b"], shell["a"]), "REJECT equal shells among variants"),
         }
-        for name, damaged in cases.items():
+        for name, (damaged, reason) in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(damaged, text)
-                log = self.tmp / "damaged.log"
+                log = self.tmp / f"damaged-{name.replace(' ', '-')}.log"
                 log.write_text(damaged)
                 rc, out = run("python3", ANALYZE, log)
                 self.assertEqual(rc, 1, out)
-                self.assertIn("REJECT", out)
+                self.assertIn(reason, out)
+                self.assertTrue(out.startswith("REJECT "), out)
 
     def test_5_times_usage_errors_exit_2(self):
         # Each case in a fresh directory; none may create or touch a log.

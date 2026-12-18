@@ -196,21 +196,30 @@ class GateTests(unittest.TestCase):
                           progs=("tests/jit-test/night/no-such-test.js", PROP))
 
     def test_18_usage_errors_exit_2(self):
-        old, new, out = str(self.tmp / "old"), str(self.tmp / "new"), str(self.out)
-        manifest = self.write("manifest", PROP + "\n")
-        self.tmp.joinpath("exists").mkdir()
+        # Each case in a fresh directory, with its own message; none may create OUT_DIR.
+        old, new = str(self.tmp / "old"), str(self.tmp / "new")
         cases = {
-            "4 arguments": [old, new, out, "default"],
-            "MODE on": [old, new, out, "on", manifest],
-            "OUT_DIR exists": [old, new, str(self.tmp / "exists"), "default", manifest],
-            "MANIFEST missing": [old, new, out, "default", str(self.tmp / "no-manifest")],
-            "TABLES unreadable": [old, new, out, "default", manifest, "/dev/null", str(self.tmp / "no-tables")],
+            "4 arguments": (lambda d: [old, new, d / "out", "default"], "usage: EXPECT_SHIFT=N nochange-gate.sh"),
+            "MODE on": (lambda d: [old, new, d / "out", "on", d / "manifest"], "nochange: MODE is off or default"),
+            "OUT_DIR exists": (lambda d: [old, new, d / "exists", "default", d / "manifest"],
+                               "exists; give a fresh directory"),
+            "MANIFEST missing": (lambda d: [old, new, d / "out", "default", d / "no-manifest"],
+                                 "nochange: MANIFEST missing"),
+            "TABLES unreadable": (lambda d: [old, new, d / "out", "default", d / "manifest", "/dev/null",
+                                             d / "no-tables"], "nochange: cannot read"),
         }
-        for name, args in cases.items():
+        for name, (args, message) in cases.items():
             with self.subTest(name):
-                rc, text = self.gate(args=args)
-                self.assertEqual(rc, 2, text)
-                self.assertFalse(self.out.exists())
+                d = self.tmp / name.replace(" ", "-")
+                d.mkdir()
+                (d / "manifest").write_text(PROP + "\n")
+                (d / "exists").mkdir()
+                (d / "exists" / "sentinel").write_text("kept\n")
+                rc, out = self.gate(args=[str(a) for a in args(d)])
+                self.assertEqual(rc, 2, out)
+                self.assertIn(message, out)
+                self.assertFalse((d / "out").exists())
+                self.assertEqual([p.name for p in (d / "exists").iterdir()], ["sentinel"])
 
     def test_19_mode_off_forces_the_pref_only_where_the_test_sets_none(self):
         for side in ("old", "new"):
