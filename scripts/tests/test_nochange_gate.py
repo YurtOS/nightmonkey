@@ -290,18 +290,24 @@ class GateTests(unittest.TestCase):
                 self.assertIn(f"nochange: {paths[bad]} does not end in a newline", out)
                 self.assertFalse((d / "out").exists())
 
-    def test_24_whitespace_in_a_path_put_into_night_options_is_a_usage_error(self):
-        # The compiler splits NIGHT_OPTIONS on whitespace: --dump-facts OUT_DIR/PROGRAM.facts.
+    def test_24_a_path_put_into_night_options_must_be_printable_ascii_without_space(self):
+        # The compiler splits NIGHT_OPTIONS on whitespace, Unicode whitespace included:
+        # --dump-facts OUT_DIR/PROGRAM.facts. A no-break space (U+00A0) is not [[:space:]].
         old, new = str(self.tmp / "old"), str(self.tmp / "new")
+        out_msg = "nochange: OUT_DIR has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)"
+        line_msg = ("nochange: a MANIFEST line has a space or a byte outside printable ASCII "
+                    "(it goes into NIGHT_OPTIONS)")
         cases = {
-            "OUT_DIR": ("out dir", PROP + "\n", "nochange: OUT_DIR contains whitespace"),
-            "MANIFEST line": ("out", "tests/jit-test/night/a b.js\n", "nochange: a MANIFEST line contains whitespace"),
+            "OUT_DIR space": ("out dir", PROP + "\n", out_msg),
+            "OUT_DIR NBSP": ("out\u00a0dir", PROP + "\n", out_msg),
+            "MANIFEST line space": ("out", "tests/jit-test/night/a b.js\n", line_msg),
+            "MANIFEST line NBSP": ("out", "tests/jit-test/night/a\u00a0b.js\n", line_msg),
         }
         for kind, (out_name, manifest, message) in cases.items():
             with self.subTest(kind):
                 d = self.tmp / kind.replace(" ", "-")
                 d.mkdir()
-                (d / "manifest").write_text(manifest)
+                (d / "manifest").write_text(manifest, encoding="utf-8")
                 rc, out = self.gate(args=[old, new, str(d / out_name), "default", str(d / "manifest")])
                 self.assertEqual(rc, 2, out)
                 self.assertIn(message, out)
