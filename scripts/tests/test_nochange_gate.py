@@ -388,6 +388,46 @@ class GateTests(unittest.TestCase):
                                         tables=("ctor_layouts", name))
                 self.assertIn("1 required tables uncovered", out)
 
+    def run_in_root(self, out_dir, tables, extra_env=None):
+        # The gate in a directory that links the repository's scripts, tools and tests.
+        root = self.tmp / "root"
+        root.mkdir(exist_ok=True)
+        for name in ("scripts", "tools", "tests"):
+            if not (root / name).exists():
+                (root / name).symlink_to(REPO / name)
+        (root / "manifest").write_text(PROP + "\n")
+        (root / "tables").write_text("".join(t + "\n" for t in tables))
+        env = {k: v for k, v in os.environ.items() if k not in CLEARED + ("CDPATH",)}
+        env.update(EXPECT_SHIFT="8", **(extra_env or {}))
+        r = subprocess.run(["bash", str(GATE), str(self.tmp / "old"), str(self.tmp / "new"), out_dir, "default",
+                            "manifest", "/dev/null", "tables"], cwd=root, env=env, capture_output=True, text=True)
+        return root, r.returncode, r.stdout + r.stderr
+
+    def test_32_an_exported_cdpath_does_not_move_the_table_lookup(self):
+        # With CDPATH set, `cd o` goes to CDPATH's o (an empty directory here) and prints its
+        # path, which the lookup would take for a contributor of every table.
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "o").mkdir(parents=True)
+        for tables, rc_want in ((("ctor_layouts", "local_restamp"), 1), (("ctor_layouts",), 0)):
+            with self.subTest(tables=tables):
+                shutil.rmtree(self.tmp / "root", ignore_errors=True)
+                _, rc, out = self.run_in_root("o", tables, {"CDPATH": str(elsewhere)})
+                self.assertEqual(rc, rc_want, out)
+                self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
+                self.assertIn(f"{rc_want} required tables uncovered", out)
+                if rc_want:
+                    self.assertIn("FAIL table local_restamp: no row in any old dump of the manifest", out)
+
+    def test_33_an_out_dir_that_starts_with_a_dash_is_a_usage_error(self):
+        # `cd -` is the previous directory and `mkdir -x` an option.
+        for name in ("-", "-x"):
+            with self.subTest(name):
+                shutil.rmtree(self.tmp / "root", ignore_errors=True)
+                root, rc, out = self.run_in_root(name, ("ctor_layouts",))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("nochange: OUT_DIR starts with -", out)
+                self.assertFalse((root / name).exists())
+
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
 class LiveGateTests(unittest.TestCase):
