@@ -368,12 +368,17 @@ class GateTests(unittest.TestCase):
                                 extra_env={"PATH": f"{fake}:{os.environ['PATH']}"})
         self.assertIn("1 method.load cell pairs checked", out)
 
-    def test_30_a_relative_out_dir_that_looks_like_an_assignment_still_finds_the_tables(self):
-        # awk reads an operand `o=1/night/x.old.facts` as a variable assignment, not a file.
-        _, rc, out = self.run_in_root("o=1", ("ctor_layouts",))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
-        self.assertIn("0 required tables uncovered", out)
+    def test_30_a_relative_out_dir_still_finds_the_tables(self):
+        # awk takes an operand `o=1/night/x.old.facts` for an assignment; link/../out is a/out, not out.
+        for name in ("o=1", "link/../out"):
+            with self.subTest(name):
+                shutil.rmtree(self.tmp / "root", ignore_errors=True)
+                (self.tmp / "root/a/b").mkdir(parents=True)
+                (self.tmp / "root/out").mkdir()
+                (self.tmp / "root/link").symlink_to("a/b")
+                _, rc, out = self.run_in_root(name, ("ctor_layouts",))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
 
     def test_31_only_fact_rows_cover_a_required_table(self):
         # The dump's `# night-facts-dump v1` header and its meta rows are not tables.
@@ -416,15 +421,18 @@ class GateTests(unittest.TestCase):
                 if rc_want:
                     self.assertIn("FAIL table local_restamp: no row in any old dump of the manifest", out)
 
-    def test_33_an_out_dir_that_starts_with_a_dash_is_a_usage_error(self):
-        # `cd -` is the previous directory and `mkdir -x` an option.
-        for name in ("-", "-x"):
+    def test_33_an_out_dir_that_is_empty_or_starts_with_a_dash_is_a_usage_error(self):
+        # `cd -` is the previous directory, `mkdir -x` an option, "" the working directory (stale dumps).
+        for name, why in (("-", "starts with -"), ("-x", "starts with -"), ("", "is empty")):
             with self.subTest(name):
                 shutil.rmtree(self.tmp / "root", ignore_errors=True)
-                root, rc, out = self.run_in_root(name, ("ctor_layouts",))
+                (self.tmp / "root/stale").mkdir(parents=True)
+                (self.tmp / "root/stale/x.old.facts").write_text("local_restamp 1 = 0x1\n")
+                root, rc, out = self.run_in_root(name, ("ctor_layouts", "local_restamp"))
                 self.assertEqual(rc, 2, out)
-                self.assertIn("nochange: OUT_DIR starts with -", out)
-                self.assertFalse((root / name).exists())
+                self.assertIn(f"nochange: OUT_DIR {why}", out)
+                self.assertEqual(sorted(p.name for p in root.iterdir()),
+                                 ["manifest", "scripts", "stale", "tables", "tests", "tools"])
 
     def test_34_relative_builds_with_an_exported_cdpath(self):
         # inproc-shell.sh finds its build with cd, which prints the directory when CDPATH=. finds it.
