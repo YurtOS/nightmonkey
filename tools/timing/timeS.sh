@@ -10,6 +10,7 @@
 # with analyzeS.py. Exit 0: the matrix ran to its end (a failed run is a cell with rc != 0,
 # which analyzeS.py rejects). Exit 2: usage.
 set -u
+unset CDPATH  # cd would print a directory it finds through CDPATH, here and in the runs
 [ $# -ge 4 ] || { echo "usage: timeS.sh LOG PASSES VARIANTS PROG..." >&2; exit 2; }
 [[ $3 != *$'\n'* ]] || { echo "timeS: VARIANTS contains a newline" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
