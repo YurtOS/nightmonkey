@@ -51,7 +51,7 @@ class TimingTests(unittest.TestCase):
 
     def variant(self, name, ns):
         d = self.tmp / name
-        d.mkdir()
+        d.mkdir(parents=True)
         (d / "inproc-shell.sh").write_text(STUB)
         (d / "ns").write_text("".join(f"{p} {x}\n" for p, x in ns.items()))  # x: "NS" or "NS STATUS"
         (d / "js-inproc").write_text(f"shell of {name}\n")
@@ -97,8 +97,7 @@ class TimingTests(unittest.TestCase):
             "a cell line duplicated": (text.replace(cell, cell + cell), "REJECT duplicate cell ("),
             "rc 1": (text.replace(cell, cell.replace(" rc 0 ", " rc 1 ")), ": rc 1 line "),
             "no DONE line": (re.sub(r"^DONE .*\n", "", text, flags=re.M), "REJECT no MATRIX or DONE line"),
-            "an end identity changed": (text.replace(end_a, end_a.replace(shell["a"], "0" * 16)),
-                                        "REJECT identity of a"),
+            "an end identity changed": (text.replace(end_a, end_a.replace(shell["a"], "0" * 16)), "REJECT identity of a"),
             "two variants with one shell": (text.replace(shell["b"], shell["a"]), "REJECT equal shells among variants"),
             # A one-pass MATRIX, its cells, and a DONE line that says two passes ran.
             "DONE says more passes than MATRIX": (
@@ -138,12 +137,8 @@ class TimingTests(unittest.TestCase):
         for name, (args, env, message) in cases.items():
             with self.subTest(name):
                 d = self.tmp / f"usage-{len(list(self.tmp.glob('usage-*')))}"
-                d.mkdir()
-                bare = d / "bare"
-                bare.mkdir()
-                for f in ("inproc-shell.sh", "wasm-jit-runner"):
-                    (bare / f).write_text("")
-                    (bare / f).chmod(0o755)
+                bare = self.variant(f"{d.name}/bare", {})
+                (bare / "js-inproc").unlink()
                 log = d / "new.log"
                 if name == "LOG exists":
                     log.write_text("sentinel\n")
@@ -212,6 +207,16 @@ class TimingTests(unittest.TestCase):
         rc, out = run("python3", ANALYZE, self.tmp / "cd.log")
         self.assertEqual(rc, 0, out)
         self.assertIn("OK: 4 cells", out)
+
+    def test_13_a_variant_dir_with_a_dotdot_component_is_a_usage_error(self):
+        # With link -> x/a, link/../b is x/b to the checks but b to cd: b would run, labelled as checked.
+        self.variant("x/b", {"Priv": 100.0, "Pub": 100.0})
+        (self.tmp / "x/a").mkdir()
+        (self.tmp / "link").symlink_to("x/a")
+        rc, out = run("bash", TIMES, self.tmp / "dd.log", 1, f"a={self.a},b={self.tmp}/link/../b", "Priv", "Pub")
+        self.assertEqual(rc, 2, out)
+        self.assertIn(f"timeS: variant b DIR {self.tmp}/link/../b contains a .. component", out)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["a", "b", "link", "x"])
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")

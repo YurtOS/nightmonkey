@@ -93,7 +93,7 @@ class GateTests(unittest.TestCase):
         return str(f)
 
     def gate(self, progs=(PROP,), mode="default", shift="8", nomir=None, tables=None, doctor=None, args=None,
-             extra_env=None):
+             extra_env=None, stdin=None):
         env = {k: v for k, v in os.environ.items() if k not in CLEARED}
         env.update(extra_env or {})
         if shift is not None:
@@ -107,7 +107,7 @@ class GateTests(unittest.TestCase):
                 args.append(self.write("nomir", "".join(p + "\n" for p in nomir or ())))
             if tables is not None:
                 args.append(self.write("tables", "".join(t + "\n" for t in tables)))
-        r = subprocess.run(["bash", str(GATE), *args], cwd=REPO, env=env, capture_output=True, text=True)
+        r = subprocess.run(["bash", str(GATE), *args], cwd=REPO, env=env, input=stdin, capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
     def assert_fails(self, text, **kw):
@@ -208,10 +208,8 @@ class GateTests(unittest.TestCase):
         cases = {
             "4 arguments": (lambda d: [old, new, d / "out", "default"], "usage: EXPECT_SHIFT=N nochange-gate.sh"),
             "MODE on": (lambda d: [old, new, d / "out", "on", d / "manifest"], "nochange: MODE is off or default"),
-            "OUT_DIR exists": (lambda d: [old, new, d / "exists", "default", d / "manifest"],
-                               "exists; give a fresh directory"),
-            "MANIFEST missing": (lambda d: [old, new, d / "out", "default", d / "no-manifest"],
-                                 "nochange: MANIFEST missing"),
+            "OUT_DIR exists": (lambda d: [old, new, d / "exists", "default", d / "manifest"], "exists; give a fresh directory"),
+            "MANIFEST missing": (lambda d: [old, new, d / "out", "default", d / "no-manifest"], "nochange: MANIFEST missing"),
             "TABLES unreadable": (lambda d: [old, new, d / "out", "default", d / "manifest", "/dev/null",
                                              d / "no-tables"], "nochange: cannot read"),
         }
@@ -282,13 +280,10 @@ class GateTests(unittest.TestCase):
             with self.subTest(kind):
                 d = self.tmp / kind.replace(" ", "-")
                 d.mkdir()
-                paths = []
-                for name, text in zip(("manifest", "nomir", "tables"), texts):
-                    if text == "/dev/null":
-                        paths.append(text)
-                    else:
-                        (d / name).write_text(text)
-                        paths.append(str(d / name))
+                paths = [t if t == "/dev/null" else str(d / n) for n, t in zip(("manifest", "nomir", "tables"), texts)]
+                for path, text in zip(paths, texts):
+                    if path != text:
+                        Path(path).write_text(text)
                 rc, out = self.gate(args=[old, new, str(d / "out"), "default", *paths])
                 if bad is None:
                     self.assertEqual(rc, 0, out)
@@ -301,9 +296,8 @@ class GateTests(unittest.TestCase):
         # The compiler splits NIGHT_OPTIONS on whitespace, Unicode whitespace included:
         # --dump-facts OUT_DIR/PROGRAM.facts. A no-break space (U+00A0) is not [[:space:]].
         old, new = str(self.tmp / "old"), str(self.tmp / "new")
-        out_msg = "nochange: OUT_DIR has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)"
-        line_msg = ("nochange: a MANIFEST line has a space or a byte outside printable ASCII "
-                    "(it goes into NIGHT_OPTIONS)")
+        out_msg, line_msg = (f"nochange: {w} has a space or a byte outside printable ASCII (it goes into NIGHT_OPTIONS)"
+                             for w in ("OUT_DIR", "a MANIFEST line"))
         cases = {
             "OUT_DIR space": ("out dir", PROP + "\n", out_msg),
             "OUT_DIR NBSP": ("out\u00a0dir", PROP + "\n", out_msg),
@@ -335,13 +329,9 @@ class GateTests(unittest.TestCase):
         d = self.tmp / "stdin"
         d.mkdir()
         (d / "manifest").write_text(PROP + "\n")
-        env = {k: v for k, v in os.environ.items() if k not in CLEARED}
-        env["EXPECT_SHIFT"] = "8"
-        r = subprocess.run(["bash", str(GATE), str(self.tmp / "old"), str(self.tmp / "new"), str(d / "out"),
-                            "default", str(d / "manifest"), "/dev/null", "/dev/stdin"],
-                           cwd=REPO, env=env, input="local_restamp\n", capture_output=True, text=True)
-        out = r.stdout + r.stderr
-        self.assertEqual(r.returncode, 2, out)
+        rc, out = self.gate(args=[str(self.tmp / "old"), str(self.tmp / "new"), str(d / "out"), "default",
+                                  str(d / "manifest"), "/dev/null", "/dev/stdin"], stdin="local_restamp\n")
+        self.assertEqual(rc, 2, out)
         self.assertIn("nochange: cannot read /dev/stdin (a regular file, or /dev/null)", out)
         self.assertFalse((d / "out").exists())
 
@@ -368,17 +358,11 @@ class GateTests(unittest.TestCase):
                                 extra_env={"PATH": f"{fake}:{os.environ['PATH']}"})
         self.assertIn("1 method.load cell pairs checked", out)
 
-    def test_30_a_relative_out_dir_still_finds_the_tables(self):
-        # awk takes an operand `o=1/night/x.old.facts` for an assignment; link/../out is a/out, not out.
-        for name in ("o=1", "link/../out"):
-            with self.subTest(name):
-                shutil.rmtree(self.tmp / "root", ignore_errors=True)
-                (self.tmp / "root/a/b").mkdir(parents=True)
-                (self.tmp / "root/out").mkdir()
-                (self.tmp / "root/link").symlink_to("a/b")
-                _, rc, out = self.run_in_root(name, ("ctor_layouts",))
-                self.assertEqual(rc, 0, out)
-                self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
+    def test_30_a_relative_out_dir_that_looks_like_an_assignment_still_finds_the_tables(self):
+        # awk takes an operand `o=1/night/x.old.facts` for an assignment, not a file.
+        _, rc, out = self.run_in_root("o=1", ("ctor_layouts",))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
 
     def test_31_only_fact_rows_cover_a_required_table(self):
         # The dump's `# night-facts-dump v1` header and its meta rows are not tables.
@@ -389,7 +373,7 @@ class GateTests(unittest.TestCase):
                                         tables=("ctor_layouts", name))
                 self.assertIn("1 required tables uncovered", out)
 
-    def run_in_root(self, out_dir, tables, extra_env=None, rel=False):
+    def run_in_root(self, out_dir, tables, extra_env=None, rel=False, builds=None):
         # The gate in a directory that links the repository's scripts, tools and tests.
         root = self.tmp / "root"
         root.mkdir(exist_ok=True)
@@ -401,7 +385,7 @@ class GateTests(unittest.TestCase):
         (root / "tables").write_text("".join(t + "\n" for t in tables))
         env = {k: v for k, v in os.environ.items() if k not in CLEARED + ("CDPATH",)}
         env.update(EXPECT_SHIFT="8", **(extra_env or {}))
-        builds = ["old", "new"] if rel else [str(self.tmp / "old"), str(self.tmp / "new")]
+        builds = builds or (["old", "new"] if rel else [str(self.tmp / "old"), str(self.tmp / "new")])
         r = subprocess.run(["bash", str(GATE), *builds, out_dir, "default",
                             "manifest", "/dev/null", "tables"], cwd=root, env=env, capture_output=True, text=True)
         return root, r.returncode, r.stdout + r.stderr
@@ -421,18 +405,27 @@ class GateTests(unittest.TestCase):
                 if rc_want:
                     self.assertIn("FAIL table local_restamp: no row in any old dump of the manifest", out)
 
-    def test_33_an_out_dir_that_is_empty_or_starts_with_a_dash_is_a_usage_error(self):
-        # `cd -` is the previous directory, `mkdir -x` an option, "" the working directory (stale dumps).
-        for name, why in (("-", "starts with -"), ("-x", "starts with -"), ("", "is empty")):
-            with self.subTest(name):
+    def test_33_an_unsafe_out_dir_or_build_path_is_a_usage_error(self):
+        # `cd -` is the previous directory, `mkdir -x` an option; "" and missing/../existing hold stale dumps;
+        # with link -> a/b, link/../new is a/new (the old build) to exec but new to the build's own cd.
+        dd = "contains a .. component"
+        for i, path, why in ((2, "-", "starts with -"), (2, "-x", "starts with -"), (2, "", "is empty"),
+                             (2, "missing/../existing", f"missing/../existing {dd}"),
+                             (0, "link/../new", f"link/../new {dd}"), (1, "link/../old", f"link/../old {dd}")):
+            with self.subTest(path):
                 shutil.rmtree(self.tmp / "root", ignore_errors=True)
-                (self.tmp / "root/stale").mkdir(parents=True)
-                (self.tmp / "root/stale/x.old.facts").write_text("local_restamp 1 = 0x1\n")
-                root, rc, out = self.run_in_root(name, ("ctor_layouts", "local_restamp"))
+                (self.tmp / "root/existing/stale").mkdir(parents=True)
+                (self.tmp / "root/existing/stale/x.old.facts").write_text("local_restamp 1 = 0x1\n")
+                (self.tmp / "root/a/b").mkdir(parents=True)
+                for link, target in (("link", "a/b"), ("a/new", self.tmp / "old"), ("a/old", self.tmp / "new")):
+                    (self.tmp / "root" / link).symlink_to(target)
+                args = [path if j == i else x for j, x in enumerate(("old", "new", "out"))]
+                root, rc, out = self.run_in_root(args[2], ("ctor_layouts", "local_restamp"), rel=True, builds=args[:2])
                 self.assertEqual(rc, 2, out)
-                self.assertIn(f"nochange: OUT_DIR {why}", out)
-                self.assertEqual(sorted(p.name for p in root.iterdir()),
-                                 ["manifest", "scripts", "stale", "tables", "tests", "tools"])
+                self.assertIn(f"nochange: {('OLD_BUILD', 'NEW_BUILD', 'OUT_DIR')[i]} {why}", out)
+                self.assertEqual(sorted(p.name for p in root.iterdir()), ["a", "existing", "link", "manifest", "new",
+                                                                         "old", "scripts", "tables", "tests", "tools"])
+                self.assertEqual([p.name for p in (root / "existing").iterdir()], ["stale"])
 
     def test_34_relative_builds_with_an_exported_cdpath(self):
         # inproc-shell.sh finds its build with cd, which prints the directory when CDPATH=. finds it.
