@@ -2090,7 +2090,7 @@ reported to the user by the coordinating session and are not user decisions.
   was asked twice and did not pick, and the coordinating session told the user that it
   proceeds with this default unless they object. If the user or the reviewers want the
   per-block rule in `tools/census-check.py`, it is a third task for PR T and goes to the
-  user. Closed by #<this PR>: the gate, the analyzer, the timing script and the timed
+  user. Closed by #113: the gate, the analyzer, the timing script and the timed
   programs are in the repository; `stamp-blocks.py` and the one-off launchers stay in the
   evidence archive (#53).
 - **D14. The allocator has two tests in two tasks.** Spec 9 task 1 says "the allocator's
