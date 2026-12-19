@@ -3,13 +3,13 @@
 
 usage: test-build-level.py BUILD_DIR
 
-scripts/tests/test_no_test_hooks.py and test_census_check.py skip what they
-cannot run (no NIGHT_TEST_BUILD; a build without NIGHT_TEST_HOOKS). On the
-build hosted CI makes nothing may be skipped, so this fails unless exactly
-EXPECTED tests ran, none was skipped and all passed (an expected failure
-is not a pass either): a suite that did not load, ran nothing or skipped is
-not a pass. EXPECTED is a written number on purpose: adding a test without
-changing it fails here.
+scripts/tests/test_no_test_hooks.py, test_census_check.py,
+test_nochange_gate.py and test_timing.py skip what they cannot run (no
+NIGHT_TEST_BUILD; a build without NIGHT_TEST_HOOKS). On the build hosted CI
+makes nothing may be skipped, so this fails unless exactly EXPECTED tests ran,
+none was skipped and all passed (an expected failure is not a pass either): a
+suite that did not load, ran nothing or skipped is not a pass. EXPECTED is a
+written number on purpose: adding a test without changing it fails here.
 """
 
 import os
@@ -17,8 +17,9 @@ import sys
 import unittest
 from pathlib import Path
 
-MODULES = ["scripts.tests.test_no_test_hooks", "scripts.tests.test_census_check"]
-EXPECTED = 24
+MODULES = ["scripts.tests.test_no_test_hooks", "scripts.tests.test_census_check",
+           "scripts.tests.test_nochange_gate", "scripts.tests.test_timing"]
+EXPECTED = 71
 
 
 def main():
