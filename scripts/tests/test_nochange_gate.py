@@ -369,19 +369,8 @@ class GateTests(unittest.TestCase):
 
     def test_30_a_relative_out_dir_that_looks_like_an_assignment_still_finds_the_tables(self):
         # awk reads an operand `o=1/night/x.old.facts` as a variable assignment, not a file.
-        # The gate runs in a directory that links the repository's scripts, tools and tests.
-        root = self.tmp / "root"
-        root.mkdir()
-        for name in ("scripts", "tools", "tests"):
-            (root / name).symlink_to(REPO / name)
-        (root / "manifest").write_text(PROP + "\n")
-        (root / "tables").write_text("ctor_layouts\n")
-        env = {k: v for k, v in os.environ.items() if k not in CLEARED}
-        env["EXPECT_SHIFT"] = "8"
-        r = subprocess.run(["bash", str(GATE), str(self.tmp / "old"), str(self.tmp / "new"), "o=1", "default",
-                            "manifest", "/dev/null", "tables"], cwd=root, env=env, capture_output=True, text=True)
-        out = r.stdout + r.stderr
-        self.assertEqual(r.returncode, 0, out)
+        _, rc, out = self.run_in_root("o=1", ("ctor_layouts",))
+        self.assertEqual(rc, 0, out)
         self.assertIn("table ctor_layouts: night/mir-ctor-init-prop\n", out)
         self.assertIn("0 required tables uncovered", out)
 
