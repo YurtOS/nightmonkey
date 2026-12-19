@@ -388,18 +388,20 @@ class GateTests(unittest.TestCase):
                                         tables=("ctor_layouts", name))
                 self.assertIn("1 required tables uncovered", out)
 
-    def run_in_root(self, out_dir, tables, extra_env=None):
+    def run_in_root(self, out_dir, tables, extra_env=None, rel=False):
         # The gate in a directory that links the repository's scripts, tools and tests.
         root = self.tmp / "root"
         root.mkdir(exist_ok=True)
-        for name in ("scripts", "tools", "tests"):
+        for name, target in [(n, REPO / n) for n in ("scripts", "tools", "tests")] + rel * [("old", self.tmp / "old"),
+                                                                                              ("new", self.tmp / "new")]:
             if not (root / name).exists():
-                (root / name).symlink_to(REPO / name)
+                (root / name).symlink_to(target)
         (root / "manifest").write_text(PROP + "\n")
         (root / "tables").write_text("".join(t + "\n" for t in tables))
         env = {k: v for k, v in os.environ.items() if k not in CLEARED + ("CDPATH",)}
         env.update(EXPECT_SHIFT="8", **(extra_env or {}))
-        r = subprocess.run(["bash", str(GATE), str(self.tmp / "old"), str(self.tmp / "new"), out_dir, "default",
+        builds = ["old", "new"] if rel else [str(self.tmp / "old"), str(self.tmp / "new")]
+        r = subprocess.run(["bash", str(GATE), *builds, out_dir, "default",
                             "manifest", "/dev/null", "tables"], cwd=root, env=env, capture_output=True, text=True)
         return root, r.returncode, r.stdout + r.stderr
 
@@ -427,6 +429,15 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(rc, 2, out)
                 self.assertIn("nochange: OUT_DIR starts with -", out)
                 self.assertFalse((root / name).exists())
+
+    def test_34_relative_builds_with_an_exported_cdpath(self):
+        # inproc-shell.sh finds its build with cd, which prints the directory when CDPATH=. finds it.
+        for cdpath in ("", "."):
+            with self.subTest(cdpath=cdpath):
+                shutil.rmtree(self.tmp / "root", ignore_errors=True)
+                _, rc, out = self.run_in_root("out", ("ctor_layouts",), {"CDPATH": cdpath}, rel=True)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("1 of 1 manifest programs, 1 equal, 0 failed", out)
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")

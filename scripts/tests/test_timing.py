@@ -33,10 +33,10 @@ exit "$(grep "^$name " "$here/ns" | cut -d' ' -f3 | grep . || echo 0)"
 CLEARED = ("S2_CPU", "NIGHT_WASM_SHELL", "NIGHT_RUNNER", "NIGHT_CACHE_DIR", "NIGHT_OPTIONS")
 
 
-def run(*args, env=None):
+def run(*args, env=None, cwd=None):
     e = {k: v for k, v in os.environ.items() if k not in CLEARED}
     e.update(env or {})
-    r = subprocess.run([str(a) for a in args], capture_output=True, text=True, env=e)
+    r = subprocess.run([str(a) for a in args], capture_output=True, text=True, env=e, cwd=cwd)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -202,6 +202,16 @@ class TimingTests(unittest.TestCase):
         self.assertIn("usage: analyzeS.py LOG [VARIANT THRESHOLD]", out)
         self.assertNotIn("Traceback", out)
         self.assertNotIn("OK:", out)
+
+    def test_12_relative_paths_with_an_exported_cdpath(self):
+        # cd prints the directory when CDPATH=. finds it: the script's and a variant's.
+        (self.tmp / "tools").symlink_to(REPO / "tools")
+        rc, out = run("bash", "tools/timing/timeS.sh", "cd.log", 1, "a=a,b=b", "Priv", "Pub", env={"CDPATH": "."},
+                      cwd=self.tmp)
+        self.assertEqual(rc, 0, out)
+        rc, out = run("python3", ANALYZE, self.tmp / "cd.log")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("OK: 4 cells", out)
 
 
 @unittest.skipUnless(BUILD, "NIGHT_TEST_BUILD is not set")
