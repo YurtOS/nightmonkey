@@ -49,6 +49,8 @@ shift_want=${EXPECT_SHIFT:-}
 case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; exit 2 ;; esac
 [ -e "$out" ] && { echo "nochange: $out exists; give a fresh directory" >&2; exit 2; }
 [[ $out != -* ]] || { echo "nochange: OUT_DIR starts with - (cd and mkdir would take it for an option)" >&2; exit 2; }
+# The runner writes no facts dump to a relative --dump-facts path: make OUT_DIR absolute.
+case $out in /*) ;; *) out=$PWD/$out ;; esac
 [ -s "$manifest" ] || { echo "nochange: MANIFEST missing" >&2; exit 2; }
 # Fail closed: an input that was named and is not a readable regular file (a pipe would be
 # drained by the check below), or whose last line has no newline (`read` and `wc -l`
