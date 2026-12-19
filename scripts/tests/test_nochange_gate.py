@@ -121,14 +121,20 @@ class GateTests(unittest.TestCase):
         self.assertIn("1 of 1 manifest programs, 1 equal, 0 failed", out)
         self.assertIn("2 method.load cell pairs checked, each moved by 8", out)
 
-    def test_02_refuses_without_expect_shift(self):
-        rc, out = self.gate(shift=None)
-        self.assertEqual(rc, 2, out)
-        self.assertIn("refusing to run", out)
-        self.assertFalse(self.out.exists())
+    def test_02_refuses_without_a_canonical_expect_shift(self):
+        # The shift is compared as text: 00, 08 and -0 would never equal a computed 0 or 8.
+        for shift in (None, "00", "08", "-0"):
+            with self.subTest(shift=shift):
+                shutil.rmtree(self.out, ignore_errors=True)
+                rc, out = self.gate(shift=shift)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("refusing to run", out)
+                self.assertFalse(self.out.exists())
 
     def test_03_a_wrong_expected_shift_fails(self):
-        self.assert_fails("moved by 8, expected 0", shift="0")
+        for shift in ("0", "-8"):
+            shutil.rmtree(self.out, ignore_errors=True)
+            self.assert_fails(f"moved by 8, expected {shift};", shift=shift)
 
     def test_04_one_cell_moved_by_another_amount_fails(self):
         self.canned("new", "mir-ctor-init-prop", mir=mir(1008, 1032))
