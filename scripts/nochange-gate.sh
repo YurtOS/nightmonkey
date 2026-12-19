@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # usage: EXPECT_SHIFT=N scripts/nochange-gate.sh OLD_BUILD NEW_BUILD OUT_DIR MODE MANIFEST [NOMIR [TABLES]]
+# OLD_BUILD, NEW_BUILD and OUT_DIR may not have a .. component.
 # The no-change gate: every program of MANIFEST runs on two builds, and its facts dump,
 # its output and its --dump-mir text must be equal. Run from the repository root.
 # Exit 0: every program equal and every required table covered. 1: a difference. 2: usage.
@@ -47,6 +48,8 @@ doctor=${NOCHANGE_DOCTOR:-}
 shift_want=${EXPECT_SHIFT:-}
 [[ $shift_want =~ ^(0|-?[1-9][0-9]*)$ ]] || { echo "nochange: EXPECT_SHIFT is not set to an integer; refusing to run" >&2; exit 2; }
 case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; exit 2 ;; esac
+# A .. component is resolved logically by cd and physically by the kernel: refused.
+for a in "OLD_BUILD $old" "NEW_BUILD $new" "OUT_DIR $out"; do [[ /${a#* }/ != */../* ]] || { echo "nochange: $a contains a .. component" >&2; exit 2; }; done
 [ -e "$out" ] && { echo "nochange: $out exists; give a fresh directory" >&2; exit 2; }
 [ -n "$out" ] || { echo "nochange: OUT_DIR is empty" >&2; exit 2; }
 [[ $out != -* ]] || { echo "nochange: OUT_DIR starts with - (cd and mkdir would take it for an option)" >&2; exit 2; }

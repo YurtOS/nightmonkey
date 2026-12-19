@@ -2,7 +2,7 @@
 # usage: timeS.sh LOG PASSES VARIANTS PROG...
 #   LOG:      the log to write; must not exist.
 #   VARIANTS: comma list of NAME=DIR. DIR holds inproc-shell.sh, js-inproc and wasm-jit-runner
-#             (a build's bin directory, or a copy of one).
+#             (a build's bin directory, or a copy of one), with no .. component.
 #   PROG:     a program of tools/timing/progs by name (Priv is progs/Priv.js).
 # Each pass runs every program once per variant in a fresh process; program order rotates and
 # variant order rotates per pass. The log starts and ends with the identities of the binaries.
@@ -26,6 +26,7 @@ vars=(); dirs=()
 for s in "${specs[@]}"; do
   v=${s%%=*} d=${s#*=}
   [ "$v" != "$s" ] && [ -n "$v" ] || { echo "timeS: variant '$s' is not NAME=DIR" >&2; exit 2; }
+  [[ /$d/ != */../* ]] || { echo "timeS: variant $v DIR $d contains a .. component (cd and the kernel resolve it differently)" >&2; exit 2; }
   [[ $v =~ ^[A-Za-z0-9._-]+$ ]] || { echo "timeS: variant name '$v' has a character outside [A-Za-z0-9._-]" >&2; exit 2; }
   [[ " ${vars[*]} " != *" $v "* ]] || { echo "timeS: variant name '$v' given twice" >&2; exit 2; }
   for f in inproc-shell.sh js-inproc wasm-jit-runner; do
