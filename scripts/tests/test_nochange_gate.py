@@ -40,7 +40,8 @@ echo "$name $*" >> "$here/args.log"
 set -- $NIGHT_OPTIONS
 while [ $# -gt 0 ]; do [ "$1" = --dump-facts ] && { facts=$2; shift; }; shift; done
 c=$src/canned/$name
-if [ -f "$c.facts" ]; then cp "$c.facts" "$facts"; echo "likelier: facts dump written to $facts" >&2; fi
+# The real runner writes no dump to a relative --dump-facts path; neither does the stub.
+if [ -f "$c.facts" ] && [ "${facts#/}" != "$facts" ]; then cp "$c.facts" "$facts"; echo "likelier: facts dump written to $facts" >&2; fi
 [ -f "$c.mir" ] && cat "$c.mir" >&2
 [ -f "$c.stdout" ] && cat "$c.stdout"
 exit "$(cat "$c.status" 2>/dev/null || echo 0)"
