@@ -40,6 +40,7 @@
 #             "PROGRAM|nomir|" empties the MIR text of BOTH sides of that program instead
 #             (the control for "a program with no MIR that is not listed fails").
 set -u
+unset CDPATH  # cd would print a directory it finds through CDPATH, here and in inproc-shell.sh
 [ $# -ge 5 ] && [ $# -le 7 ] || { echo "usage: EXPECT_SHIFT=N nochange-gate.sh OLD_BUILD NEW_BUILD OUT_DIR MODE MANIFEST [NOMIR [TABLES]]" >&2; exit 2; }
 old=$1 new=$2 out=$3 mode=$4 manifest=$5 nomir=${6:-/dev/null} tables=${7:-/dev/null}
 doctor=${NOCHANGE_DOCTOR:-}
