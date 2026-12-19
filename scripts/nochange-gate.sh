@@ -48,6 +48,7 @@ shift_want=${EXPECT_SHIFT:-}
 [[ $shift_want =~ ^(0|-?[1-9][0-9]*)$ ]] || { echo "nochange: EXPECT_SHIFT is not set to an integer; refusing to run" >&2; exit 2; }
 case $mode in off|default) ;; *) echo "nochange: MODE is off or default" >&2; exit 2 ;; esac
 [ -e "$out" ] && { echo "nochange: $out exists; give a fresh directory" >&2; exit 2; }
+[ -n "$out" ] || { echo "nochange: OUT_DIR is empty" >&2; exit 2; }
 [[ $out != -* ]] || { echo "nochange: OUT_DIR starts with - (cd and mkdir would take it for an option)" >&2; exit 2; }
 # The runner writes no facts dump to a relative --dump-facts path: make OUT_DIR absolute.
 case $out in /*) ;; *) out=$PWD/$out ;; esac
@@ -156,7 +157,7 @@ want=$(wc -l < "$manifest")
 uncovered=0
 while IFS= read -r tb; do
   [ -n "$tb" ] || continue
-  who=$(cd -- "$out" && find . -type f -name '*.old.facts' -print0 | LC_ALL=C sort -z | T=$tb xargs -0 awk '!/^#/ && $1 != "meta" && $1 == ENVIRON["T"] { print FILENAME; exit }' | head -1)
+  who=$(cd -P -- "$out" && find . -type f -name '*.old.facts' -print0 | LC_ALL=C sort -z | T=$tb xargs -0 awk '!/^#/ && $1 != "meta" && $1 == ENVIRON["T"] { print FILENAME; exit }' | head -1)
   if [ -n "$who" ]; then who=${who#./}; echo "table $tb: ${who%.old.facts}"; else uncovered=$((uncovered + 1)); echo "FAIL table $tb: no row in any old dump of the manifest"; fi
 done < "$tables"
 echo "no-change gate ($mode): $n of $want manifest programs, $((n - bad)) equal, $bad failed; pref cohorts: forced off $forced, own true $owntrue, own false $ownfalse; $funcs MIR functions compared; $pairs method.load cell pairs checked, each moved by $shift_want ($cells addresses masked on the new side); $nofunc programs with none (each must be listed in NOMIR); $uncovered required tables uncovered"
