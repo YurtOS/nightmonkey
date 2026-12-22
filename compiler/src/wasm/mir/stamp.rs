@@ -18,6 +18,11 @@ pub fn early_key(layout_id: u32) -> Option<u32> {
     (layout_id < EARLY_KEY_MAX).then(|| layout_id + 1)
 }
 
+/// Whether some id in `0..layouts` has no early key.
+pub(crate) fn outgrows_early_keys(layouts: u32) -> bool {
+    layouts >= EARLY_KEY_MAX
+}
+
 /// Whether row `a` is a prefix of row `b`. Not strict: a row is its own
 /// prefix, and the empty row is a prefix of every row. The compiler's one
 /// prefix relation over layout rows (D5); `LayoutRowIsPrefix`
@@ -232,6 +237,27 @@ mod tests {
         for id in 0..0x0FFF {
             assert_eq!(early_key(id), Some(id + 1), "id={id:#x}");
         }
+    }
+
+    /// The first layout without an early key is the 4,096th (id 4,095).
+    #[test]
+    fn early_keys_run_out_at_the_4096th_layout() {
+        let cases = [
+            (0, false),
+            (1, false),
+            (4_094, false),
+            (4_095, false),
+            (4_096, true),
+            (4_097, true),
+            (0x7FFE, true),
+        ];
+        let mut failures = vec![];
+        for (layouts, want) in cases {
+            if outgrows_early_keys(layouts) != want {
+                failures.push(format!("outgrows_early_keys({layouts}) is not {want}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     fn row(ids: &[u32]) -> Vec<NameId> {

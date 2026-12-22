@@ -1310,7 +1310,7 @@ pub fn layout_env(
     // The early-key field is the narrower ceiling: a key past it is
     // stamped keyless (sized, SLOTS-unseeded), a perf effect only. Logged
     // so a corpus run confirms the headroom the RANGES bit cost it.
-    if layout_ctors.len() >= EARLY_KEY_MAX as usize {
+    if mir::stamp::outgrows_early_keys(u32::try_from(layout_ctors.len()).unwrap()) {
         log::warn!(
             "night: {} layout keys exceeds the {} early-key ceiling -- \
              the overflow stamps keyless",
