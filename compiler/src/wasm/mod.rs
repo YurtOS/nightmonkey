@@ -1307,10 +1307,13 @@ pub fn layout_env(
         layout_ctors.len() < LayoutKey::LIMIT as usize,
         "layout id space exceeds 15 bits"
     );
-    // The early-key field is the narrower ceiling: a key past it is
-    // stamped keyless (sized, SLOTS-unseeded), a perf effect only. Logged
-    // so a corpus run confirms the headroom the RANGES bit cost it.
-    if layout_ctors.len() >= EARLY_KEY_MAX as usize {
+    // The early-key field is the narrower ceiling: a layout id whose key does
+    // not fit it has no early key (`mir::stamp::early_key`), so nothing is
+    // keyed for it while it is under construction. A perf effect only, and
+    // none if those ids are literal layouts, which never use an early key.
+    // Logged (where a logger is installed) so a corpus run can confirm the
+    // headroom the RANGES bit cost it.
+    if mir::stamp::outgrows_early_keys(u32::try_from(layout_ctors.len()).unwrap()) {
         log::warn!(
             "night: {} layout keys exceeds the {} early-key ceiling -- \
              the overflow stamps keyless",
