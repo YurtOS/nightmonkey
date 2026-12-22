@@ -223,8 +223,7 @@ fn screaming(name: &str) -> String {
     out
 }
 
-/// Generate the value tags from NightEngineVersion.h's NIGHT_VALUE_TAGS block, for the highest
-/// `ffNNN` feature (a version's feature implies those of the versions it extends).
+/// The value tags for the highest `ffNNN` feature: a version's implies those it extends.
 fn write_value_tags(out_dir: &str) {
     let engine = std::env::vars()
         .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_FF")?.parse::<u32>().ok())
@@ -234,17 +233,17 @@ fn write_value_tags(out_dir: &str) {
     std::fs::write(std::path::Path::new(out_dir).join("value_tags.rs"), out).unwrap();
 }
 
-/// What follows the NIGHT_VALUE_TAGS block: the check of the tags against the engine.
+/// What follows the NIGHT_VALUE_TAGS block: the check, and its marker for NightHooks.cpp.
 const VALUE_TAGS_CHECK: &str = r#"#endif
 #define JSVAL_TAG_GCTHING_MIN JS::detail::ValueLowerInclGCThingTag
 #define NIGHT_CHECK_TAG(name, tag) \
   static_assert(uint32_t(JSVAL_TAG_##name) == tag, "value tag, compiler and engine: " #name);
 NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)
+#define NIGHT_VALUE_TAGS_CHECKED
 "#;
 
-/// The constants of the first set whose `NIGHT_ENGINE_FF >= N` holds, as the preprocessor
-/// chooses it. Any form of the block but this one is refused, not skipped: C++ would still use
-/// it.
+/// The constants of the first set whose `NIGHT_ENGINE_FF >= N` holds, as in C++. Any other form
+/// of the block is refused, not skipped: C++ would still use it.
 fn value_tags(header: &str, engine: u32) -> String {
     let lines: Vec<&str> = header.lines().collect();
     let first = lines
@@ -269,14 +268,14 @@ fn value_tags(header: &str, engine: u32) -> String {
         let mut set = String::new();
         while lines[at].ends_with('\\') {
             at += 1;
-            let row = lines[at]
-                .strip_suffix('\\')
-                .map_or(lines[at], str::trim_end);
+            let row = lines[at];
+            let row = row.strip_suffix('\\').map_or(row, str::trim_end);
             let (name, tag) = row
                 .strip_prefix("  _(")
                 .and_then(|r| r.strip_suffix(')')?.split_once(", 0x"))
                 .filter(|(name, tag)| {
-                    name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    name.starts_with(|c: char| c.is_ascii_uppercase())
+                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                         && tag.len() == 8
                         && tag.bytes().all(|b| b.is_ascii_hexdigit())
                 })
@@ -288,17 +287,13 @@ fn value_tags(header: &str, engine: u32) -> String {
         }
         (newer, at) = (since, at + 1);
     }
-    // C++ must read the same block and check it: before it only the include guard is open, and no
-    // comment (the file's first one is closed); the check follows it at once.
-    let before = lines[..first].join("\n").replace(' ', "");
-    let count = |start: &str| before.matches(&format!("\n{start}")).count();
-    assert!(
-        count("#ifndefruntime_NightEngineVersion_h\n") == 1
-            && count("#if") == count("#endif") + 1
-            && before.matches("/*").count() == 1
-            && before.contains("*/")
-            && lines[at..].join("\n").starts_with(VALUE_TAGS_CHECK),
-        "NIGHT_VALUE_TAGS: unexpected around the block"
-    );
+    for want in VALUE_TAGS_CHECK.lines() {
+        assert_eq!(lines.get(at), Some(&want), "NIGHT_VALUE_TAGS: found, want");
+        at += 1;
+    }
+    // This catches a check that C++ skips, not deliberate redefinition of what it uses.
+    for l in lines[..first].iter().chain(&lines[at..]) {
+        assert!(!l.contains("NIGHT_VALUE_TAGS"), "NIGHT_VALUE_TAGS: {l:?}");
+    }
     chosen.unwrap_or_else(|| panic!("NIGHT_VALUE_TAGS: no set for ff{engine}"))
 }

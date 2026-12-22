@@ -91,6 +91,7 @@ static_assert(JSOP_SEMANTICS_VERSION == NIGHT_JSOP_SEMANTICS_VERSION,
 #define NIGHT_CHECK_TAG(name, tag) \
   static_assert(uint32_t(JSVAL_TAG_##name) == tag, "value tag, compiler and engine: " #name);
 NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)
+#define NIGHT_VALUE_TAGS_CHECKED
 #undef NIGHT_CHECK_TAG
 #undef JSVAL_TAG_GCTHING_MIN
 

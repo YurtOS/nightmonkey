@@ -22,6 +22,10 @@
 #include "vm/BytecodeIterator-inl.h"
 #include "vm/BytecodeLocation-inl.h"
 
+#ifndef NIGHT_VALUE_TAGS_CHECKED
+#  error "NightEngineVersion.h: the check of NIGHT_VALUE_TAGS was not compiled"
+#endif
+
 using namespace js;
 using namespace js::night;
 
