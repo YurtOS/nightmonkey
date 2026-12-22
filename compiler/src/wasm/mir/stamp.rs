@@ -20,7 +20,9 @@ pub fn early_key(layout_id: u32) -> Option<u32> {
 
 /// Whether some id in `0..layouts` has no early key.
 pub(crate) fn outgrows_early_keys(layouts: u32) -> bool {
-    layouts >= EARLY_KEY_MAX
+    layouts
+        .checked_sub(1)
+        .is_some_and(|last| early_key(last).is_none())
 }
 
 /// Whether row `a` is a prefix of row `b`. Not strict: a row is its own
