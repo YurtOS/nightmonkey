@@ -77,6 +77,8 @@ class ValueTags(unittest.TestCase):
         row = re.search(r"  _\(NULL, 0xFFFFFF84\) *\\\n", header).group()
         last = "  _(GCTHING_MIN, 0xFFFFFF8B)\n"
         use = "NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)\n"
+        block = header[header.index(first):header.index(use) + len(use)]
+        only_old = "#if NIGHT_ENGINE_FF < 161\n#else\n"
         override = "#undef NIGHT_VALUE_TAGS\n#define NIGHT_VALUE_TAGS NIGHT_TAGS_162\n"
         for name, old, new in [
             ("two spaces after #if", first, first.replace("#if ", "#if  ")),
@@ -96,6 +98,14 @@ class ValueTags(unittest.TestCase):
             ("an alias, spaced", use, override.replace("#", "#  ") + use),
             ("an alias in place of the use", use, override + "NIGHT_TAGS_162(NIGHT_CHECK_TAG)\n"),
             ("no use", use, ""),
+            ("the block under a condition", block, f"{only_old}{block}#endif\n"),
+            ("the use under a condition", use, f"{only_old}{use}#endif\n"),
+            ("the block in a comment", block, f"/*\n{block}*/\n"),
+            ("the use in a comment", use, f"/*\n{use}*/\n"),
+            ("the use in a continued comment", use, "// \\\n" + use),
+            ("two rows on a line, set not selected", "  _(BOOLEAN, 0xFFFFFF82) ",
+             "  _(BOOLEAN,0xFFFFFF82) _(MAGIC, 0xFFFFFF85) "),
+            ("a sign in a tag, set not selected", "  _(BOOLEAN, 0xFFFFFF82) ", "  _(BOOLEAN, 0x+FFFFF82) "),
             ("row indentation", row, " " + row),
             ("row tag", row, row.replace("0xFFFFFF84", "0x84")),
             ("empty set", define, "#define NIGHT_VALUE_TAGS(_)\n"),
