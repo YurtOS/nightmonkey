@@ -28,6 +28,7 @@
 #define runtime_NightEngineVersion_h
 
 #include "js/Value.h"    // JSWhyMagic, JSVAL_TAG_*
+#include "vm/ConstantCompareOperand.h"  // js::ConstantCompareOperand
 #include "vm/Opcodes.h"  // JSOP_SEMANTICS_VERSION
 
 #ifndef NIGHT_ENGINE_FF
@@ -77,6 +78,22 @@ static_assert(uint32_t(JS::detail::ValueLowerInclGCThingTag) == 0xFFFFFF87u,
               "abi.rs VAL_GCTHING_TAG_MIN (ff159)");
 #endif
 #endif  // NIGHT_ENGINE_FF
+
+// The operand of StrictConstantEq/Ne, which the compiler decodes itself
+// (translate.rs CMP_TYPE_*): the payload byte, then the type byte, a tag's low
+// bits. The encoder's own shift and masks are private to the engine.
+#define NIGHT_CHECK_CMP_TYPE(type, tag)                                    \
+  static_assert(uint32_t(js::ConstantCompareOperand::EncodedType::type) == \
+                    uint32_t(tag) - uint32_t(JSVAL_TAG_CLEAR),             \
+                "translate.rs CMP_TYPE_*: " #type)
+NIGHT_CHECK_CMP_TYPE(Boolean, JSVAL_TAG_BOOLEAN);
+NIGHT_CHECK_CMP_TYPE(Undefined, JSVAL_TAG_UNDEFINED);
+NIGHT_CHECK_CMP_TYPE(Null, JSVAL_TAG_NULL);
+#undef NIGHT_CHECK_CMP_TYPE
+static_assert(sizeof(js::ConstantCompareOperand) == 2 &&
+                  js::ConstantCompareOperand::OFFSET_OF_VALUE == 1 &&
+                  js::ConstantCompareOperand::OFFSET_OF_TYPE == 2,
+              "ConstantCompareOperand: not the opcode's next two bytes");
 
 namespace js {
 namespace night {
