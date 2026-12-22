@@ -69,6 +69,51 @@ class ValueTags(unittest.TestCase):
         self.assertEqual(self.boolean(header, 161), "FFFFFF87")
         self.assertEqual(self.boolean(header, 160), "FFFFFF88")
 
+    def cxx(self, header, hooks):
+        """Whether the C preprocessor, for 161, compiles the check of `header` and passes the
+        marker's #ifndef in `hooks` (NightHooks.cpp): an unexpanded use does not compile."""
+        for name in re.findall(r'#include "(.*?)"', header):
+            path = self.tmp / "stubs" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        marker = re.search(r"#ifndef NIGHT_VALUE_TAGS_CHECKED\n.*?#endif\n", hooks, re.S)
+        result = subprocess.run(
+            ["cc", "-E", "-P", "-xc++", "-DNIGHT_ENGINE_FF=161", "-DNIGHT_JSOP_SEMANTICS_VERSION=3",
+             "-DJSOP_SEMANTICS_VERSION=3", f"-I{self.tmp}/stubs", "-"],
+            input=header + (marker.group() if marker else ""), capture_output=True, text=True)
+        return result.returncode == 0 and "NIGHT_VALUE_TAGS(" not in result.stdout
+
+    def test_a_check_cxx_skips_fails_the_build(self):
+        """Rust reads the block in all of these; C++ must refuse those it does not check."""
+        header, hooks = HEADER.read_text(), (ROOT / "runtime/NightHooks.cpp").read_text()
+        guard = "#ifndef runtime_NightEngineVersion_h\n#define runtime_NightEngineVersion_h\n"
+        block = header[header.index("#if NIGHT_ENGINE_FF >= 160\n"):]
+        block = block[:block.index("CHECKED\n") + len("CHECKED\n")]
+        use = "NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)\n"
+        own = "NIGHT_TAGS_161(NIGHT_CHECK_TAG)\n"
+        self.assertTrue(self.cxx(header, hooks))
+        for name, old, new in [
+            ("under a condition", block, f"#if NIGHT_ENGINE_FF < 161\n{block}#endif\n"),
+            ("in #else", block, f"#if NIGHT_ENGINE_FF > 160\n#else\n{block}#endif\n"),
+            ("another set in the other branch", block, f"#if NIGHT_ENGINE_FF == 161\n{own}#else\n{block}#endif\n"),
+            ("a spaced condition", block, f"#  if 0\n{block}#  endif\n"),
+            ("a tab in the condition", block, f"\t#\tif 0\n{block}#\tendif\n"),
+            ("a condition in place of the guard", guard, "#if NIGHT_ENGINE_FF < 161\n"),
+            ("#else under the guard", block, f"#else\n{block}"),
+            ("#elif 0 under the guard", block, f"#elif 0\n{block}"),
+            ("the guard closed early", block, f"#endif\n#if 0\n{block}"),
+            ("in a comment", block, f"/*\n{block}*/\n"),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(header.count(old), 1)
+                changed = header.replace(old, new)
+                self.assertEqual(self.build(changed).returncode, 0)
+                self.assertFalse(self.cxx(changed, hooks))
+        # Each half of the marker is needed.
+        skipped = header.replace(block, f"#if 0\n{block}#endif\n")
+        self.assertTrue(self.cxx(skipped, ""))
+        self.assertNotEqual(self.build(header.replace("#define NIGHT_VALUE_TAGS_CHECKED\n", "")).returncode, 0)
+
     def test_an_unread_form_fails_the_build(self):
         header = HEADER.read_text()
         first = "#if NIGHT_ENGINE_FF >= 160\n"
@@ -77,8 +122,8 @@ class ValueTags(unittest.TestCase):
         row = re.search(r"  _\(NULL, 0xFFFFFF84\) *\\\n", header).group()
         last = "  _(GCTHING_MIN, 0xFFFFFF8B)\n"
         use = "NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)\n"
-        block = header[header.index(first):header.index(use) + len(use)]
-        only_old = "#if NIGHT_ENGINE_FF < 161\n#else\n"
+        marker = "#define NIGHT_VALUE_TAGS_CHECKED\n"
+        boolean = "  _(BOOLEAN, 0xFFFFFF82) "
         override = "#undef NIGHT_VALUE_TAGS\n#define NIGHT_VALUE_TAGS NIGHT_TAGS_162\n"
         for name, old, new in [
             ("two spaces after #if", first, first.replace("#if ", "#if  ")),
@@ -97,17 +142,19 @@ class ValueTags(unittest.TestCase):
             ("an alias, spaced", use, override.replace("#", "#  ") + use),
             ("an alias in place of the use", use, override + "NIGHT_TAGS_162(NIGHT_CHECK_TAG)\n"),
             ("no use", use, ""),
-            ("the block under a condition", block, f"{only_old}{block}#endif\n"),
-            ("the block under a spaced condition", block, f"#  if NIGHT_ENGINE_FF < 161\n{block}#  endif\n"),
-            ("the block under a condition, no include guard", "#ifndef runtime_NightEngineVersion_h\n",
-             "#if NIGHT_ENGINE_FF < 161\n"),
-            ("the use under a condition", use, f"{only_old}{use}#endif\n"),
-            ("the block in a comment", block, f"/*\n{block}*/\n"),
+            ("the use under a condition", use, f"#if NIGHT_ENGINE_FF < 161\n#else\n{use}#endif\n"),
             ("the use in a comment", use, f"/*\n{use}*/\n"),
             ("the use in a continued comment", use, "// \\\n" + use),
-            ("two rows on a line, set not selected", "  _(BOOLEAN, 0xFFFFFF82) ",
-             "  _(BOOLEAN,0xFFFFFF82) _(MAGIC, 0xFFFFFF85) "),
-            ("a sign in a tag, set not selected", "  _(BOOLEAN, 0xFFFFFF82) ", "  _(BOOLEAN, 0x+FFFFF82) "),
+            ("a set and its check in another branch", first,
+             f"\t#if NIGHT_ENGINE_FF == 161\n{one_set}{use}{marker}#else\n{first}"),
+            ("a set after the check", marker, marker + one_set),
+            ("a second marker", first, marker + first),
+            ("no marker", marker, ""),
+            # In a set 161 does not select.
+            ("two rows on a line", boolean, "  _(BOOLEAN,0xFFFFFF82) _(MAGIC, 0xFFFFFF85) "),
+            ("a sign in a tag", boolean, "  _(BOOLEAN, 0x+FFFFF82) "),
+            ("no name", boolean, "  _(, 0xFFFFFF82) "),
+            ("a name starting with a digit", boolean, "  _(8BOOLEAN, 0xFFFFFF82) "),
             ("row indentation", row, " " + row),
             ("row tag", row, row.replace("0xFFFFFF84", "0x84")),
             ("empty set", define, "#define NIGHT_VALUE_TAGS(_)\n"),
