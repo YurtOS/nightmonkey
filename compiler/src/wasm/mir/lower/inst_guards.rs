@@ -196,8 +196,6 @@ impl<'a> Lower<'a> {
                 self.def(inst, v);
             }
             Opcode::JsConstantStrictEq(k) => {
-                // `ConstantStrictEqual` inline: the operand's type
-                // byte, then its payload.
                 let v = self.constant_strict_eq(a[0], k);
                 self.def(inst, v);
             }
