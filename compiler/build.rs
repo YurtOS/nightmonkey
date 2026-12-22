@@ -234,6 +234,14 @@ fn write_value_tags(out_dir: &str) {
     std::fs::write(std::path::Path::new(out_dir).join("value_tags.rs"), out).unwrap();
 }
 
+/// What follows the NIGHT_VALUE_TAGS block: the check of the tags against the engine.
+const VALUE_TAGS_CHECK: &str = r#"#endif
+#define JSVAL_TAG_GCTHING_MIN JS::detail::ValueLowerInclGCThingTag
+#define NIGHT_CHECK_TAG(name, tag) \
+  static_assert(uint32_t(JSVAL_TAG_##name) == tag, "value tag, compiler and engine: " #name);
+NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)
+"#;
+
 /// The constants of the first set whose `NIGHT_ENGINE_FF >= N` holds, as the preprocessor
 /// chooses it. Any form of the block but this one is refused, not skipped: C++ would still use
 /// it.
@@ -267,7 +275,11 @@ fn value_tags(header: &str, engine: u32) -> String {
             let (name, tag) = row
                 .strip_prefix("  _(")
                 .and_then(|r| r.strip_suffix(')')?.split_once(", 0x"))
-                .filter(|(_, tag)| tag.len() == 8 && u32::from_str_radix(tag, 16).is_ok())
+                .filter(|(name, tag)| {
+                    name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && tag.len() == 8
+                        && tag.bytes().all(|b| b.is_ascii_hexdigit())
+                })
                 .unwrap_or_else(|| bad(at));
             set += &format!("pub const {name}: u32 = 0x{tag};\n");
         }
@@ -276,17 +288,17 @@ fn value_tags(header: &str, engine: u32) -> String {
         }
         (newer, at) = (since, at + 1);
     }
-    // Outside the block the name has its one use, the check against the engine: anything else
-    // could give C++ another set.
-    let outside: Vec<&str> = [&lines[..first], &lines[at..]]
-        .concat()
-        .into_iter()
-        .filter(|l| l.contains("NIGHT_VALUE_TAGS"))
-        .collect();
-    assert_eq!(
-        outside,
-        ["NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)"],
-        "NIGHT_VALUE_TAGS: unexpected outside the block"
+    // C++ must read the same block and check it: before it only the include guard is open, and no
+    // comment (the file's first one is closed); the check follows it at once.
+    let before = lines[..first].join("\n").replace(' ', "");
+    let count = |start: &str| before.matches(&format!("\n{start}")).count();
+    assert!(
+        count("#ifndefruntime_NightEngineVersion_h\n") == 1
+            && count("#if") == count("#endif") + 1
+            && before.matches("/*").count() == 1
+            && before.contains("*/")
+            && lines[at..].join("\n").starts_with(VALUE_TAGS_CHECK),
+        "NIGHT_VALUE_TAGS: unexpected around the block"
     );
     chosen.unwrap_or_else(|| panic!("NIGHT_VALUE_TAGS: no set for ff{engine}"))
 }
