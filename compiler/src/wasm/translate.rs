@@ -1151,16 +1151,32 @@ impl ConstValue {
             ConstValue::Undefined => TAG_UNDEFINED << 32,
         }
     }
+
+    /// The constant a `StrictConstantEq`/`Ne` operand encodes (`js::ConstantCompareOperand`:
+    /// the high byte its type, the low byte its payload). None: a type this compiler does not
+    /// know, which only the engine can compare (the `constant_strict_eq` helper).
+    pub(super) fn of_compare_operand(operand: u16) -> Option<ConstValue> {
+        let [payload, ty] = operand.to_le_bytes();
+        match u16::from(ty) {
+            CMP_TYPE_INT32 => Some(ConstValue::Number(f64::from(payload as i8))),
+            CMP_TYPE_BOOLEAN => Some(ConstValue::Boolean(payload != 0)),
+            CMP_TYPE_UNDEFINED => Some(ConstValue::Undefined),
+            CMP_TYPE_NULL => Some(ConstValue::Null),
+            _ => None,
+        }
+    }
 }
 
-// A `StrictConstantEq`/`Ne` operand's type byte (its tag's low bits); any other is an int8.
-pub(super) const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
-pub(super) const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
-pub(super) const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
+// A `StrictConstantEq`/`Ne` operand's type byte (its tag's low bits).
+const CMP_TYPE_INT32: u16 = (TAG_INT32 - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
 const _: () = {
     // js/public/Value.h's numbers: 147 and 159, then 160 and later.
-    let [b, u, n] = [[2, 3, 4], [8, 6, 4]][cfg!(feature = "ff160") as usize];
+    let [i, b, u, n] = [[1, 2, 3, 4], [2, 8, 6, 4]][cfg!(feature = "ff160") as usize];
     assert!(TAG_CLEAR == 0xFFFF_FF80);
+    assert!(CMP_TYPE_INT32 == i && TAG_INT32 == TAG_CLEAR as u64 + i as u64);
     assert!(CMP_TYPE_BOOLEAN == b && TAG_BOOLEAN == TAG_CLEAR as u64 + b as u64);
     assert!(CMP_TYPE_UNDEFINED == u && TAG_UNDEFINED == TAG_CLEAR as u64 + u as u64);
     assert!(CMP_TYPE_NULL == n && TAG_NULL == TAG_CLEAR as u64 + n as u64);

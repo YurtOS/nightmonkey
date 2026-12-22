@@ -86,6 +86,7 @@ static_assert(uint32_t(JS::detail::ValueLowerInclGCThingTag) == 0xFFFFFF87u,
   static_assert(uint32_t(js::ConstantCompareOperand::EncodedType::type) == \
                     uint32_t(tag) - uint32_t(JSVAL_TAG_CLEAR),             \
                 "translate.rs CMP_TYPE_*: " #type)
+NIGHT_CHECK_CMP_TYPE(Int32, JSVAL_TAG_INT32);
 NIGHT_CHECK_CMP_TYPE(Boolean, JSVAL_TAG_BOOLEAN);
 NIGHT_CHECK_CMP_TYPE(Undefined, JSVAL_TAG_UNDEFINED);
 NIGHT_CHECK_CMP_TYPE(Null, JSVAL_TAG_NULL);

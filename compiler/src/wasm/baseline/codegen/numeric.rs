@@ -83,21 +83,24 @@ impl<'a> Gen<'a> {
         (self.cur, self.live) = (join, true);
     }
 
-    /// `x === k` for a `StrictConstantEq` operand `k` (the high byte its
-    /// type, a `JSValueType` (`CMP_TYPE_*`: boolean, undefined, null; else an int8), as a raw bool:
-    /// `ConstantStrictEqual` inline.
+    /// `x === k` for a `StrictConstantEq` operand `k` as a raw bool:
+    /// `ConstantStrictEqual` inline, or the engine's own for a type the compiler does not know.
     pub(super) fn constant_strict_eq(&mut self, x: Value, k: u16) -> Value {
-        let (ty, lo) = ((k >> 8) & 0xFF, (k & 0xFF) as u8);
-        match ty {
-            CMP_TYPE_UNDEFINED => self.tag_eq(x, TAG_UNDEFINED),
-            CMP_TYPE_NULL => self.tag_eq(x, TAG_NULL),
-            CMP_TYPE_BOOLEAN => {
-                let want = self.i64c((TAG_BOOLEAN << 32) | u64::from(lo & 1));
+        let Some(c) = ConstValue::of_compare_operand(k) else {
+            let kv = self.i32c(u32::from(k));
+            let f = self.h.constant_strict_eq;
+            return self.call(f, &[self.cx, x, kv], Some(Type::I32)).unwrap();
+        };
+        match c {
+            ConstValue::Undefined => self.tag_eq(x, TAG_UNDEFINED),
+            ConstValue::Null => self.tag_eq(x, TAG_NULL),
+            ConstValue::Boolean(_) => {
+                let want = self.i64c(c.boxed_bits());
                 self.binop(Operator::I64Eq, x, want, Type::I32)
             }
-            _ => {
+            ConstValue::Number(f) => {
                 // An int32 of that value, or a double equal to it.
-                let n = i32::from(lo as i8);
+                let n = f as i32;
                 let tag = self.tag_of(x);
                 let it = self.i32c(TAG_INT32 as u32);
                 let is_int = self.binop(Operator::I32Eq, tag, it, Type::I32);
