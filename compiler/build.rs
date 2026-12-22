@@ -291,9 +291,12 @@ fn value_tags(header: &str, engine: u32) -> String {
         assert_eq!(lines.get(at), Some(&want), "NIGHT_VALUE_TAGS: found, want");
         at += 1;
     }
-    // This catches a check that C++ skips, not deliberate redefinition of what it uses.
+    // This catches mistakes and a check that C++ skips, not edits made so that the two differ.
     for l in lines[..first].iter().chain(&lines[at..]) {
-        assert!(!l.contains("NIGHT_VALUE_TAGS"), "NIGHT_VALUE_TAGS: {l:?}");
+        assert!(
+            !l.contains("NIGHT_VALUE_TAGS"),
+            "NIGHT_VALUE_TAGS: named outside its block and check: {l:?}"
+        );
     }
     chosen.unwrap_or_else(|| panic!("NIGHT_VALUE_TAGS: no set for ff{engine}"))
 }

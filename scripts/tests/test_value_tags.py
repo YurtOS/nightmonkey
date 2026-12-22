@@ -92,6 +92,7 @@ class ValueTags(unittest.TestCase):
         use = "NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)\n"
         own = "NIGHT_TAGS_161(NIGHT_CHECK_TAG)\n"
         self.assertTrue(self.cxx(header, hooks))
+        self.assertNotRegex(hooks.split("#ifndef NIGHT_VALUE_TAGS_CHECKED")[0], r"(?m)^\s*#\s*if")
         for name, old, new in [
             ("under a condition", block, f"#if NIGHT_ENGINE_FF < 161\n{block}#endif\n"),
             ("in #else", block, f"#if NIGHT_ENGINE_FF > 160\n#else\n{block}#endif\n"),

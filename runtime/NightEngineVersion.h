@@ -44,6 +44,7 @@ static_assert(JSOP_SEMANTICS_VERSION == NIGHT_JSOP_SEMANTICS_VERSION,
 // The value tags the compiler emits, _(name, the engine's JSVAL_TAG_<name>):
 // compiler/build.rs generates the Rust constants (compiler/src/wasm/value_tags.rs)
 // from this block and refuses any other form of it. Newest version first.
+// Nothing else in this file may name the macro, not even a comment.
 // 160 gives every non-GC, non-double type an even code, so its immediates are
 // not consecutive (translate.rs TAG_IMMEDIATE_SPAN). GCTHING_MIN is the lowest
 // tag of a GC thing.
