@@ -13,9 +13,7 @@
 
 // --- JS::Value ------------------------------------------------------------
 //
-// The nunbox32 tags and magic payloads live in translate.rs and are imported
-// from there. What is here is the boundary the two halves of a boxed
-// value are separated at.
+// The nunbox32 tags live in value_tags.rs, the magic payloads in translate.rs.
 
 pub(crate) use crate::wasm::value_tags::VAL_GCTHING_TAG_MIN;
 

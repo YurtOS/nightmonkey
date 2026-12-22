@@ -1123,15 +1123,6 @@ const CMP_TYPE_INT32: u16 = (TAG_INT32 - TAG_CLEAR as u64) as u16;
 const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
 const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
 const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
-const _: () = {
-    // js/public/Value.h's numbers: 147 and 159, then 160 and later.
-    let [i, b, u, n] = [[1, 2, 3, 4], [2, 8, 6, 4]][cfg!(feature = "ff160") as usize];
-    assert!(TAG_CLEAR == 0xFFFF_FF80);
-    assert!(CMP_TYPE_INT32 == i && TAG_INT32 == TAG_CLEAR as u64 + i as u64);
-    assert!(CMP_TYPE_BOOLEAN == b && TAG_BOOLEAN == TAG_CLEAR as u64 + b as u64);
-    assert!(CMP_TYPE_UNDEFINED == u && TAG_UNDEFINED == TAG_CLEAR as u64 + u as u64);
-    assert!(CMP_TYPE_NULL == n && TAG_NULL == TAG_CLEAR as u64 + n as u64);
-};
 
 // MagicValue payloads (the low half of a TAG_MAGIC value): the engine's
 // `JSWhyMagic` numbering, which 159 changed (JS_UNINITIALIZED_LEXICAL moved
@@ -2834,7 +2825,7 @@ pub fn build_ta_poly_helpers(m: &mut Module, mem: Memory, ta_class_base: u32) ->
             let one = e.i32c(1);
             e.ret(vec![one]);
             e.cur = chk_dbl;
-            let clear = e.i32c(0xFFFF_FF80);
+            let clear = e.i32c(TAG_CLEAR);
             let is_dbl = e.bin(Operator::I32LeU, hi, clear, Type::I32);
             let dbl_blk = e.body.add_block();
             e.condbr(is_dbl, dbl_blk, miss);
@@ -4790,6 +4781,7 @@ mod tests {
                 .unwrap()
                 .1
         };
+        assert_eq!(TAG_CLEAR, 0xFFFF_FF80);
         for (name, ours) in [
             ("INT32", TAG_INT32 as u32),
             ("BOOLEAN", TAG_BOOLEAN as u32),

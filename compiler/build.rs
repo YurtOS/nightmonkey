@@ -8,6 +8,7 @@ fn main() {
 
     write_env_regions(&out_dir);
     write_region_shape(&out_dir);
+    write_value_tags(&out_dir);
 }
 
 fn runtime_header(name: &str) -> String {
@@ -220,4 +221,72 @@ fn screaming(name: &str) -> String {
         out.push(c.to_ascii_uppercase());
     }
     out
+}
+
+/// Generate the value tags from NightEngineVersion.h's NIGHT_VALUE_TAGS block, for the highest
+/// `ffNNN` feature (a version's feature implies those of the versions it extends).
+fn write_value_tags(out_dir: &str) {
+    let engine = std::env::vars()
+        .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_FF")?.parse::<u32>().ok())
+        .max()
+        .expect("no engine version feature (ffNNN)");
+    let out = value_tags(&runtime_header("NightEngineVersion.h"), engine);
+    std::fs::write(std::path::Path::new(out_dir).join("value_tags.rs"), out).unwrap();
+}
+
+/// The constants of the first set whose `NIGHT_ENGINE_FF >= N` holds, as the preprocessor
+/// chooses it. Any form of the block but this one is refused, not skipped: C++ would still use
+/// it.
+fn value_tags(header: &str, engine: u32) -> String {
+    let lines: Vec<&str> = header.lines().collect();
+    let first = lines
+        .iter()
+        .position(|l| l.starts_with("#if NIGHT_ENGINE_FF >= "))
+        .expect("NIGHT_VALUE_TAGS: no `#if NIGHT_ENGINE_FF >= N`");
+    let (mut chosen, mut newer, mut at) = (None, u32::MAX, first);
+    while lines[at] != "#endif" {
+        let bad = |i: usize| -> ! { panic!("NIGHT_VALUE_TAGS: unexpected {:?}", lines[i]) };
+        let directive = if at == first { "#if" } else { "#elif" };
+        let since = lines[at]
+            .strip_prefix(directive)
+            .and_then(|l| l.strip_prefix(" NIGHT_ENGINE_FF >= "))
+            // Digits only, no leading zero: C++ reads `0160` as octal.
+            .and_then(|n| n.parse::<u32>().ok().filter(|v| v.to_string() == n))
+            .filter(|since| *since < newer)
+            .unwrap_or_else(|| bad(at));
+        at += 1;
+        if lines[at].strip_suffix('\\').map(str::trim_end) != Some("#define NIGHT_VALUE_TAGS(_)") {
+            bad(at);
+        }
+        let mut set = String::new();
+        while lines[at].ends_with('\\') {
+            at += 1;
+            let row = lines[at]
+                .strip_suffix('\\')
+                .map_or(lines[at], str::trim_end);
+            let (name, tag) = row
+                .strip_prefix("  _(")
+                .and_then(|r| r.strip_suffix(')')?.split_once(", 0x"))
+                .filter(|(_, tag)| tag.len() == 8 && u32::from_str_radix(tag, 16).is_ok())
+                .unwrap_or_else(|| bad(at));
+            set += &format!("pub const {name}: u32 = 0x{tag};\n");
+        }
+        if since <= engine && chosen.is_none() {
+            chosen = Some(set);
+        }
+        (newer, at) = (since, at + 1);
+    }
+    // Outside the block the name has its one use, the check against the engine: anything else
+    // could give C++ another set.
+    let outside: Vec<&str> = [&lines[..first], &lines[at..]]
+        .concat()
+        .into_iter()
+        .filter(|l| l.contains("NIGHT_VALUE_TAGS"))
+        .collect();
+    assert_eq!(
+        outside,
+        ["NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)"],
+        "NIGHT_VALUE_TAGS: unexpected outside the block"
+    );
+    chosen.unwrap_or_else(|| panic!("NIGHT_VALUE_TAGS: no set for ff{engine}"))
 }
