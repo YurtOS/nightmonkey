@@ -1153,18 +1153,18 @@ impl ConstValue {
     }
 }
 
-// The type byte of a `StrictConstantEq`/`Ne` operand (`js::ConstantCompareOperand`) is the
-// engine's `JSValueType` number, which 160 renumbered along with the tags (159: boolean 2,
-// undefined 3, null 4; 160: boolean 8, undefined 6, null 4). Any other type byte is an int8.
-#[cfg(not(feature = "ff160"))]
-pub(super) const CMP_TYPE_BOOLEAN: u16 = 2;
-#[cfg(not(feature = "ff160"))]
-pub(super) const CMP_TYPE_UNDEFINED: u16 = 3;
-#[cfg(feature = "ff160")]
-pub(super) const CMP_TYPE_BOOLEAN: u16 = 8;
-#[cfg(feature = "ff160")]
-pub(super) const CMP_TYPE_UNDEFINED: u16 = 6;
-pub(super) const CMP_TYPE_NULL: u16 = 4;
+// A `StrictConstantEq`/`Ne` operand's type byte (its tag's low bits); any other is an int8.
+pub(super) const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
+pub(super) const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
+pub(super) const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
+const _: () = {
+    // js/public/Value.h's numbers: 147 and 159, then 160 and later.
+    let [b, u, n] = [[2, 3, 4], [8, 6, 4]][cfg!(feature = "ff160") as usize];
+    assert!(TAG_CLEAR == 0xFFFF_FF80);
+    assert!(CMP_TYPE_BOOLEAN == b && TAG_BOOLEAN == TAG_CLEAR as u64 + b as u64);
+    assert!(CMP_TYPE_UNDEFINED == u && TAG_UNDEFINED == TAG_CLEAR as u64 + u as u64);
+    assert!(CMP_TYPE_NULL == n && TAG_NULL == TAG_CLEAR as u64 + n as u64);
+};
 
 // MagicValue payloads (the low half of a TAG_MAGIC value): the engine's
 // `JSWhyMagic` numbering, which 159 changed (JS_UNINITIALIZED_LEXICAL moved
@@ -4823,7 +4823,6 @@ mod tests {
                 .unwrap()
                 .1
         };
-        assert_eq!(TAG_CLEAR, 0xFFFF_FF80);
         for (name, ours) in [
             ("INT32", TAG_INT32 as u32),
             ("BOOLEAN", TAG_BOOLEAN as u32),
@@ -4852,20 +4851,6 @@ mod tests {
         // The engine's ValueLowerInclGCThingTag: its lowest GC-thing tag.
         let lowest_gc = types.iter().filter(|t| t.2).map(|t| t.1).min();
         assert_eq!(Some(VAL_GCTHING_TAG_MIN), lowest_gc);
-        // A `StrictConstantEq` operand's type byte is the engine's JSValueType, the tag's
-        // low bits (tag = TAG_CLEAR | type).
-        for (name, want) in [
-            ("BOOLEAN", CMP_TYPE_BOOLEAN),
-            ("UNDEFINED", CMP_TYPE_UNDEFINED),
-            ("NULL", CMP_TYPE_NULL),
-        ] {
-            let tag = types.iter().find(|t| t.0 == name).map(|t| t.1);
-            assert_eq!(
-                tag.map(|t| t - TAG_CLEAR),
-                Some(u32::from(want)),
-                "{name}: constant-compare type byte"
-            );
-        }
         for (name, tag, gc) in types {
             assert!(tag >= TAG_CLEAR, "{name} is not a double");
             assert_eq!(tag >= VAL_GCTHING_TAG_MIN, gc, "{name}: is a GC thing");
