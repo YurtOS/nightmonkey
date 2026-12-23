@@ -13,21 +13,9 @@
 
 // --- JS::Value ------------------------------------------------------------
 //
-// The nunbox32 tags and magic payloads live in translate.rs and are imported
-// from there. What is here is the boundary the two halves of a boxed
-// value are separated at.
+// The nunbox32 tags live in value_tags.rs, the magic payloads in translate.rs.
 
-/// Tag values at or above this are GC things (the tag half of a nunbox32
-/// `JS::Value`, compared as a u32). Below it are the immediates. The
-/// engine's `ValueLowerInclGCThingTag`: `JSVAL_TAG_STRING` in 147,
-/// `JSVAL_TAG_PRIVATE_GCTHING` in 159.
-#[cfg(feature = "ff147")]
-pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF86;
-#[cfg(all(feature = "ff159", not(feature = "ff160")))]
-pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF87;
-// 160 (JSVAL_TAG_PRIVATE_GCTHING, 0x0b).
-#[cfg(feature = "ff160")]
-pub(crate) const VAL_GCTHING_TAG_MIN: u32 = 0xFFFF_FF8B;
+pub(crate) use crate::wasm::value_tags::VAL_GCTHING_TAG_MIN;
 
 // --- JSObject / NativeObject ----------------------------------------------
 //

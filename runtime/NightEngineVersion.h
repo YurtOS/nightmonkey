@@ -41,43 +41,60 @@ static_assert(JSOP_SEMANTICS_VERSION == NIGHT_JSOP_SEMANTICS_VERSION,
               "the engine's bytecode semantics are not the selected opcode "
               "table's: build with the NIGHT_ENGINE_VERSION of this engine");
 
-// The value tags the compiler emits (compiler/src/wasm/translate.rs TAG_*
-// and mir/abi.rs VAL_GCTHING_TAG_MIN, the engine's
-// ValueLowerInclGCThingTag). 159 renumbered JSVAL_TYPE_STRING, _SYMBOL and
-// _PRIVATE_GCTHING.
-static_assert(JSVAL_TAG_CLEAR == 0xFFFFFF80, "translate.rs TAG_CLEAR");
-static_assert(JSVAL_TAG_NULL == 0xFFFFFF84, "translate.rs TAG_NULL");
-static_assert(JSVAL_TAG_OBJECT == 0xFFFFFF8C, "translate.rs TAG_OBJECT");
+// The value tags the compiler emits, _(name, the engine's JSVAL_TAG_<name>):
+// compiler/build.rs generates the Rust constants (compiler/src/wasm/value_tags.rs)
+// from this block and refuses any other form of it. Newest version first.
+// Nothing else in this file may name the macro, not even a comment.
+// 160 gives every non-GC, non-double type an even code, so its immediates are
+// not consecutive (translate.rs TAG_IMMEDIATE_SPAN). GCTHING_MIN is the lowest
+// tag of a GC thing.
 #if NIGHT_ENGINE_FF >= 160
-// 160 gave every non-GC, non-double type an even code (Value.h); the immediates
-// are no longer consecutive (translate.rs TAG_IMMEDIATE_SPAN).
-static_assert(JSVAL_TAG_INT32 == 0xFFFFFF82, "translate.rs TAG_INT32 (ff160)");
-static_assert(JSVAL_TAG_UNDEFINED == 0xFFFFFF86, "translate.rs TAG_UNDEFINED (ff160)");
-static_assert(JSVAL_TAG_BOOLEAN == 0xFFFFFF88, "translate.rs TAG_BOOLEAN (ff160)");
-static_assert(JSVAL_TAG_MAGIC == 0xFFFFFF8A, "translate.rs TAG_MAGIC (ff160)");
-static_assert(JSVAL_TAG_BIGINT == 0xFFFFFF8D, "translate.rs TAG_BIGINT_HI (ff160)");
-static_assert(JSVAL_TAG_STRING == 0xFFFFFF8E, "translate.rs TAG_STRING (ff160)");
-static_assert(JSVAL_TAG_SYMBOL == 0xFFFFFF8F, "translate.rs TAG_SYMBOL (ff160)");
-static_assert(uint32_t(JS::detail::ValueLowerInclGCThingTag) == 0xFFFFFF8Bu,
-              "abi.rs VAL_GCTHING_TAG_MIN (ff160)");
-#else
-static_assert(JSVAL_TAG_INT32 == 0xFFFFFF81, "translate.rs TAG_INT32");
-static_assert(JSVAL_TAG_BOOLEAN == 0xFFFFFF82, "translate.rs TAG_BOOLEAN");
-static_assert(JSVAL_TAG_UNDEFINED == 0xFFFFFF83, "translate.rs TAG_UNDEFINED");
-static_assert(JSVAL_TAG_MAGIC == 0xFFFFFF85, "translate.rs TAG_MAGIC");
-static_assert(JSVAL_TAG_BIGINT == 0xFFFFFF89, "translate.rs TAG_BIGINT_HI");
-#if JSOP_SEMANTICS_VERSION == 1
-static_assert(JSVAL_TAG_STRING == 0xFFFFFF86, "translate.rs TAG_STRING (ff147)");
-static_assert(JSVAL_TAG_SYMBOL == 0xFFFFFF87, "translate.rs TAG_SYMBOL (ff147)");
-static_assert(uint32_t(JS::detail::ValueLowerInclGCThingTag) == 0xFFFFFF86u,
-              "abi.rs VAL_GCTHING_TAG_MIN (ff147)");
-#elif JSOP_SEMANTICS_VERSION == 2
-static_assert(JSVAL_TAG_STRING == 0xFFFFFF8E, "translate.rs TAG_STRING (ff159)");
-static_assert(JSVAL_TAG_SYMBOL == 0xFFFFFF88, "translate.rs TAG_SYMBOL (ff159)");
-static_assert(uint32_t(JS::detail::ValueLowerInclGCThingTag) == 0xFFFFFF87u,
-              "abi.rs VAL_GCTHING_TAG_MIN (ff159)");
+#define NIGHT_VALUE_TAGS(_)     \
+  _(CLEAR, 0xFFFFFF80)          \
+  _(INT32, 0xFFFFFF82)          \
+  _(NULL, 0xFFFFFF84)           \
+  _(UNDEFINED, 0xFFFFFF86)      \
+  _(BOOLEAN, 0xFFFFFF88)        \
+  _(MAGIC, 0xFFFFFF8A)          \
+  _(OBJECT, 0xFFFFFF8C)         \
+  _(BIGINT, 0xFFFFFF8D)         \
+  _(STRING, 0xFFFFFF8E)         \
+  _(SYMBOL, 0xFFFFFF8F)         \
+  _(GCTHING_MIN, 0xFFFFFF8B)
+#elif NIGHT_ENGINE_FF >= 159
+#define NIGHT_VALUE_TAGS(_)     \
+  _(CLEAR, 0xFFFFFF80)          \
+  _(INT32, 0xFFFFFF81)          \
+  _(BOOLEAN, 0xFFFFFF82)        \
+  _(UNDEFINED, 0xFFFFFF83)      \
+  _(NULL, 0xFFFFFF84)           \
+  _(MAGIC, 0xFFFFFF85)          \
+  _(SYMBOL, 0xFFFFFF88)         \
+  _(BIGINT, 0xFFFFFF89)         \
+  _(OBJECT, 0xFFFFFF8C)         \
+  _(STRING, 0xFFFFFF8E)         \
+  _(GCTHING_MIN, 0xFFFFFF87)
+#elif NIGHT_ENGINE_FF >= 147
+#define NIGHT_VALUE_TAGS(_)     \
+  _(CLEAR, 0xFFFFFF80)          \
+  _(INT32, 0xFFFFFF81)          \
+  _(BOOLEAN, 0xFFFFFF82)        \
+  _(UNDEFINED, 0xFFFFFF83)      \
+  _(NULL, 0xFFFFFF84)           \
+  _(MAGIC, 0xFFFFFF85)          \
+  _(STRING, 0xFFFFFF86)         \
+  _(SYMBOL, 0xFFFFFF87)         \
+  _(BIGINT, 0xFFFFFF89)         \
+  _(OBJECT, 0xFFFFFF8C)         \
+  _(GCTHING_MIN, 0xFFFFFF86)
 #endif
-#endif  // NIGHT_ENGINE_FF
+#define JSVAL_TAG_GCTHING_MIN JS::detail::ValueLowerInclGCThingTag
+#define NIGHT_CHECK_TAG(name, tag) \
+  static_assert(uint32_t(JSVAL_TAG_##name) == tag, "value tag, compiler and engine: " #name);
+NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)
+#define NIGHT_VALUE_TAGS_CHECKED
+#undef NIGHT_CHECK_TAG
+#undef JSVAL_TAG_GCTHING_MIN
 
 // The operand of StrictConstantEq/Ne, which the compiler decodes itself
 // (translate.rs CMP_TYPE_*): the payload byte, then the type byte, a tag's low

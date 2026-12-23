@@ -212,7 +212,8 @@ that forward it (`snapshot`, `nightmonkey`, `guest`), add its arm to
 `compiler/src/opcodes/mod.rs`, and condition the lowering changes on
 `feature = "ff153"`. Also review `vm/ConstantCompareOperand.h`: a new operand
 type compiles as a helper call, correct but slower, until
-`ConstValue::of_compare_operand` knows it.
+`ConstValue::of_compare_operand` knows it. If the value tags changed, add a set to
+`runtime/NightEngineVersion.h`; the compiler's constants come from there.
 
 Each table also records the header's `JSOP_SEMANTICS_VERSION`, which
 the engine's patch queue bumps whenever the meaning of its bytecode

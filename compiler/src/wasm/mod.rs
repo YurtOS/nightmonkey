@@ -49,6 +49,7 @@ pub use mir::helpers::{
 pub mod inprocess;
 pub mod regex;
 pub mod translate;
+mod value_tags;
 pub mod viz;
 
 pub fn find_export_func(m: &Module, name: &str) -> Result<Func, String> {

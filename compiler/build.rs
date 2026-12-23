@@ -8,6 +8,7 @@ fn main() {
 
     write_env_regions(&out_dir);
     write_region_shape(&out_dir);
+    write_value_tags(&out_dir);
 }
 
 fn runtime_header(name: &str) -> String {
@@ -220,4 +221,82 @@ fn screaming(name: &str) -> String {
         out.push(c.to_ascii_uppercase());
     }
     out
+}
+
+/// The value tags for the highest `ffNNN` feature: a version's implies those it extends.
+fn write_value_tags(out_dir: &str) {
+    let engine = std::env::vars()
+        .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_FF")?.parse::<u32>().ok())
+        .max()
+        .expect("no engine version feature (ffNNN)");
+    let out = value_tags(&runtime_header("NightEngineVersion.h"), engine);
+    std::fs::write(std::path::Path::new(out_dir).join("value_tags.rs"), out).unwrap();
+}
+
+/// What follows the NIGHT_VALUE_TAGS block: the check, and its marker for NightHooks.cpp.
+const VALUE_TAGS_CHECK: &str = r#"#endif
+#define JSVAL_TAG_GCTHING_MIN JS::detail::ValueLowerInclGCThingTag
+#define NIGHT_CHECK_TAG(name, tag) \
+  static_assert(uint32_t(JSVAL_TAG_##name) == tag, "value tag, compiler and engine: " #name);
+NIGHT_VALUE_TAGS(NIGHT_CHECK_TAG)
+#define NIGHT_VALUE_TAGS_CHECKED
+"#;
+
+/// The constants of the first set whose `NIGHT_ENGINE_FF >= N` holds, as in C++. Any other form
+/// of the block is refused, not skipped: C++ would still use it.
+fn value_tags(header: &str, engine: u32) -> String {
+    let lines: Vec<&str> = header.lines().collect();
+    let first = lines
+        .iter()
+        .position(|l| l.starts_with("#if NIGHT_ENGINE_FF >= "))
+        .expect("NIGHT_VALUE_TAGS: no `#if NIGHT_ENGINE_FF >= N`");
+    let (mut chosen, mut newer, mut at) = (None, u32::MAX, first);
+    while lines[at] != "#endif" {
+        let bad = |i: usize| -> ! { panic!("NIGHT_VALUE_TAGS: unexpected {:?}", lines[i]) };
+        let directive = if at == first { "#if" } else { "#elif" };
+        let since = lines[at]
+            .strip_prefix(directive)
+            .and_then(|l| l.strip_prefix(" NIGHT_ENGINE_FF >= "))
+            // Digits only, no leading zero: C++ reads `0160` as octal.
+            .and_then(|n| n.parse::<u32>().ok().filter(|v| v.to_string() == n))
+            .filter(|since| *since < newer)
+            .unwrap_or_else(|| bad(at));
+        at += 1;
+        if lines[at].strip_suffix('\\').map(str::trim_end) != Some("#define NIGHT_VALUE_TAGS(_)") {
+            bad(at);
+        }
+        let mut set = String::new();
+        while lines[at].ends_with('\\') {
+            at += 1;
+            let row = lines[at];
+            let row = row.strip_suffix('\\').map_or(row, str::trim_end);
+            let (name, tag) = row
+                .strip_prefix("  _(")
+                .and_then(|r| r.strip_suffix(')')?.split_once(", 0x"))
+                .filter(|(name, tag)| {
+                    name.starts_with(|c: char| c.is_ascii_uppercase())
+                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && tag.len() == 8
+                        && tag.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .unwrap_or_else(|| bad(at));
+            set += &format!("pub const {name}: u32 = 0x{tag};\n");
+        }
+        if since <= engine && chosen.is_none() {
+            chosen = Some(set);
+        }
+        (newer, at) = (since, at + 1);
+    }
+    for want in VALUE_TAGS_CHECK.lines() {
+        assert_eq!(lines.get(at), Some(&want), "NIGHT_VALUE_TAGS: found, want");
+        at += 1;
+    }
+    // This catches mistakes and a check that C++ skips, not edits made so that the two differ.
+    for l in lines[..first].iter().chain(&lines[at..]) {
+        assert!(
+            !l.contains("NIGHT_VALUE_TAGS"),
+            "NIGHT_VALUE_TAGS: named outside its block and check: {l:?}"
+        );
+    }
+    chosen.unwrap_or_else(|| panic!("NIGHT_VALUE_TAGS: no set for ff{engine}"))
 }
