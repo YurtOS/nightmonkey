@@ -210,7 +210,9 @@ scripts/gen_opcodes.py generate ff153 /path/to/that/Opcodes.h
 declare the `ff153` feature in `compiler/Cargo.toml` and the crates
 that forward it (`snapshot`, `nightmonkey`, `guest`), add its arm to
 `compiler/src/opcodes/mod.rs`, and condition the lowering changes on
-`feature = "ff153"`.
+`feature = "ff153"`. Also review `vm/ConstantCompareOperand.h`: a new operand
+type compiles as a helper call, correct but slower, until
+`ConstValue::of_compare_operand` knows it.
 
 Each table also records the header's `JSOP_SEMANTICS_VERSION`, which
 the engine's patch queue bumps whenever the meaning of its bytecode

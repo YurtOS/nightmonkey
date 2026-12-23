@@ -551,21 +551,24 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// `x === k` for a `StrictConstantEq` operand `k` (the high byte its
-    /// type, a `JSValueType` (`CMP_TYPE_*`: boolean, undefined, null; else an int8), as a raw bool.
+    /// `x === k` for a `StrictConstantEq` operand `k` as a raw bool.
+    /// The engine compares a type the compiler does not know (a leaf: no GC, no JS).
     pub(super) fn constant_strict_eq(&mut self, x: Value, k: u16) -> Value {
-        let (ty, lo) = ((k >> 8) & 0xFF, (k & 0xFF) as u8);
+        let Some(c) = ConstValue::of_compare_operand(k) else {
+            let kv = self.i32c(u32::from(k));
+            return self.call1(self.h.constant_strict_eq, &[self.cx, x, kv], Type::I32);
+        };
         let tag = self.tag_of(x);
-        match ty {
-            CMP_TYPE_UNDEFINED => self.tag_is(tag, TAG_UNDEFINED as u32),
-            CMP_TYPE_NULL => self.tag_is(tag, TAG_NULL as u32),
-            CMP_TYPE_BOOLEAN => {
-                let want = self.i64c((TAG_BOOLEAN << 32) | u64::from(lo & 1));
+        match c {
+            ConstValue::Undefined => self.tag_is(tag, TAG_UNDEFINED as u32),
+            ConstValue::Null => self.tag_is(tag, TAG_NULL as u32),
+            ConstValue::Boolean(_) => {
+                let want = self.i64c(c.boxed_bits());
                 self.bin(Operator::I64Eq, x, want, Type::I32)
             }
-            _ => {
+            ConstValue::Number(f) => {
                 // An int32 of that value, or a double equal to it.
-                let n = i32::from(lo as i8);
+                let n = f as i32;
                 let is_int = self.tag_is(tag, TAG_INT32 as u32);
                 let low = self.un(Operator::I32WrapI64, x, Type::I32);
                 let nv = self.i32c(n as u32);

@@ -1151,16 +1151,32 @@ impl ConstValue {
             ConstValue::Undefined => TAG_UNDEFINED << 32,
         }
     }
+
+    /// The constant a `StrictConstantEq`/`Ne` operand encodes (`js::ConstantCompareOperand`:
+    /// the high byte its type, the low byte its payload). None: a type this compiler does not
+    /// know, which only the engine can compare (the `constant_strict_eq` helper).
+    pub(super) fn of_compare_operand(operand: u16) -> Option<ConstValue> {
+        let [payload, ty] = operand.to_le_bytes();
+        match u16::from(ty) {
+            CMP_TYPE_INT32 => Some(ConstValue::Number(f64::from(payload as i8))),
+            CMP_TYPE_BOOLEAN => Some(ConstValue::Boolean(payload != 0)),
+            CMP_TYPE_UNDEFINED => Some(ConstValue::Undefined),
+            CMP_TYPE_NULL => Some(ConstValue::Null),
+            _ => None,
+        }
+    }
 }
 
-// A `StrictConstantEq`/`Ne` operand's type byte (its tag's low bits); any other is an int8.
-pub(super) const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
-pub(super) const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
-pub(super) const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
+// A `StrictConstantEq`/`Ne` operand's type byte (its tag's low bits).
+const CMP_TYPE_INT32: u16 = (TAG_INT32 - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_BOOLEAN: u16 = (TAG_BOOLEAN - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_UNDEFINED: u16 = (TAG_UNDEFINED - TAG_CLEAR as u64) as u16;
+const CMP_TYPE_NULL: u16 = (TAG_NULL - TAG_CLEAR as u64) as u16;
 const _: () = {
     // js/public/Value.h's numbers: 147 and 159, then 160 and later.
-    let [b, u, n] = [[2, 3, 4], [8, 6, 4]][cfg!(feature = "ff160") as usize];
+    let [i, b, u, n] = [[1, 2, 3, 4], [2, 8, 6, 4]][cfg!(feature = "ff160") as usize];
     assert!(TAG_CLEAR == 0xFFFF_FF80);
+    assert!(CMP_TYPE_INT32 == i && TAG_INT32 == TAG_CLEAR as u64 + i as u64);
     assert!(CMP_TYPE_BOOLEAN == b && TAG_BOOLEAN == TAG_CLEAR as u64 + b as u64);
     assert!(CMP_TYPE_UNDEFINED == u && TAG_UNDEFINED == TAG_CLEAR as u64 + u as u64);
     assert!(CMP_TYPE_NULL == n && TAG_NULL == TAG_CLEAR as u64 + n as u64);
@@ -4949,6 +4965,71 @@ mod tests {
         {
             Outcome::Skipped(reason) => assert!(reason.contains("ForceInterpreter"), "{reason}"),
             Outcome::Compiled { .. } => panic!("should not compile a bail-set op"),
+        }
+    }
+
+    /// A constant compare is inline for the four operand types the compiler knows; any other type
+    /// asks the engine, in both tiers, with the whole operand.
+    #[test]
+    fn constant_compare_of_an_unknown_type_asks_the_engine() {
+        let known: Vec<u32> = reference_value_types()
+            .iter()
+            .filter(|(name, ..)| ["INT32", "BOOLEAN", "UNDEFINED", "NULL"].contains(name))
+            .map(|(_, tag, _)| tag & 0x7F)
+            .collect();
+        assert_eq!(known.len(), 4);
+        for ty in 0..=0x0Fu8 {
+            let calls = usize::from(!known.contains(&u32::from(ty)));
+            let (get, eq, ret) = (JSOp::GetArg, JSOp::StrictConstantEq, JSOp::Return);
+            let code = vec![op_byte(get), 0, 0, op_byte(eq), 1, ty, op_byte(ret)];
+            let s = script(code, 1);
+            let (mut m, helpers) = module_with_helpers();
+            let source = Source {
+                objects: vec![],
+                global_object: None,
+                selfhosted: Vec::new(),
+                regex_programs: Vec::new(),
+            };
+            let opts = Options::default();
+            let ctx = empty_ctx(helpers, &source, &opts);
+            let sid = ScriptId::new(0);
+            let pre = super::super::mir::prebuild(&ctx, &Names::default(), sid, &s, false);
+            let mut atoms = AtomTable::new(Names::default());
+            let out =
+                super::super::mir::translate_script(&ctx, &mut m, &mut atoms, sid, &s, false, pre);
+            let Ok(Ok(Outcome::Compiled {
+                body, extra_bodies, ..
+            })) = out
+            else {
+                panic!("type {ty:#04x} did not compile");
+            };
+            for (tier, body) in [("MIR", &body), ("baseline", &extra_bodies[0].body)] {
+                let mut operands = vec![];
+                for (_, d) in body.values.entries() {
+                    let waffle::ValueDef::Operator(op, args, _) = d else {
+                        continue;
+                    };
+                    let waffle::Operator::Call { function_index } = op else {
+                        continue;
+                    };
+                    if *function_index == helpers.constant_strict_eq {
+                        operands.push(body.resolve_alias(body.arg_pool[*args][2]));
+                    }
+                }
+                assert_eq!(
+                    operands.len(),
+                    calls,
+                    "helper calls, {tier}, type {ty:#04x}"
+                );
+                for v in operands {
+                    let waffle::ValueDef::Operator(waffle::Operator::I32Const { value }, ..) =
+                        &body.values[v]
+                    else {
+                        panic!("{tier}: the operand is not a constant");
+                    };
+                    assert_eq!(*value, u32::from(ty) << 8 | 1, "{tier}");
+                }
+            }
         }
     }
 

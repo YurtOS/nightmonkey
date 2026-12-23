@@ -303,9 +303,9 @@ impl<'s, 'a> Run<'s, 'a> {
                 let operand = p.next_uint16().unwrap();
                 let a = self.pop();
                 // Against undefined or null: a tag test.
-                let exact = match (operand >> 8) & 0xFF {
-                    CMP_TYPE_UNDEFINED => Some(TagSet::prims(PRIM_UNDEFINED)),
-                    CMP_TYPE_NULL => Some(TagSet::prims(PRIM_NULL)),
+                let exact = match ConstValue::of_compare_operand(operand) {
+                    Some(ConstValue::Undefined) => Some(TagSet::prims(PRIM_UNDEFINED)),
+                    Some(ConstValue::Null) => Some(TagSet::prims(PRIM_NULL)),
                     _ => None,
                 };
                 if exact.is_some_and(|t| self.fuse_test(a, t, op == StrictConstantNe)) {
