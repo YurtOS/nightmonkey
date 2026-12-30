@@ -39,3 +39,7 @@ wasm-encoder = { version = "0.248", default-features = false, features = ["std"]
 
 [dev-dependencies]
 wasmtime = { version = "45", default-features = false, features = ["std", "runtime", "cranelift", "threads"] }
+
+# Yurt's Rust knows this vendor, others do not.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("yurt"))'] }
