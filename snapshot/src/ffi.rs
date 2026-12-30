@@ -20,13 +20,19 @@ struct LiveMem {
     limit: u64,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(target_vendor = "yurt", target_pointer_width = "32")
+))]
 fn linear_memory_end() -> u64 {
     const WASM_PAGE: u64 = 65536;
     core::arch::wasm32::memory_size(0) as u64 * WASM_PAGE
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(
+    target_arch = "wasm32",
+    all(target_vendor = "yurt", target_pointer_width = "32")
+)))]
 fn linear_memory_end() -> u64 {
     // The live walk only runs inside the wasm shell; off wasm there is no
     // linear memory to read, so admit nothing.

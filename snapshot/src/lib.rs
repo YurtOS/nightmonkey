@@ -8,7 +8,8 @@
 //! reads cannot soundly derive (gcthing trace kinds, scope bindings) come
 //! from the registration digest the engine serializes.
 
-#[cfg(target_family = "wasm")]
+// Yurt's Rust names its Wasm target by its vendor only.
+#[cfg(any(target_family = "wasm", target_vendor = "yurt"))]
 pub mod ffi;
 pub mod layout;
 pub mod mem;
