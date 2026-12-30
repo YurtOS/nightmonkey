@@ -190,10 +190,10 @@ pub unsafe extern "C" fn night_inproc_build(
     // recursively, and a large program overflows the default 8 MB main
     // stack -- a silent sigsegv. On wasm32-wasi there are no threads; run
     // inline on the main stack, which the shell link sizes accordingly
-    // (-z stack-size).
-    #[cfg(target_family = "wasm")]
+    // (-z stack-size). Yurt's Rust names its Wasm target by its vendor only.
+    #[cfg(any(target_family = "wasm", target_vendor = "yurt"))]
     let result = build();
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_vendor = "yurt")))]
     let result = std::thread::scope(|s| {
         std::thread::Builder::new()
             .name("night_compiler-inproc-build".to_string())

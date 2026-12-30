@@ -18,3 +18,7 @@ ff161 = ["ff160", "night-compiler/ff161"]
 night-compiler = { path = "../compiler", default-features = false }
 anyhow = "1"
 rustc-hash = "2"
+
+# Yurt's Rust knows this vendor, others do not.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("yurt"))'] }
